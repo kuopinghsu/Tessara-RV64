@@ -1,0 +1,272 @@
+// ============================================================================
+// L1 instruction cache: 32 KiB, 8-way, 64-byte lines, VIPT, 128-bit fetch.
+// Two fill buffers: one for the demand miss (critical beat first, streamed to
+// the fetch pipe while it fills), the other for the next-line prefetch.
+// ============================================================================
+module lv_icache import lv_pkg::*; (
+  input  logic              clk,
+  input  logic              rst_n,
+  input  logic              inval,            // FENCE.I
+  // F0: array read
+  input  logic              f0_fire,
+  input  logic              f0_idle,          // no fetch wants the arrays in this cycle
+  input  logic [11:4]       f0_idx,
+  output logic              arr_busy,         // arrays used internally this cycle
+  // F1 -> F2: tags and data are registered; the physical address is already compared with the fill buffers
+  input  logic              f1_adv,
+  input  logic [PAW-1:6]    f1_pa,
+  // F2: hit
+  input  logic              f2_lookup,        // valid, translated, no fault
+  input  logic              f2_nc,            // not cacheable: cannot hit, must not start a miss
+  input  logic              f2_deny,          // the miss of the last cycle is not permitted: withdrawn before it gets to the bus
+  input  logic              f2_kill,
+  input  logic [PAW-1:0]    f2_pa,
+  output logic              f2_hit,
+  output logic              f2_err,
+  output logic [127:0]      f2_data,
+  // AXI read channel
+  output logic              ar_valid,
+  input  logic              ar_ready,
+  output logic [PAW-1:0]    ar_addr,
+  output logic              ar_id,
+  input  logic              r_valid,
+  input  logic              r_id,
+  input  logic [127:0]      r_data,
+  input  logic              r_err,
+  input  logic              r_last,
+  output logic              ev_miss,
+  // SRAM macros
+  output ic_tag_req_t       tag_req,
+  input  ic_tag_rd_t        tag_rd,
+  output ic_dat_req_t       dat_req,
+  input  ic_dat_rd_t        dat_rd
+);
+  localparam int unsigned W = IC_WAYS;
+  localparam int unsigned WW = $clog2(W);
+
+  // --------------------------------------------------------------- fill buffers
+  typedef enum logic [2:0] { FB_IDLE, FB_REQ, FB_FILL, FB_FULL, FB_DONE } fb_e;
+  fb_e                 fst   [0:1];
+  typedef enum logic [1:0] { PF_IDLE, PF_READ, PF_CAP, PF_CHECK } pf_e;
+  pf_e                 pfs;
+  logic [1:0]          fmatch;                 // contents may be used
+  logic [1:0]          ferr;
+  logic [1:0][3:0]     fbeat;
+  logic [1:0][1:0]     fptr;
+  logic [PAW-1:4]      faddr [0:1];           // never faddr[i][a:b], see mline in lv_dcache.sv
+  logic [3:0][127:0]   fdata [0:1];
+  logic                lastinst;
+
+  // -------------------------------------------------------------------- arrays
+  logic                inst_v, inst_b;           // a beat of a complete line is written
+  logic [1:0]          inst_c;                   // ... which one; the last one also writes tag and valid bit
+  logic                inst_l;
+  logic [PAW-1:4]      fa_i;
+  logic [1:0][PAW-1:6] fline;
+  assign fa_i = faddr[inst_b];
+  always_comb for (int k = 0; k < 2; k++) begin logic [PAW-1:4] t; t = faddr[k]; fline[k] = t[PAW-1:6]; end
+  logic                pf_rd;
+  logic [PAW-1:6]      pf_line;
+  logic [SET_W-1:0]    aset;
+  logic [W-1:0]        iway;
+  logic [W-1:0][TAG_W-1:0] tag_q, pf_tag;        // tags read for F2, for the prefetch
+  logic [1:0]          f2_fm;                    // address of this fill buffer matches
+  logic [W-1:0][127:0] f2_dq;
+  logic [W-1:0][SETS-1:0] val;
+  logic [W-1:0]        val_q, f2_val, pf_val;
+  logic [5:0]          vset;                     // set of the last read
+  logic                rd_en;
+
+  assign arr_busy = inst_v | pf_rd;
+  assign rd_en    = f0_fire;
+  assign aset     = inst_v ? fa_i[11:6] : pf_rd ? pf_line[11:6] : f0_idx[11:6];
+
+  assign tag_req.en    = (inst_v & inst_l) | pf_rd | rd_en;
+  assign tag_req.we    = inst_v;
+  assign tag_req.wmask = iway;
+  assign tag_req.addr  = aset;
+  assign tag_req.wdata = {W{fa_i[PAW-1:12]}};
+  assign dat_req.we    = inst_v;
+  assign dat_req.addr  = {aset, inst_v ? inst_c : f0_idx[5:4]};
+  logic [3:0][127:0] fd_i;
+  assign fd_i          = fdata[inst_b];
+  assign dat_req.wdata = fd_i[inst_c];
+  assign dat_req.en    = ({W{inst_v}} & iway) | {W{rd_en}};           // never both: f0_fire waits for arr_busy
+
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) begin
+      val <= '0; vset <= '0;
+    end else begin
+      if (rd_en | pf_rd) vset <= aset;
+      if (inval) val <= '0;
+      else if (inst_v)
+        for (int w = 0; w < W; w++) begin
+          if (iway[w] & (inst_c == 2'd0)) val[w][fa_i[11:6]] <= 1'b0;   // a read of the old line that is under way still gets it whole
+          if (iway[w] & inst_l)           val[w][fa_i[11:6]] <= 1'b1;
+        end
+    end
+  // the next fetch address is known late: the valid bits are read in F1
+  always_comb for (int w = 0; w < W; w++) val_q[w] = val[w][vset];
+
+  // The outputs of the macros go straight into registers.  Tags of the prefetch have their own, because
+  // the instruction in F2 still needs the others.
+  always_ff @(posedge clk) begin
+    if (f1_adv)        begin f2_dq <= dat_rd; tag_q <= tag_rd; end
+    if (pfs == PF_CAP) begin pf_tag <= tag_rd; pf_val <= val_q; end
+  end
+  // a fill buffer that gets a new address is compared with that
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) f2_fm <= '0;
+    else for (int k = 0; k < 2; k++) begin
+      logic nw;
+      nw = (alloc | pf_alloc) & (aidx == 1'(k));
+      if (f1_adv)  f2_fm[k] <= (nw ? pf_line : fline[k]) == f1_pa;    // a demand miss does not advance
+      else if (nw) f2_fm[k] <= alloc | (pf_line == f2_pa[PAW-1:6]);
+    end
+`ifndef SYNTHESIS
+  always_ff @(posedge clk or negedge rst_n) if (rst_n && f2_lookup) begin
+    for (int k = 0; k < 2; k++) if (fmatch[k]) a_fm: assert (f2_fm[k] == (fline[k] == f2_pa[PAW-1:6])) else $error("early compare with a fill buffer");
+    a_al: assert (!(alloc && f1_adv)) else $error("miss of an instruction that leaves F2");
+  end
+  always_ff @(posedge clk or negedge rst_n)
+    if (rst_n && cxl) a_cx: assert (!alloc && !pf_alloc && fst[dem] == FB_REQ) else $error("withdrawn miss");
+`endif
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) f2_val <= '0; else if (inval) f2_val <= '0; else if (f1_adv) f2_val <= val_q;
+
+  // ------------------------------------------------------------------ F2 check
+  logic [W-1:0] hw;
+  logic [1:0]   fm, fok;
+  always_comb begin
+    for (int w = 0; w < W; w++) hw[w] = f2_val[w] & (tag_q[w] == f2_pa[PAW-1:12]);
+    for (int k = 0; k < 2; k++) begin
+      fm[k]  = fmatch[k] & f2_fm[k];
+      fok[k] = fm[k] & fbeat[k][f2_pa[5:4]];
+    end
+    f2_data = '0;
+    if (|fok) f2_data = fok[0] ? fdata[0][f2_pa[5:4]] : fdata[1][f2_pa[5:4]];
+    else for (int w = 0; w < W; w++) f2_data |= {128{hw[w]}} & f2_dq[w];
+  end
+  assign f2_hit = f2_lookup & ((|hw) | (|fok));
+  assign f2_err = |(fok & ferr);
+
+  // ------------------------------------------------------------- miss handling
+  logic       miss, afree, aidx, alloc;
+  logic [1:0] ffree;
+  always_comb begin
+    for (int k = 0; k < 2; k++) ffree[k] = (fst[k] == FB_IDLE) | (fst[k] == FB_DONE);
+    miss  = f2_lookup & ~f2_nc & ~(|hw) & ~(|fm) & ~f2_kill & ~inval;
+    afree = |ffree;
+    aidx  = (&ffree) ? ~lastinst : ffree[1];
+    alloc = miss & afree;
+  end
+  // PMP is too late for the start of a miss.  The buffer is taken in any case and given back in the next cycle.
+  logic new_q, cxl, dem;                          // dem: buffer of the last demand miss
+  always_ff @(posedge clk or negedge rst_n) if (!rst_n) new_q <= 1'b0; else new_q <= alloc;
+  assign cxl     = new_q & f2_deny;
+  assign ev_miss = new_q & ~f2_deny;
+
+  // next-line prefetch
+  logic pf_hit, pf_alloc;
+  assign pf_rd = (pfs == PF_READ) & ~inst_v;
+  always_comb begin
+    pf_hit = 1'b0;
+    for (int w = 0; w < W; w++) if (pf_val[w] && pf_tag[w] == pf_line[PAW-1:12]) pf_hit = 1'b1;
+    for (int k = 0; k < 2; k++) if (fmatch[k] && fline[k] == pf_line) pf_hit = 1'b1;
+    // not the buffer that F2 reads: its line may have been installed after the valid bits were read for F2
+    pf_alloc = (pfs == PF_CHECK) & ~pf_hit & afree & ~miss & ~inval & ~(f2_lookup & fm[aidx]);
+  end
+
+  // Installation of complete lines, one beat per cycle.  Until then instructions come from the fill buffer, so
+  // it waits for cycles in which no fetch wants the arrays or can use them, or until a miss needs the buffer.
+  // tree PLRU in heap order: node 1 is the root, a set bit points to the upper half
+  logic [SETS-1:0][W-1:0] plru;                   // bit 0 is not used
+  logic [W-1:0]  pl;
+  logic [WW-1:0] vic, vic_q;
+  logic          inst_a;                          // way chosen
+  logic          f2_wait;                         // F2 waits for data or for a buffer
+  assign inst_v = inst_a & (f0_idle | f2_wait);
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) f2_wait <= 1'b0; else f2_wait <= f2_lookup & ~f2_hit & ~f2_nc & ~f2_kill & ~r_valid;
+  assign inst_l = &inst_c;
+  assign iway   = W'(1) << vic_q;
+  always_comb begin
+    pl  = plru[fa_i[11:6]];
+    vic = '0;
+    for (int l = 0; l < WW; l++) vic = WW'({vic, pl[WW'((1 << l) | int'(vic))]});
+    for (int w = W-1; w >= 0; w--) if (!val[w][fa_i[11:6]]) vic = WW'(w);
+  end
+
+  // AR: demand line first
+  logic       arsel;
+  logic [1:0] areq;
+  always_comb for (int k = 0; k < 2; k++) areq[k] = (fst[k] == FB_REQ) & ~(cxl & (dem == 1'(k)));
+  assign arsel    = (&areq) ? dem : areq[1];
+  assign ar_valid = |areq;
+  assign ar_id    = arsel;
+  assign ar_addr  = {faddr[arsel], 4'b0};
+
+  logic          uv;
+  logic [WW-1:0] uw;
+  logic [SET_W-1:0] us;
+  always_comb begin
+    uv = f2_hit & (|hw);
+    us = f2_pa[11:6];
+    uw = '0;
+    for (int w = 0; w < W; w++) if (hw[w]) uw = WW'(w);
+    if (inst_v & inst_l) begin uv = 1'b1; us = fa_i[11:6]; uw = vic_q; end
+  end
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      for (int k = 0; k < 2; k++) begin fst[k] <= FB_IDLE; faddr[k] <= '0; end
+      fmatch <= '0; ferr <= '0; fbeat <= '0; fptr <= '0; lastinst <= 1'b0; dem <= 1'b0;
+      pfs <= PF_IDLE; pf_line <= '0; plru <= '0; inst_a <= 1'b0; inst_b <= 1'b0; inst_c <= '0; vic_q <= '0;
+    end else begin
+      if (ar_valid && ar_ready) fst[arsel] <= FB_FILL;
+      if (r_valid) begin
+        fbeat[r_id][fptr[r_id]] <= 1'b1;
+        fptr[r_id] <= fptr[r_id] + 1'b1;
+        if (r_err) ferr[r_id] <= 1'b1;
+        if (r_last) fst[r_id] <= (fmatch[r_id] && !r_err && !ferr[r_id]) ? FB_FULL : FB_DONE;
+      end
+      if (~inst_a) begin
+        // the buffer is chosen first, the way of its set one cycle later
+        if (fst[inst_b] == FB_FULL) inst_a <= 1'b1; else inst_b <= (fst[0] != FB_FULL);
+        inst_c <= '0; vic_q <= vic;
+      end else if (inst_v) begin
+        inst_c <= inst_c + 1'b1;
+        if (inst_l) begin inst_a <= 1'b0; fst[inst_b] <= FB_DONE; lastinst <= inst_b; end
+      end
+      if (alloc | pf_alloc) begin
+        fst[aidx]    <= FB_REQ;
+        fmatch[aidx] <= 1'b1;
+        ferr[aidx]   <= 1'b0;
+        fbeat[aidx]  <= '0;
+        faddr[aidx]  <= alloc ? f2_pa[PAW-1:4] : {pf_line, 2'b00};
+        fptr[aidx]   <= alloc ? f2_pa[5:4] : 2'b00;
+        if (alloc) dem <= aidx;
+      end
+      case (pfs)
+        PF_IDLE:  ;
+        PF_READ:  if (!inst_v) pfs <= PF_CAP;
+        PF_CAP:   pfs <= PF_CHECK;
+        // a complete line that is still to be installed gives its buffer free soon
+        default:  if (pf_hit | pf_alloc | ~(afree | (fst[0] == FB_FULL) | (fst[1] == FB_FULL))) pfs <= PF_IDLE;
+      endcase
+      if (alloc) begin
+        pfs <= (f2_pa[11:6] != 6'h3f) ? PF_READ : PF_IDLE; pf_line <= f2_pa[PAW-1:6] + 1'b1;
+      end
+      if (cxl) begin fst[dem] <= FB_IDLE; fmatch[dem] <= 1'b0; pfs <= PF_IDLE; end
+      if (inval) begin
+        fmatch <= '0; pfs <= PF_IDLE; inst_a <= 1'b0;
+        for (int k = 0; k < 2; k++) if (fst[k] == FB_FULL) fst[k] <= FB_DONE;
+        if (r_valid && r_last) fst[r_id] <= FB_DONE;
+      end
+      if (uv) begin
+        for (int l = 0; l < WW; l++) plru[us][WW'((1 << l) | (int'(uw) >> (WW - l)))] <= ~uw[WW-1-l];
+      end
+    end
+  end
+  always_ff @(posedge clk) if (r_valid) fdata[r_id][fptr[r_id]] <= r_data;
+endmodule

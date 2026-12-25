@@ -1,0 +1,175 @@
+library(lvram) {
+ technology (cmos); delay_model : table_lookup; time_unit : "1ns"; voltage_unit : "1V"; current_unit : "1uA";
+ leakage_power_unit : "1nW"; pulling_resistance_unit : "1kohm"; capacitive_load_unit (1,ff);
+ nom_process : 1; nom_temperature : 25; nom_voltage : 1.1; voltage_map(VDD, 1.1); voltage_map(VSS, 0);
+ default_input_pin_cap : 5; default_output_pin_cap : 0; default_inout_pin_cap : 0; default_max_transition : 0.2;
+ slew_lower_threshold_pct_rise : 30; slew_upper_threshold_pct_rise : 70; slew_lower_threshold_pct_fall : 30; slew_upper_threshold_pct_fall : 70;
+ input_threshold_pct_rise : 50; input_threshold_pct_fall : 50; output_threshold_pct_rise : 50; output_threshold_pct_fall : 50;
+ operating_conditions(tt) { process : 1; temperature : 25; voltage : 1.1; tree_type : balanced_tree; } default_operating_conditions : tt;
+ type (lvram_ic_tag_wmask0) { base_type : array; data_type : bit; bit_width : 8; bit_from : 7; bit_to : 0; downto : true; }
+ type (lvram_ic_tag_addr0) { base_type : array; data_type : bit; bit_width : 6; bit_from : 5; bit_to : 0; downto : true; }
+ type (lvram_ic_tag_din0) { base_type : array; data_type : bit; bit_width : 224; bit_from : 223; bit_to : 0; downto : true; }
+ type (lvram_ic_tag_dout0) { base_type : array; data_type : bit; bit_width : 224; bit_from : 223; bit_to : 0; downto : true; }
+ lu_table_template(lvram_ic_tag_q) { variable_1 : total_output_net_capacitance; index_1 ("10, 60"); }
+ cell(lvram_ic_tag) {
+  area : 120636.828; dont_touch : true; dont_use : true; interface_timing : true; is_macro_cell : true;
+  pg_pin(vdd) { voltage_name : VDD; pg_type : primary_power; } pg_pin(gnd) { voltage_name : VSS; pg_type : primary_ground; }
+  pin(clk0) { direction : input; clock : true; capacitance : 25; min_period : 1.667; min_pulse_width_high : 0.600; min_pulse_width_low : 1.060; }
+  pin(csb0) { direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  pin(web0) { direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(wmask0) { bus_type : lvram_ic_tag_wmask0; direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(addr0) { bus_type : lvram_ic_tag_addr0; direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(din0) { bus_type : lvram_ic_tag_din0; direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(dout0) { bus_type : lvram_ic_tag_dout0; direction : output; max_capacitance : 60;
+   timing() { related_pin : clk0; timing_type : falling_edge; timing_sense : non_unate;
+    cell_rise(lvram_ic_tag_q) { values ("0.6425, 0.7425"); } cell_fall(lvram_ic_tag_q) { values ("0.6425, 0.7425"); }
+    rise_transition(lvram_ic_tag_q) { values ("0.0228, 0.1042"); } fall_transition(lvram_ic_tag_q) { values ("0.0228, 0.1042"); } }
+   timing() { related_pin : clk0; timing_type : rising_edge; timing_sense : non_unate;
+    cell_rise(lvram_ic_tag_q) { values ("0.3875, 0.3875"); } cell_fall(lvram_ic_tag_q) { values ("0.3875, 0.3875"); }
+    rise_transition(lvram_ic_tag_q) { values ("0.0228, 0.1042"); } fall_transition(lvram_ic_tag_q) { values ("0.0228, 0.1042"); } }
+  }
+ }
+ type (lvram_dc_tag_wmask0) { base_type : array; data_type : bit; bit_width : 4; bit_from : 3; bit_to : 0; downto : true; }
+ type (lvram_dc_tag_addr0) { base_type : array; data_type : bit; bit_width : 6; bit_from : 5; bit_to : 0; downto : true; }
+ type (lvram_dc_tag_din0) { base_type : array; data_type : bit; bit_width : 80; bit_from : 79; bit_to : 0; downto : true; }
+ type (lvram_dc_tag_dout0) { base_type : array; data_type : bit; bit_width : 80; bit_from : 79; bit_to : 0; downto : true; }
+ lu_table_template(lvram_dc_tag_q) { variable_1 : total_output_net_capacitance; index_1 ("10, 60"); }
+ cell(lvram_dc_tag) {
+  area : 37146.187; dont_touch : true; dont_use : true; interface_timing : true; is_macro_cell : true;
+  pg_pin(vdd) { voltage_name : VDD; pg_type : primary_power; } pg_pin(gnd) { voltage_name : VSS; pg_type : primary_ground; }
+  pin(clk0) { direction : input; clock : true; capacitance : 25; min_period : 1.667; min_pulse_width_high : 0.600; min_pulse_width_low : 1.060; }
+  pin(csb0) { direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  pin(web0) { direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(wmask0) { bus_type : lvram_dc_tag_wmask0; direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(addr0) { bus_type : lvram_dc_tag_addr0; direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(din0) { bus_type : lvram_dc_tag_din0; direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(dout0) { bus_type : lvram_dc_tag_dout0; direction : output; max_capacitance : 60;
+   timing() { related_pin : clk0; timing_type : falling_edge; timing_sense : non_unate;
+    cell_rise(lvram_dc_tag_q) { values ("0.4925, 0.5875"); } cell_fall(lvram_dc_tag_q) { values ("0.4925, 0.5875"); }
+    rise_transition(lvram_dc_tag_q) { values ("0.0228, 0.1042"); } fall_transition(lvram_dc_tag_q) { values ("0.0228, 0.1042"); } }
+   timing() { related_pin : clk0; timing_type : rising_edge; timing_sense : non_unate;
+    cell_rise(lvram_dc_tag_q) { values ("0.3825, 0.3825"); } cell_fall(lvram_dc_tag_q) { values ("0.3825, 0.3825"); }
+    rise_transition(lvram_dc_tag_q) { values ("0.0228, 0.1042"); } fall_transition(lvram_dc_tag_q) { values ("0.0228, 0.1042"); } }
+  }
+ }
+ type (lvram_dc_dat_wmask0) { base_type : array; data_type : bit; bit_width : 16; bit_from : 15; bit_to : 0; downto : true; }
+ type (lvram_dc_dat_addr0) { base_type : array; data_type : bit; bit_width : 8; bit_from : 7; bit_to : 0; downto : true; }
+ type (lvram_dc_dat_din0) { base_type : array; data_type : bit; bit_width : 128; bit_from : 127; bit_to : 0; downto : true; }
+ type (lvram_dc_dat_dout0) { base_type : array; data_type : bit; bit_width : 128; bit_from : 127; bit_to : 0; downto : true; }
+ lu_table_template(lvram_dc_dat_q) { variable_1 : total_output_net_capacitance; index_1 ("10, 60"); }
+ cell(lvram_dc_dat) {
+  area : 105728.719; dont_touch : true; dont_use : true; interface_timing : true; is_macro_cell : true;
+  pg_pin(vdd) { voltage_name : VDD; pg_type : primary_power; } pg_pin(gnd) { voltage_name : VSS; pg_type : primary_ground; }
+  pin(clk0) { direction : input; clock : true; capacitance : 25; min_period : 1.667; min_pulse_width_high : 0.600; min_pulse_width_low : 1.060; }
+  pin(csb0) { direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  pin(web0) { direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(wmask0) { bus_type : lvram_dc_dat_wmask0; direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(addr0) { bus_type : lvram_dc_dat_addr0; direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(din0) { bus_type : lvram_dc_dat_din0; direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(dout0) { bus_type : lvram_dc_dat_dout0; direction : output; max_capacitance : 60;
+   timing() { related_pin : clk0; timing_type : falling_edge; timing_sense : non_unate;
+    cell_rise(lvram_dc_dat_q) { values ("0.8375, 0.9375"); } cell_fall(lvram_dc_dat_q) { values ("0.8375, 0.9375"); }
+    rise_transition(lvram_dc_dat_q) { values ("0.0239, 0.1052"); } fall_transition(lvram_dc_dat_q) { values ("0.0239, 0.1052"); } }
+   timing() { related_pin : clk0; timing_type : rising_edge; timing_sense : non_unate;
+    cell_rise(lvram_dc_dat_q) { values ("0.5025, 0.5025"); } cell_fall(lvram_dc_dat_q) { values ("0.5025, 0.5025"); }
+    rise_transition(lvram_dc_dat_q) { values ("0.0239, 0.1052"); } fall_transition(lvram_dc_dat_q) { values ("0.0239, 0.1052"); } }
+  }
+ }
+ type (lvram_stlb_wmask0) { base_type : array; data_type : bit; bit_width : 4; bit_from : 3; bit_to : 0; downto : true; }
+ type (lvram_stlb_addr0) { base_type : array; data_type : bit; bit_width : 7; bit_from : 6; bit_to : 0; downto : true; }
+ type (lvram_stlb_din0) { base_type : array; data_type : bit; bit_width : 280; bit_from : 279; bit_to : 0; downto : true; }
+ type (lvram_stlb_dout0) { base_type : array; data_type : bit; bit_width : 280; bit_from : 279; bit_to : 0; downto : true; }
+ lu_table_template(lvram_stlb_q) { variable_1 : total_output_net_capacitance; index_1 ("10, 60"); }
+ cell(lvram_stlb) {
+  area : 233818.611; dont_touch : true; dont_use : true; interface_timing : true; is_macro_cell : true;
+  pg_pin(vdd) { voltage_name : VDD; pg_type : primary_power; } pg_pin(gnd) { voltage_name : VSS; pg_type : primary_ground; }
+  pin(clk0) { direction : input; clock : true; capacitance : 25; min_period : 1.667; min_pulse_width_high : 0.600; min_pulse_width_low : 1.060; }
+  pin(csb0) { direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  pin(web0) { direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(wmask0) { bus_type : lvram_stlb_wmask0; direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(addr0) { bus_type : lvram_stlb_addr0; direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(din0) { bus_type : lvram_stlb_din0; direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(dout0) { bus_type : lvram_stlb_dout0; direction : output; max_capacitance : 60;
+   timing() { related_pin : clk0; timing_type : falling_edge; timing_sense : non_unate;
+    cell_rise(lvram_stlb_q) { values ("0.8275, 0.9275"); } cell_fall(lvram_stlb_q) { values ("0.8275, 0.9275"); }
+    rise_transition(lvram_stlb_q) { values ("0.0249, 0.1052"); } fall_transition(lvram_stlb_q) { values ("0.0249, 0.1052"); } }
+   timing() { related_pin : clk0; timing_type : rising_edge; timing_sense : non_unate;
+    cell_rise(lvram_stlb_q) { values ("0.4475, 0.4475"); } cell_fall(lvram_stlb_q) { values ("0.4475, 0.4475"); }
+    rise_transition(lvram_stlb_q) { values ("0.0249, 0.1052"); } fall_transition(lvram_stlb_q) { values ("0.0249, 0.1052"); } }
+  }
+ }
+ type (lvram_btb_addr0) { base_type : array; data_type : bit; bit_width : 9; bit_from : 8; bit_to : 0; downto : true; }
+ type (lvram_btb_din0) { base_type : array; data_type : bit; bit_width : 59; bit_from : 58; bit_to : 0; downto : true; }
+ type (lvram_btb_addr1) { base_type : array; data_type : bit; bit_width : 9; bit_from : 8; bit_to : 0; downto : true; }
+ type (lvram_btb_dout1) { base_type : array; data_type : bit; bit_width : 59; bit_from : 58; bit_to : 0; downto : true; }
+ lu_table_template(lvram_btb_q) { variable_1 : total_output_net_capacitance; index_1 ("10, 60"); }
+ cell(lvram_btb) {
+  area : 94690.180; dont_touch : true; dont_use : true; interface_timing : true; is_macro_cell : true;
+  pg_pin(vdd) { voltage_name : VDD; pg_type : primary_power; } pg_pin(gnd) { voltage_name : VSS; pg_type : primary_ground; }
+  pin(clk0) { direction : input; clock : true; capacitance : 25; min_period : 1.667; min_pulse_width_high : 0.600; min_pulse_width_low : 1.060; }
+  pin(csb0) { direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(addr0) { bus_type : lvram_btb_addr0; direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(din0) { bus_type : lvram_btb_din0; direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  pin(clk1) { direction : input; clock : true; capacitance : 25; min_period : 1.667; min_pulse_width_high : 0.600; min_pulse_width_low : 1.060; }
+  pin(csb1) { direction : input; capacitance : 5; timing() { related_pin : clk1; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk1; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(addr1) { bus_type : lvram_btb_addr1; direction : input; capacitance : 5; timing() { related_pin : clk1; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk1; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(dout1) { bus_type : lvram_btb_dout1; direction : output; max_capacitance : 60;
+   timing() { related_pin : clk1; timing_type : falling_edge; timing_sense : non_unate;
+    cell_rise(lvram_btb_q) { values ("0.8425, 0.9475"); } cell_fall(lvram_btb_q) { values ("0.8425, 0.9475"); }
+    rise_transition(lvram_btb_q) { values ("0.0255, 0.1081"); } fall_transition(lvram_btb_q) { values ("0.0255, 0.1081"); } }
+   timing() { related_pin : clk1; timing_type : rising_edge; timing_sense : non_unate;
+    cell_rise(lvram_btb_q) { values ("0.5175, 0.5175"); } cell_fall(lvram_btb_q) { values ("0.5175, 0.5175"); }
+    rise_transition(lvram_btb_q) { values ("0.0255, 0.1081"); } fall_transition(lvram_btb_q) { values ("0.0255, 0.1081"); } }
+  }
+ }
+ type (lvram_bht_wmask0) { base_type : array; data_type : bit; bit_width : 4; bit_from : 3; bit_to : 0; downto : true; }
+ type (lvram_bht_addr0) { base_type : array; data_type : bit; bit_width : 11; bit_from : 10; bit_to : 0; downto : true; }
+ type (lvram_bht_din0) { base_type : array; data_type : bit; bit_width : 8; bit_from : 7; bit_to : 0; downto : true; }
+ type (lvram_bht_addr1) { base_type : array; data_type : bit; bit_width : 11; bit_from : 10; bit_to : 0; downto : true; }
+ type (lvram_bht_dout1) { base_type : array; data_type : bit; bit_width : 8; bit_from : 7; bit_to : 0; downto : true; }
+ lu_table_template(lvram_bht_q) { variable_1 : total_output_net_capacitance; index_1 ("10, 60"); }
+ cell(lvram_bht) {
+  area : 69592.595; dont_touch : true; dont_use : true; interface_timing : true; is_macro_cell : true;
+  pg_pin(vdd) { voltage_name : VDD; pg_type : primary_power; } pg_pin(gnd) { voltage_name : VSS; pg_type : primary_ground; }
+  pin(clk0) { direction : input; clock : true; capacitance : 25; min_period : 1.667; min_pulse_width_high : 0.600; min_pulse_width_low : 1.060; }
+  pin(csb0) { direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(wmask0) { bus_type : lvram_bht_wmask0; direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(addr0) { bus_type : lvram_bht_addr0; direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(din0) { bus_type : lvram_bht_din0; direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  pin(clk1) { direction : input; clock : true; capacitance : 25; min_period : 1.667; min_pulse_width_high : 0.600; min_pulse_width_low : 1.060; }
+  pin(csb1) { direction : input; capacitance : 5; timing() { related_pin : clk1; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk1; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(addr1) { bus_type : lvram_bht_addr1; direction : input; capacitance : 5; timing() { related_pin : clk1; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk1; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(dout1) { bus_type : lvram_bht_dout1; direction : output; max_capacitance : 60;
+   timing() { related_pin : clk1; timing_type : falling_edge; timing_sense : non_unate;
+    cell_rise(lvram_bht_q) { values ("0.7425, 0.8375"); } cell_fall(lvram_bht_q) { values ("0.7425, 0.8375"); }
+    rise_transition(lvram_bht_q) { values ("0.0286, 0.1003"); } fall_transition(lvram_bht_q) { values ("0.0286, 0.1003"); } }
+   timing() { related_pin : clk1; timing_type : rising_edge; timing_sense : non_unate;
+    cell_rise(lvram_bht_q) { values ("0.5025, 0.5025"); } cell_fall(lvram_bht_q) { values ("0.5025, 0.5025"); }
+    rise_transition(lvram_bht_q) { values ("0.0286, 0.1003"); } fall_transition(lvram_bht_q) { values ("0.0286, 0.1003"); } }
+  }
+ }
+ type (lvram_tage_addr0) { base_type : array; data_type : bit; bit_width : 9; bit_from : 8; bit_to : 0; downto : true; }
+ type (lvram_tage_din0) { base_type : array; data_type : bit; bit_width : 16; bit_from : 15; bit_to : 0; downto : true; }
+ type (lvram_tage_addr1) { base_type : array; data_type : bit; bit_width : 9; bit_from : 8; bit_to : 0; downto : true; }
+ type (lvram_tage_dout1) { base_type : array; data_type : bit; bit_width : 16; bit_from : 15; bit_to : 0; downto : true; }
+ lu_table_template(lvram_tage_q) { variable_1 : total_output_net_capacitance; index_1 ("10, 60"); }
+ cell(lvram_tage) {
+  area : 37658.000; dont_touch : true; dont_use : true; interface_timing : true; is_macro_cell : true;
+  pg_pin(vdd) { voltage_name : VDD; pg_type : primary_power; } pg_pin(gnd) { voltage_name : VSS; pg_type : primary_ground; }
+  pin(clk0) { direction : input; clock : true; capacitance : 25; min_period : 1.667; min_pulse_width_high : 0.600; min_pulse_width_low : 1.060; }
+  pin(csb0) { direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(addr0) { bus_type : lvram_tage_addr0; direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(din0) { bus_type : lvram_tage_din0; direction : input; capacitance : 5; timing() { related_pin : clk0; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk0; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  pin(clk1) { direction : input; clock : true; capacitance : 25; min_period : 1.667; min_pulse_width_high : 0.600; min_pulse_width_low : 1.060; }
+  pin(csb1) { direction : input; capacitance : 5; timing() { related_pin : clk1; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk1; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(addr1) { bus_type : lvram_tage_addr1; direction : input; capacitance : 5; timing() { related_pin : clk1; timing_type : setup_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } timing() { related_pin : clk1; timing_type : hold_rising; rise_constraint(scalar) { values ("0.100"); } fall_constraint(scalar) { values ("0.100"); } } }
+  bus(dout1) { bus_type : lvram_tage_dout1; direction : output; max_capacitance : 60;
+   timing() { related_pin : clk1; timing_type : falling_edge; timing_sense : non_unate;
+    cell_rise(lvram_tage_q) { values ("0.5775, 0.6775"); } cell_fall(lvram_tage_q) { values ("0.5775, 0.6775"); }
+    rise_transition(lvram_tage_q) { values ("0.0243, 0.1042"); } fall_transition(lvram_tage_q) { values ("0.0243, 0.1042"); } }
+   timing() { related_pin : clk1; timing_type : rising_edge; timing_sense : non_unate;
+    cell_rise(lvram_tage_q) { values ("0.4375, 0.4375"); } cell_fall(lvram_tage_q) { values ("0.4375, 0.4375"); }
+    rise_transition(lvram_tage_q) { values ("0.0243, 0.1042"); } fall_transition(lvram_tage_q) { values ("0.0243, 0.1042"); } }
+  }
+ }
+}

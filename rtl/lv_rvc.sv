@@ -1,0 +1,100 @@
+// ============================================================================
+// RV64C -> 32-bit instruction expander (combinational)
+// ============================================================================
+module lv_rvc (
+  input  logic [15:0] c,
+  output logic [31:0] x,
+  output logic        ill
+);
+  localparam logic [6:0] OPI = 7'h13, OPIW = 7'h1b, OPR = 7'h33, OPRW = 7'h3b, LUI = 7'h37,
+                         LD = 7'h03, ST = 7'h23, FLD = 7'h07, FST = 7'h27, BR = 7'h63,
+                         JAL = 7'h6f, JALR = 7'h67;
+  logic [4:0] rd, rs2, rdp, rs1p, rs2p;
+  assign rd   = c[11:7];
+  assign rs2  = c[6:2];
+  assign rs1p = {2'b01, c[9:7]};
+  assign rs2p = {2'b01, c[4:2]};
+  assign rdp  = rs2p;
+
+  logic [11:0] imm6, lwsp, ldsp, lw, ld, addi4, addi16;
+  logic [7:0]  swsp, sdsp;
+  logic [20:0] jimm;
+  logic [12:0] bimm;
+  assign imm6   = {{7{c[12]}}, c[6:2]};
+  assign lwsp   = {4'b0, c[3:2], c[12], c[6:4], 2'b0};
+  assign ldsp   = {3'b0, c[4:2], c[12], c[6:5], 3'b0};
+  assign swsp   = {c[8:7], c[12:9], 2'b0};
+  assign sdsp   = 8'({c[9:7], c[12:10], 3'b0});
+  assign lw     = {5'b0, c[5], c[12:10], c[6], 2'b0};
+  assign ld     = {4'b0, c[6:5], c[12:10], 3'b0};
+  assign addi4  = {2'b0, c[10:7], c[12:11], c[5], c[6], 2'b0};
+  assign addi16 = {{3{c[12]}}, c[4:3], c[5], c[2], c[6], 4'b0};
+  assign jimm   = {{10{c[12]}}, c[8], c[10:9], c[6], c[7], c[2], c[11], c[5:3], 1'b0};
+  assign bimm   = {{5{c[12]}}, c[6:5], c[2], c[11:10], c[4:3], 1'b0};
+  logic [11:0] sdspx;
+  assign sdspx  = {3'b0, c[9:7], c[12:10], 3'b0};
+
+  always_comb begin
+    x   = {16'b0, c};
+    ill = 1'b0;
+    case ({c[1:0], c[15:13]})
+      // ---------------- quadrant 0
+      5'b00_000: begin x = {addi4, 5'd2, 3'b000, rdp, OPI}; ill = (c[12:5] == 8'd0); end
+      5'b00_001: x = {ld, rs1p, 3'b011, rdp, FLD};
+      5'b00_010: x = {lw, rs1p, 3'b010, rdp, LD};
+      5'b00_011: x = {ld, rs1p, 3'b011, rdp, LD};
+      5'b00_101: x = {ld[11:5], rs2p, rs1p, 3'b011, ld[4:0], FST};
+      5'b00_110: x = {lw[11:5], rs2p, rs1p, 3'b010, lw[4:0], ST};
+      5'b00_111: x = {ld[11:5], rs2p, rs1p, 3'b011, ld[4:0], ST};
+      // ---------------- quadrant 1
+      5'b01_000: x = {imm6, rd, 3'b000, rd, OPI};
+      5'b01_001: begin x = {imm6, rd, 3'b000, rd, OPIW}; ill = (rd == 5'd0); end
+      5'b01_010: x = {imm6, 5'd0, 3'b000, rd, OPI};
+      5'b01_011: begin
+        if (rd == 5'd2) begin x = {addi16, 5'd2, 3'b000, 5'd2, OPI}; end
+        else            begin x = {{15{c[12]}}, c[6:2], rd, LUI}; end
+        ill = ({c[12], c[6:2]} == 6'd0);
+      end
+      5'b01_100: begin
+        case (c[11:10])
+          2'b00: x = {6'b000000, c[12], c[6:2], rs1p, 3'b101, rs1p, OPI};
+          2'b01: x = {6'b010000, c[12], c[6:2], rs1p, 3'b101, rs1p, OPI};
+          2'b10: x = {imm6, rs1p, 3'b111, rs1p, OPI};
+          default: begin
+            case ({c[12], c[6:5]})
+              3'b000: x = {7'b0100000, rs2p, rs1p, 3'b000, rs1p, OPR};
+              3'b001: x = {7'b0000000, rs2p, rs1p, 3'b100, rs1p, OPR};
+              3'b010: x = {7'b0000000, rs2p, rs1p, 3'b110, rs1p, OPR};
+              3'b011: x = {7'b0000000, rs2p, rs1p, 3'b111, rs1p, OPR};
+              3'b100: x = {7'b0100000, rs2p, rs1p, 3'b000, rs1p, OPRW};
+              3'b101: x = {7'b0000000, rs2p, rs1p, 3'b000, rs1p, OPRW};
+              default: ill = 1'b1;
+            endcase
+          end
+        endcase
+      end
+      5'b01_101: x = {jimm[20], jimm[10:1], jimm[11], jimm[19:12], 5'd0, JAL};
+      5'b01_110: x = {bimm[12], bimm[10:5], 5'd0, rs1p, 3'b000, bimm[4:1], bimm[11], BR};
+      5'b01_111: x = {bimm[12], bimm[10:5], 5'd0, rs1p, 3'b001, bimm[4:1], bimm[11], BR};
+      // ---------------- quadrant 2
+      5'b10_000: x = {6'b000000, c[12], c[6:2], rd, 3'b001, rd, OPI};
+      5'b10_001: x = {ldsp, 5'd2, 3'b011, rd, FLD};
+      5'b10_010: begin x = {lwsp, 5'd2, 3'b010, rd, LD}; ill = (rd == 5'd0); end
+      5'b10_011: begin x = {ldsp, 5'd2, 3'b011, rd, LD}; ill = (rd == 5'd0); end
+      5'b10_100: begin
+        if (!c[12]) begin
+          if (rs2 == 5'd0) begin x = {12'd0, rd, 3'b000, 5'd0, JALR}; ill = (rd == 5'd0); end
+          else             x = {7'd0, rs2, 5'd0, 3'b000, rd, OPR};
+        end else begin
+          if (rs2 == 5'd0) x = (rd == 5'd0) ? 32'h0010_0073 : {12'd0, rd, 3'b000, 5'd1, JALR};
+          else             x = {7'd0, rs2, rd, 3'b000, rd, OPR};
+        end
+      end
+      5'b10_101: x = {sdspx[11:5], rs2, 5'd2, 3'b011, sdspx[4:0], FST};
+      5'b10_110: x = {4'd0, swsp[7:5], rs2, 5'd2, 3'b010, swsp[4:0], ST};
+      5'b10_111: x = {sdspx[11:5], rs2, 5'd2, 3'b011, sdspx[4:0], ST};
+      default:   ill = (c[1:0] != 2'b11);
+    endcase
+  end
+  wire unused = &{1'b0, sdsp};
+endmodule

@@ -1,0 +1,756 @@
+// ============================================================================
+// lv_pkg : global parameters and types of the LV core
+//          RV64GC (+Zba/Zbb/Zbs/Zicond), M/S/U, Sv39, dual-issue out-of-order
+// ============================================================================
+// Floating-point latencies (cycles, 2 to 8), one per operation class and format.
+// Override on the command line, e.g. +define+LV_FP_LAT_FMA_D=6
+`ifndef LV_FP_LAT_FMA_S
+ `define LV_FP_LAT_FMA_S 4
+`endif
+`ifndef LV_FP_LAT_FMA_D
+ `define LV_FP_LAT_FMA_D 5
+`endif
+`ifndef LV_FP_LAT_CONV_S
+ `define LV_FP_LAT_CONV_S 3
+`endif
+`ifndef LV_FP_LAT_CONV_D
+ `define LV_FP_LAT_CONV_D 3
+`endif
+`ifndef LV_FP_LAT_MISC_S
+ `define LV_FP_LAT_MISC_S 2
+`endif
+`ifndef LV_FP_LAT_MISC_D
+ `define LV_FP_LAT_MISC_D 2
+`endif
+package lv_pkg;
+
+  // --------------------------------------------------------------------------
+  // Address widths.  PCs are kept as 40 bits (39-bit VA + 1 sign/non-canonical
+  // bit).  Physical addresses above PAW raise an access fault.
+  // --------------------------------------------------------------------------
+  localparam int unsigned VAW = 40;
+  localparam int unsigned PAW = 40;
+
+  // --------------------------------------------------------------------------
+  // Window sizes
+  // --------------------------------------------------------------------------
+  localparam int unsigned ROB_N   = 64;
+  localparam int unsigned ROB_W   = $clog2(ROB_N);
+  localparam int unsigned NPI     = 96;          // integer physical registers
+  localparam int unsigned NPF     = 64;          // FP physical registers
+  localparam int unsigned PRW     = 7;           // physical register index
+  localparam int unsigned TGW     = PRW + 1;     // {is_fp, preg}
+`ifndef LV_NSNAP
+`define LV_NSNAP 16
+`endif
+  localparam int unsigned NSNAP   = `LV_NSNAP;           // rename checkpoints
+  localparam int unsigned SNW     = $clog2(NSNAP);
+`ifndef LV_IQ_INT
+`define LV_IQ_INT 12
+`endif
+  localparam int unsigned IQ_INT_N = `LV_IQ_INT;         // per integer issue queue
+`ifndef LV_IQ_MEM
+`define LV_IQ_MEM 12
+`endif
+  localparam int unsigned IQ_MEM_N = `LV_IQ_MEM;
+  localparam int unsigned IQ_FP_N  = 12;
+  localparam int unsigned NLP     = 2;           // load ports; stores and all other operations use port 0
+`ifndef LV_LQ_N
+`define LV_LQ_N 32
+`endif
+  localparam int unsigned LQ_N    = `LV_LQ_N;           // power of two
+  localparam int unsigned LQ_W    = $clog2(LQ_N);
+  localparam int unsigned SQ_N    = 16;
+  localparam int unsigned SQ_W    = $clog2(SQ_N);
+  localparam int unsigned WB_N    = 8;           // post-commit write buffer
+  localparam int unsigned WB_W    = $clog2(WB_N);
+
+  // --------------------------------------------------------------------------
+  // Frontend
+  // --------------------------------------------------------------------------
+  localparam int unsigned FETCH_B  = 16;         // bytes per fetch block
+  localparam int unsigned IB_N     = 32;         // instruction buffer halfwords
+  localparam int unsigned IB_W     = $clog2(IB_N);
+  localparam int unsigned IBM_N    = 8;          // fetch blocks tracked in IB
+  localparam int unsigned IBM_W    = $clog2(IBM_N);
+`ifndef LV_BTB_SETS
+`define LV_BTB_SETS 512
+`endif
+  localparam int unsigned BTB_SETS = `LV_BTB_SETS;    // power of two
+  localparam int unsigned BTB_IW   = $clog2(BTB_SETS);
+  localparam int unsigned BTB_TW   = 14;         // partial tag
+  localparam int unsigned BHT_IW   = 11;         // 2^11 rows of 4 counters
+  localparam int unsigned GHR_W    = 64;
+  // Tagged direction tables (TAGE), history lengths 8, 18, 36 and 64
+  localparam int unsigned TG_N     = 4;
+  localparam int unsigned TG_IW    = 9;          // 512 entries each
+  localparam int unsigned TG_TW    = 9;
+`ifndef LV_NB_N
+`define LV_NB_N 64
+`endif
+  localparam int unsigned NB_N     = `LV_NB_N;   // next-block table, power of two
+  localparam int unsigned NB_W     = $clog2(NB_N);
+  localparam int unsigned NB_TW    = 10;         // partial tag
+  localparam int unsigned NB_LW    = 20;         // target bits
+  localparam int unsigned RAS_N    = 16;
+  localparam int unsigned RAS_W    = $clog2(RAS_N);
+
+  // --------------------------------------------------------------------------
+  // L1 caches: VIPT, 4 KiB per way, 64-byte lines
+  // --------------------------------------------------------------------------
+  localparam int unsigned LINE_B  = 64;
+`ifndef LV_IC_WAYS
+`define LV_IC_WAYS 8
+`endif
+  localparam int unsigned IC_WAYS = `LV_IC_WAYS;      // power of two; 4 KiB each
+  localparam int unsigned DC_WAYS = 4;
+  localparam int unsigned SETS    = 64;
+  localparam int unsigned SET_W   = 6;
+  localparam int unsigned TAG_W   = PAW - 12;
+  // The lowest bits of the D-cache tags are flip-flops: they choose the way before the SRAM has delivered
+  // the rest of the tag.  No two lines of a set have the same ones (see the fill engine in lv_dcache).
+  localparam int unsigned PTG_W   = 8;
+  localparam int unsigned DTG_W   = TAG_W - PTG_W;   // D-cache tag in the SRAM
+  localparam int unsigned NMSHR   = 4;
+  localparam int unsigned MSW     = $clog2(NMSHR);
+  localparam int unsigned ITLB_N  = 16;
+  localparam int unsigned DTLB_N  = 32;
+  localparam int unsigned STLB_SETS = 128;       // unified second-level TLB
+  localparam int unsigned STLB_WAYS = 4;
+  localparam int unsigned ASIDW   = 16;
+  // Physical memory protection: entries that can be written, 1 to 64; the others of the 64 read as zero
+`ifndef LV_PMP_N
+`define LV_PMP_N 16
+`endif
+  localparam int unsigned PMP_N   = `LV_PMP_N;
+
+  // Cacheable physical range.  Everything below DRAM_BASE is strongly ordered
+  // I/O; everything outside of both ranges raises an access fault.
+  localparam logic [PAW-1:0] DRAM_BASE = 40'h00_8000_0000;
+
+  function automatic logic pa_cacheable(input logic [PAW-1:0] pa, input logic [PAW-1:0] dram_end);
+    return (pa >= DRAM_BASE) && (pa < dram_end);
+  endfunction
+  function automatic logic pa_io(input logic [PAW-1:0] pa);
+    return pa < DRAM_BASE;
+  endfunction
+
+  // --------------------------------------------------------------------------
+  // Tags with wrap bit, age comparison
+  // --------------------------------------------------------------------------
+  typedef logic [ROB_W:0] rob_t;                 // {wrap, index}
+  typedef logic [LQ_W:0]  lqt_t;
+  typedef logic [SQ_W:0]  sqt_t;
+  typedef logic [TGW-1:0] ptag_t;                // {is_fp, preg}
+  typedef logic [VAW-1:0] vpc_t;
+
+  // a is strictly younger than b
+  function automatic logic rob_younger(input rob_t a, input rob_t b);
+    return (a[ROB_W] ^ b[ROB_W]) ^ (a[ROB_W-1:0] > b[ROB_W-1:0]);
+  endfunction
+
+  // Pipeline kill: either everything, or everything younger than .rob
+  typedef struct packed {
+    logic all;
+    logic valid;
+    rob_t rob;
+  } kill_t;
+
+  function automatic logic is_killed(input kill_t k, input rob_t r);
+    return k.all | (k.valid & rob_younger(r, k.rob));
+  endfunction
+
+  // --------------------------------------------------------------------------
+  // Functional units and operations
+  // --------------------------------------------------------------------------
+  typedef enum logic [3:0] {
+    FU_NONE  = 4'd0,   // completes at dispatch (exceptions, nops, xRET)
+    FU_ALU   = 4'd1,
+    FU_BRU   = 4'd2,   // conditional branches and JALR
+    FU_MUL   = 4'd3,
+    FU_DIV   = 4'd4,
+    FU_CSR   = 4'd5,   // executes at ROB head
+    FU_SYS   = 4'd6,   // executes at ROB head: WFI, SFENCE.VMA, FENCE.I
+    FU_LD    = 4'd7,
+    FU_ST    = 4'd8,
+    FU_AMO   = 4'd9,   // AMO, LR, SC
+    FU_FENCE = 4'd10,
+    FU_FP    = 4'd11
+  } fu_e;
+
+  typedef enum logic [5:0] {
+    ALU_ADD  = 6'd0,  ALU_SUB  = 6'd1,  ALU_SLL  = 6'd2,  ALU_SLT  = 6'd3,
+    ALU_SLTU = 6'd4,  ALU_XOR  = 6'd5,  ALU_SRL  = 6'd6,  ALU_SRA  = 6'd7,
+    ALU_OR   = 6'd8,  ALU_AND  = 6'd9,  ALU_LUI  = 6'd10, ALU_LINK = 6'd11,
+    // Zba
+    ALU_SH1ADD = 6'd12, ALU_SH2ADD = 6'd13, ALU_SH3ADD = 6'd14, ALU_ADDUW = 6'd15,
+    ALU_SH1ADDUW = 6'd16, ALU_SH2ADDUW = 6'd17, ALU_SH3ADDUW = 6'd18, ALU_SLLIUW = 6'd19,
+    // Zbb
+    ALU_ANDN = 6'd20, ALU_ORN = 6'd21, ALU_XNOR = 6'd22,
+    ALU_CLZ  = 6'd23, ALU_CTZ = 6'd24,
+    ALU_MAX  = 6'd26, ALU_MAXU = 6'd27, ALU_MIN = 6'd28, ALU_MINU = 6'd29,
+    ALU_SEXTB = 6'd30, ALU_SEXTH = 6'd31, ALU_ZEXTH = 6'd32,
+    ALU_ROL  = 6'd33, ALU_ROR = 6'd34, ALU_ORCB = 6'd35, ALU_REV8 = 6'd36,
+    // Zbs
+    ALU_BCLR = 6'd37, ALU_BEXT = 6'd38, ALU_BINV = 6'd39, ALU_BSET = 6'd40,
+    // Zicond
+    ALU_CZEQZ = 6'd41, ALU_CZNEZ = 6'd42
+  } alu_e;
+
+  // Branch op: funct3 for conditional branches
+  localparam logic [5:0] BR_JALR = 6'b001000;
+
+  // MUL/DIV op = funct3; the multiplier also counts bits
+  localparam logic [5:0] MUL_CPOP = 6'b001000;
+
+  // CSR op = funct3 ; SYS ops
+  localparam logic [5:0] SYS_WFI    = 6'd0;
+  localparam logic [5:0] SYS_SFENCE = 6'd1;
+  localparam logic [5:0] SYS_FENCEI = 6'd2;
+
+  // Memory op: [2:0]=funct3.  AMO op: [4:0]=funct5, size from .w
+  localparam logic [4:0] AMO_ADD = 5'b00000, AMO_SWAP = 5'b00001, AMO_LR   = 5'b00010,
+                         AMO_SC  = 5'b00011, AMO_XOR  = 5'b00100, AMO_OR   = 5'b01000,
+                         AMO_AND = 5'b01100, AMO_MIN  = 5'b10000, AMO_MAX  = 5'b10100,
+                         AMO_MINU= 5'b11000, AMO_MAXU = 5'b11100;
+
+  // --------------------------------------------------------------------------
+  // Floating point operations, latency classes and per-format latencies
+  // --------------------------------------------------------------------------
+  typedef enum logic [5:0] {
+    FP_ADD = 6'd0, FP_SUB = 6'd1, FP_MUL = 6'd2, FP_MADD = 6'd3, FP_MSUB = 6'd4,
+    FP_NMSUB = 6'd5, FP_NMADD = 6'd6,
+    FP_DIV = 6'd7, FP_SQRT = 6'd8,
+    FP_SGNJ = 6'd9, FP_SGNJN = 6'd10, FP_SGNJX = 6'd11, FP_MIN = 6'd12, FP_MAX = 6'd13,
+    FP_LE = 6'd14, FP_LT = 6'd15, FP_EQ = 6'd16, FP_CLASS = 6'd17,
+    FP_MVXF = 6'd18, FP_MVFX = 6'd19,
+    FP_F2W = 6'd20, FP_F2WU = 6'd21, FP_F2L = 6'd22, FP_F2LU = 6'd23,
+    FP_W2F = 6'd24, FP_WU2F = 6'd25, FP_L2F = 6'd26, FP_LU2F = 6'd27,
+    FP_F2F = 6'd28
+  } fpop_e;
+
+  localparam logic FMT_S = 1'b0;
+  localparam logic FMT_D = 1'b1;
+
+  // Latency classes.  Each (class, format) pair has an independent latency.
+  typedef enum logic [1:0] {
+    FPC_FMA  = 2'd0,   // add, sub, mul, fused multiply-add
+    FPC_CONV = 2'd1,   // int<->fp and fp<->fp conversions
+    FPC_MISC = 2'd2,   // sign injection, min/max, compare, classify, moves
+    FPC_DIV  = 2'd3    // iterative divide / square root (variable latency)
+  } fpcls_e;
+
+  localparam int unsigned FP_LAT_FMA_S  = `LV_FP_LAT_FMA_S;
+  localparam int unsigned FP_LAT_FMA_D  = `LV_FP_LAT_FMA_D;
+  localparam int unsigned FP_LAT_CONV_S = `LV_FP_LAT_CONV_S;
+  localparam int unsigned FP_LAT_CONV_D = `LV_FP_LAT_CONV_D;
+  localparam int unsigned FP_LAT_MISC_S = `LV_FP_LAT_MISC_S;
+  localparam int unsigned FP_LAT_MISC_D = `LV_FP_LAT_MISC_D;
+  localparam int unsigned FP_LAT_MAX    = 8;     // depth of the result-bus reservation
+
+  function automatic fpcls_e fp_class(input logic [5:0] op);
+    case (op)
+      FP_ADD, FP_SUB, FP_MUL, FP_MADD, FP_MSUB, FP_NMSUB, FP_NMADD: return FPC_FMA;
+      FP_DIV, FP_SQRT:                                              return FPC_DIV;
+      FP_F2W, FP_F2WU, FP_F2L, FP_F2LU, FP_W2F, FP_WU2F, FP_L2F, FP_LU2F, FP_F2F: return FPC_CONV;
+      default:                                                      return FPC_MISC;
+    endcase
+  endfunction
+
+  function automatic logic [3:0] fp_latency(input logic [1:0] cls, input logic fmt);
+    case (cls)
+      FPC_FMA:  return (fmt == FMT_S) ? 4'(FP_LAT_FMA_S)  : 4'(FP_LAT_FMA_D);
+      FPC_CONV: return (fmt == FMT_S) ? 4'(FP_LAT_CONV_S) : 4'(FP_LAT_CONV_D);
+      FPC_MISC: return (fmt == FMT_S) ? 4'(FP_LAT_MISC_S) : 4'(FP_LAT_MISC_D);
+      default:  return 4'd0;
+    endcase
+  endfunction
+
+  // --------------------------------------------------------------------------
+  // Exceptions
+  // --------------------------------------------------------------------------
+  localparam logic [4:0] EXC_IADDR   = 5'd0,  EXC_IACCESS = 5'd1,  EXC_ILLEGAL = 5'd2,
+                         EXC_BREAK   = 5'd3,  EXC_LADDR   = 5'd4,  EXC_LACCESS = 5'd5,
+                         EXC_SADDR   = 5'd6,  EXC_SACCESS = 5'd7,  EXC_UCALL   = 5'd8,
+                         EXC_SCALL   = 5'd9,  EXC_MCALL   = 5'd11, EXC_IPAGE   = 5'd12,
+                         EXC_LPAGE   = 5'd13, EXC_SPAGE   = 5'd15;
+  localparam logic [4:0] EXC_INTR    = 5'd31;    // internal: interrupt marker
+
+  localparam logic [1:0] PRV_U = 2'd0, PRV_S = 2'd1, PRV_M = 2'd3;
+
+  // --------------------------------------------------------------------------
+  // Branch prediction
+  // --------------------------------------------------------------------------
+  typedef enum logic [1:0] {
+    BT_COND = 2'd0, BT_JUMP = 2'd1, BT_CALL = 2'd2, BT_RET = 2'd3
+  } brty_e;
+
+  typedef struct packed {
+    logic [TG_TW-1:0]  tag;
+    logic [2:0]        slot;       // halfword of the block the branch ends in
+    logic [2:0]        ctr;        // taken if >= 4
+    logic              u;          // has been useful
+  } tge_t;
+
+  // Per fetch block prediction record, kept for repair and training
+  typedef struct packed {
+    logic              taken;
+    vpc_t              target;
+    logic [GHR_W-1:0]  ghr;        // history at the entry of this block
+    logic [TG_N-1:0][TG_IW-1:0] tix;  // tagged tables: rows read for this block
+    logic [TG_N-1:0]   tm;         // ... tag match
+    tge_t [TG_N-1:0]   te;         // ... entry
+    logic [RAS_W-1:0]  ras_ptr;    // RAS state before this block
+    vpc_t              ras_top;
+    logic [3:0][1:0]   ctr;        // direction counters read for this block
+    logic [1:0]        btb_hit;    // which BTB ways hit
+    logic [1:0][2:0]   btb_off;    // ... and at which halfword
+  } bpmeta_t;
+
+  // Per branch record carried to the branch unit
+  typedef struct packed {
+    logic              taken;
+    vpc_t              target;
+    logic [GHR_W-1:0]  ghr;
+    logic [TG_N-1:0][TG_IW-1:0] tix;
+    logic [TG_N-1:0]   th;         // tagged entry belongs to this branch
+    logic [TG_N-1:0][2:0] tc;
+    logic [TG_N-1:0]   tu;
+    logic [RAS_W-1:0]  ras_ptr;
+    vpc_t              ras_top;
+    logic [1:0]        ctr;
+    logic              btb_hit;
+    logic              btb_way;
+    brty_e             ty;
+  } brinfo_t;
+
+  typedef struct packed {
+    logic              valid;
+    vpc_t              pc;
+    logic              ghr_v;      // restore history / RAS
+    logic [GHR_W-1:0]  ghr;        // new history
+    logic [GHR_W-1:0]  ghr_pre;    // history at the entry of the previous block
+    logic              same;       // the target is in the same block: rows are known
+    logic [TG_N-1:0][TG_IW-1:0] tix;
+    logic              ras_v;
+    logic [RAS_W-1:0]  ras_ptr;
+    logic              ras_top_v;
+    vpc_t              ras_top;    // written at ras_ptr
+    logic              nopred;     // suppress prediction for the first block
+  } redirect_t;
+
+  typedef struct packed {
+    logic              valid;      // BTB write
+    logic              inval;
+    vpc_t              pc;         // address of the last halfword of the branch
+    vpc_t              target;
+    brty_e             ty;
+    logic              way_v;
+    logic              way;
+  } bpupd_t;
+
+  // Training of the direction predictor with a resolved conditional branch.  All
+  // values are those read at the prediction.
+  typedef struct packed {
+    logic              valid;
+    logic              taken;
+    vpc_t              pc;         // address of the last halfword of the branch
+    logic [GHR_W-1:0]  ghr;
+    logic [1:0]        ctr;
+    logic [TG_N-1:0][TG_IW-1:0] tix;
+    logic [TG_N-1:0]   th;
+    logic [TG_N-1:0][2:0] tc;
+    logic [TG_N-1:0]   tu;
+  } bptrn_t;
+
+  // Global history: every taken control transfer shifts in two bits and a hash of its
+  // address and target
+  function automatic logic [5:0] hist_mix(input vpc_t brpc, input vpc_t tgt);
+    return brpc[6:1] ^ tgt[7:2];
+  endfunction
+  function automatic logic [GHR_W-1:0] hist_tk(input logic [GHR_W-1:0] h, input vpc_t brpc, input vpc_t tgt);
+    return {h[GHR_W-3:0], 2'b00} ^ GHR_W'(hist_mix(brpc, tgt));
+  endfunction
+
+  // Row and tag hashes of the tagged tables
+  function automatic int unsigned tg_len(input int unsigned t);
+    case (t) 0: return 8; 1: return 18; 2: return 36; default: return 64; endcase
+  endfunction
+  function automatic logic [TG_IW-1:0] tg_fidx(input int unsigned t, input logic [GHR_W-1:0] h);
+    logic [TG_IW-1:0] r;
+    r = '0;
+    for (int unsigned i = 0; i < GHR_W; i++) if (i < tg_len(t)) r[i % TG_IW] ^= h[i];
+    return r;
+  endfunction
+  function automatic logic [TG_IW-1:0] tg_row(input vpc_t pc, input logic [TG_IW-1:0] f);
+    return pc[4 +: TG_IW] ^ pc[4+TG_IW +: TG_IW] ^ f;
+  endfunction
+  function automatic logic [TG_TW-1:0] tg_ftag(input int unsigned t, input logic [GHR_W-1:0] h);
+    logic [TG_TW-1:0] r;
+    logic [TG_TW-2:0] q;
+    r = '0; q = '0;
+    for (int unsigned i = 0; i < GHR_W; i++)
+      if (i < tg_len(t)) begin r[i % TG_TW] ^= h[i]; q[i % (TG_TW-1)] ^= h[i]; end
+    return r ^ {q, 1'b0};
+  endfunction
+
+  // --------------------------------------------------------------------------
+  // SRAM macro interface (ports sram_* of lv_core)
+  //
+  // The core contains no large memory: every array below is a request driven
+  // by the core and a read-data input.  Contract for all of them:
+  //   * inputs are sampled at the rising clock edge
+  //   * read data is valid at the end of the following cycle only.  It goes straight into a register of the
+  //     core, without a gate in between: the address of cycle n gives data to work with in cycle n+2.  A
+  //     stage that cannot take the data must issue the address again.
+  //   * 1RW: en && !we reads, en && we writes the groups selected by wmask;
+  //     read data after a write is never used
+  //   * 1R1W: the core never reads and writes the same word in one cycle
+  //   * contents after power-up may be random: valid bits are flip-flops, the BTB is cleared by the core
+  //
+  //   port       macros  words x bits            type  write mask
+  //   ic_tag       1       64 x  8*TAG_W (224)   1RW   per way
+  //   ic_dat       8      256 x 128              1RW   none     [way]
+  //   dc_tag       2       64 x  4*DTG_W (80)    1RW   per way  [copy], one for each load port
+  //   dc_dat      2x4     256 x 128              1RW   per byte [copy][way]
+  //   stlb         1      128 x  4*STLB_EW (280) 1RW   per way
+  //   btb          2      512 x BTB_EW (59)      1R1W  none     [way]
+  //   bht          1     2048 x   8              1R1W  per 2-bit counter
+  //   tage         4      512 x  16              1R1W  none     [table]
+  // --------------------------------------------------------------------------
+  typedef struct packed {
+    logic              v;           // cleared by the core itself after reset
+    logic [BTB_TW-1:0] tag;
+    logic [2:0]        off;
+    brty_e             ty;
+    logic [VAW-1:1]    target;
+  } btbe_t;
+  localparam int unsigned BTB_EW = $bits(btbe_t);
+
+  localparam int unsigned STLB_IW = $clog2(STLB_SETS);
+  typedef struct packed {
+    logic [26-STLB_IW:0] tag;
+    logic [ASIDW-1:0]    asid;
+    logic                g;
+    logic [27:0]         ppn;
+    logic                u, r, w, x, d;
+  } stlbe_t;
+  localparam int unsigned STLB_EW = $bits(stlbe_t);
+
+  typedef struct packed {
+    logic                          en, we;
+    logic [IC_WAYS-1:0]            wmask;
+    logic [SET_W-1:0]              addr;
+    logic [IC_WAYS-1:0][TAG_W-1:0] wdata;
+  } ic_tag_req_t;
+  typedef struct packed {
+    logic [IC_WAYS-1:0]            en;       // [way]
+    logic                          we;
+    logic [SET_W+1:0]              addr;     // {set, 16-byte beat}
+    logic [127:0]                  wdata;    // common to all ways
+  } ic_dat_req_t;
+  typedef struct packed {
+    logic                          en, we;
+    logic [DC_WAYS-1:0]            wmask;
+    logic [SET_W-1:0]              addr;
+    logic [DC_WAYS-1:0][DTG_W-1:0] wdata;
+  } dc_tag_req_t;
+  typedef struct packed {
+    logic [DC_WAYS-1:0]            en, we;   // [way]
+    logic [15:0]                   wmask;
+    logic [SET_W+1:0]              addr;     // {set, 16-byte beat}
+    logic [127:0]                  wdata;
+  } dc_dat_req_t;
+  typedef struct packed {
+    logic                          en, we;
+    logic [STLB_WAYS-1:0]          wmask;
+    logic [STLB_IW-1:0]            addr;
+    logic [STLB_WAYS-1:0][STLB_EW-1:0] wdata;
+  } stlb_req_t;
+  typedef struct packed {
+    logic                          ren;
+    logic [BTB_IW-1:0]             raddr;
+    logic [1:0]                    wen;      // [way]
+    logic [BTB_IW-1:0]             waddr;
+    logic [BTB_EW-1:0]             wdata;
+  } btb_req_t;
+  typedef struct packed {
+    logic                          ren;
+    logic [BHT_IW-1:0]             raddr;
+    logic                          wen;
+    logic [3:0]                    wmask;
+    logic [BHT_IW-1:0]             waddr;
+    logic [7:0]                    wdata;
+  } bht_req_t;
+
+  typedef struct packed {
+    logic                          ren;
+    logic [TG_N-1:0][TG_IW-1:0]    raddr;
+    logic [TG_N-1:0]               wen;
+    logic [TG_N-1:0][TG_IW-1:0]    waddr;
+    tge_t [TG_N-1:0]               wdata;
+  } tage_req_t;
+
+  typedef logic [IC_WAYS-1:0][TAG_W-1:0]       ic_tag_rd_t;
+  typedef logic [IC_WAYS-1:0][127:0]           ic_dat_rd_t;
+  typedef logic [DC_WAYS-1:0][DTG_W-1:0]       dc_tag_rd_t;
+  typedef logic [DC_WAYS-1:0][127:0]           dc_dat_rd_t;
+  typedef logic [STLB_WAYS-1:0][STLB_EW-1:0]   stlb_rd_t;
+  typedef logic [1:0][BTB_EW-1:0]              btb_rd_t;
+  typedef logic [3:0][1:0]                     bht_rd_t;
+  typedef tge_t [TG_N-1:0]                     tage_rd_t;
+
+  // --------------------------------------------------------------------------
+  // Decoded micro-op
+  // --------------------------------------------------------------------------
+  typedef struct packed {
+    vpc_t        pc;
+    logic        rvc;
+    logic [31:0] inst;       // expanded instruction (raw bits for tval if illegal)
+    fu_e         fu;
+    logic [5:0]  op;
+    logic        w;          // 32-bit operation
+    logic        fmt;        // FP format
+    logic        fmt2;       // FP source format of FCVT.x.y
+    logic [2:0]  rm;
+    logic [4:0]  rs1, rs2, rs3, rd;
+    logic        rs1_v, rs2_v, rs3_v, rd_v;
+    logic        rs1_fp, rs2_fp, rd_fp;
+    logic        use_imm;
+    logic        use_pc;
+    logic [31:0] imm;
+    logic        is_jal;
+    logic        is_xret;    // MRET/SRET
+    logic        xret_m;
+    logic        flush;      // refetch after commit
+    logic        snap;       // needs a rename checkpoint
+    brty_e       ty;
+    logic        exc;
+    logic [4:0]  cause;
+    logic        tval_p2;    // fetch fault in second halfword
+    logic        bogus;      // prediction marker inside the instruction
+    brinfo_t     bi;
+  } dec_t;
+
+  // Renamed micro-op
+  typedef struct packed {
+    dec_t           d;
+    logic [PRW-1:0] ps1, ps2, ps3;
+    logic [PRW-1:0] pd, pold;
+    logic [SNW-1:0] snap;
+  } ren_t;
+
+  // --------------------------------------------------------------------------
+  // Wakeup and result buses
+  // --------------------------------------------------------------------------
+  // ldv : unconfirmed loads that a value depends on, as seen in the *next* cycle: one
+  // shift register for each load port.  A load that turns out not to deliver raises
+  // the cancel bit of its port when it has reached the last position.
+  localparam int unsigned LDVD = 3;
+  localparam int unsigned LDVW = NLP * LDVD;
+  function automatic logic [LDVW-1:0] ldv_new(input int unsigned p);
+    return LDVW'(1) << (p * LDVD);
+  endfunction
+  function automatic logic [LDVW-1:0] ldv_age(input logic [LDVW-1:0] l);
+    for (int p = 0; p < NLP; p++) ldv_age[p*LDVD +: LDVD] = l[p*LDVD +: LDVD] << 1;
+  endfunction
+  function automatic logic ldv_hit(input logic [LDVW-1:0] l, input logic [NLP-1:0] cn);
+    ldv_hit = 1'b0;
+    for (int p = 0; p < NLP; p++) ldv_hit |= cn[p] & l[p*LDVD + LDVD-1];
+  endfunction
+  typedef struct packed {
+    logic            v;
+    ptag_t           tag;
+    logic [LDVW-1:0] ldv;
+  } wake_t;
+
+  typedef struct packed {
+    logic           v;
+    logic [PRW-1:0] p;
+    logic [63:0]    data;
+  } wbus_t;
+
+  localparam int unsigned NWK  = 6;              // wakeups: ALU0, ALU1, load 0, long latency, FPU, load 1
+  localparam int unsigned NWI  = 5;              // integer register write ports: ALU0, ALU1, load 0, long latency, load 1
+  localparam int unsigned NWF  = 3;              // FP register write ports: FPU, load 0, load 1
+  localparam int unsigned NWR  = NWI + NWF;
+
+  // --------------------------------------------------------------------------
+  // Control signals of the integer ALU, decoded one stage before the operation
+  // --------------------------------------------------------------------------
+  typedef struct packed {
+    logic       w;                    // 32-bit result
+    logic       zx, sub;              // adder: zero-extend a, subtract
+    logic [3:0] shn;                  // adder: shift a left by 0..3, one-hot
+    logic       left, arith, rot;     // shifter
+    logic       clz;                  // count from the top
+    logic       inv, bit1;            // logic unit: invert operand b, operand b is a single bit
+    logic       uns, max, min, czeqz, cznez;
+    logic       lt, bext, cnt, sxb, sxh, zxh, orcb, rev8;
+    logic       r_sum, r_sh, r_and, r_or, r_xor, r_b, r_x;      // result
+  } aluc_t;
+  function automatic aluc_t alu_dec(input logic [5:0] op, input logic w);
+    aluc_t c;
+    c = '0; c.w = w; c.shn = 4'b0001;
+    case (op)
+      ALU_ADD:      c.r_sum = 1'b1;
+      ALU_ADDUW:    begin c.r_sum = 1'b1; c.zx = 1'b1; end
+      ALU_SH1ADD:   begin c.r_sum = 1'b1; c.shn = 4'b0010; end
+      ALU_SH2ADD:   begin c.r_sum = 1'b1; c.shn = 4'b0100; end
+      ALU_SH3ADD:   begin c.r_sum = 1'b1; c.shn = 4'b1000; end
+      ALU_SH1ADDUW: begin c.r_sum = 1'b1; c.shn = 4'b0010; c.zx = 1'b1; end
+      ALU_SH2ADDUW: begin c.r_sum = 1'b1; c.shn = 4'b0100; c.zx = 1'b1; end
+      ALU_SH3ADDUW: begin c.r_sum = 1'b1; c.shn = 4'b1000; c.zx = 1'b1; end
+      ALU_SUB:      begin c.r_sum = 1'b1; c.sub = 1'b1; end
+      ALU_SLT:      begin c.lt = 1'b1; c.sub = 1'b1; end
+      ALU_SLTU:     begin c.lt = 1'b1; c.sub = 1'b1; c.uns = 1'b1; end
+      ALU_MAX:      begin c.max = 1'b1; c.sub = 1'b1; end
+      ALU_MAXU:     begin c.max = 1'b1; c.sub = 1'b1; c.uns = 1'b1; end
+      ALU_MIN:      begin c.min = 1'b1; c.sub = 1'b1; end
+      ALU_MINU:     begin c.min = 1'b1; c.sub = 1'b1; c.uns = 1'b1; end
+      ALU_SLL:      begin c.r_sh = 1'b1; c.left = 1'b1; end
+      ALU_SLLIUW:   begin c.r_sh = 1'b1; c.left = 1'b1; c.zx = 1'b1; end
+      ALU_SRL:      c.r_sh = 1'b1;
+      ALU_SRA:      begin c.r_sh = 1'b1; c.arith = 1'b1; end
+      ALU_ROL:      begin c.r_sh = 1'b1; c.rot = 1'b1; c.left = 1'b1; end
+      ALU_ROR:      begin c.r_sh = 1'b1; c.rot = 1'b1; end
+      ALU_AND:      c.r_and = 1'b1;
+      ALU_OR:       c.r_or = 1'b1;
+      ALU_XOR:      c.r_xor = 1'b1;
+      ALU_ANDN:     begin c.r_and = 1'b1; c.inv = 1'b1; end
+      ALU_ORN:      begin c.r_or  = 1'b1; c.inv = 1'b1; end
+      ALU_XNOR:     begin c.r_xor = 1'b1; c.inv = 1'b1; end
+      ALU_BCLR:     begin c.r_and = 1'b1; c.bit1 = 1'b1; c.inv = 1'b1; end
+      ALU_BINV:     begin c.r_xor = 1'b1; c.bit1 = 1'b1; end
+      ALU_BSET:     begin c.r_or  = 1'b1; c.bit1 = 1'b1; end
+      ALU_BEXT:     begin c.bext  = 1'b1; c.bit1 = 1'b1; end
+      ALU_LUI:      c.r_b = 1'b1;
+      ALU_CLZ:      begin c.cnt = 1'b1; c.clz = 1'b1; end
+      ALU_CTZ:      c.cnt = 1'b1;
+      ALU_SEXTB:    c.sxb = 1'b1;
+      ALU_SEXTH:    c.sxh = 1'b1;
+      ALU_ZEXTH:    c.zxh = 1'b1;
+      ALU_ORCB:     c.orcb = 1'b1;
+      ALU_REV8:     c.rev8 = 1'b1;
+      ALU_CZEQZ:    c.czeqz = 1'b1;
+      ALU_CZNEZ:    c.cznez = 1'b1;
+      default:      ;
+    endcase
+    return c;
+  endfunction
+
+  // --------------------------------------------------------------------------
+  // Issue queue payloads
+  // --------------------------------------------------------------------------
+  typedef struct packed {
+    fu_e            fu;
+    logic [5:0]     op;
+    logic           w;
+    logic           use_imm;
+    logic           use_pc;
+    logic [31:0]    imm;
+    vpc_t           pc;
+    logic           rvc;
+    logic [SNW-1:0] snap;
+    logic           rd_v;
+    logic [PRW-1:0] pd;
+  } intp_t;
+
+  typedef struct packed {
+    fu_e            fu;
+    logic [5:0]     op;
+    logic           w;
+    logic [11:0]    imm;
+    logic           rd_v;
+    logic           rd_fp;
+    logic [PRW-1:0] pd;
+    lqt_t           lq;
+    sqt_t           sq;
+    logic           dep;        // predicted to depend on an older store
+  } memp_t;
+
+  typedef struct packed {
+    logic [5:0]     op;
+    logic           fmt;
+    logic           fmt2;
+    logic [2:0]     rm;
+    logic           rd_fp;
+    logic [PRW-1:0] pd;
+    logic [FP_LAT_MAX:2] lat;   // latency, one-hot; zero for divisions
+  } fpp_t;
+
+  // --------------------------------------------------------------------------
+  // Exception report
+  // --------------------------------------------------------------------------
+  typedef struct packed {
+    logic        v;
+    rob_t        rob;
+    logic [4:0]  cause;
+    logic [63:0] tval;
+  } excrep_t;
+
+  // --------------------------------------------------------------------------
+  // MMU
+  // --------------------------------------------------------------------------
+  typedef struct packed {
+    logic [27:0]      ppn;       // PAW-12
+    logic             u, r, w, x, d, g;
+    logic [1:0]       lvl;       // 0: 4K, 1: 2M, 2: 1G
+    logic [ASIDW-1:0] asid;
+    logic [26:0]      vpn;
+  } tlbe_t;
+
+  typedef struct packed {
+    logic [1:0]       prv;       // effective privilege of data accesses
+    logic             sum;
+    logic             mxr;
+    logic             vm;        // translation active
+    logic [ASIDW-1:0] asid;
+    logic [43:0]      ppn;
+  } vmctx_t;
+
+  typedef enum logic [1:0] { ACC_X = 2'd0, ACC_R = 2'd1, ACC_W = 2'd2 } acc_e;
+
+  // One entry of the physical memory protection, decoded.  Without 'napot' and 'tor' it is off.
+  typedef struct packed {
+    logic             l, x, w, r;
+    logic             napot, tor;
+    logic [PAW-1:12]  addr;
+    logic [PAW-1:12]  mask;      // napot: address bits inside the region
+  } pmpe_t;
+
+  function automatic logic perm_ok(input tlbe_t e, input logic [1:0] acc, input logic [1:0] prv,
+                                   input logic sum, input logic mxr);
+    logic u_ok, a_ok;
+    if (acc == ACC_X) u_ok = (prv == PRV_U) ? e.u : ~e.u;
+    else              u_ok = (prv == PRV_U) ? e.u : (~e.u | sum);
+    case (acc)
+      ACC_X:   a_ok = e.x;
+      ACC_R:   a_ok = e.r | (mxr & e.x);
+      default: a_ok = e.w & e.d;
+    endcase
+    return u_ok & a_ok;
+  endfunction
+
+  // --------------------------------------------------------------------------
+  // AXI4 (128-bit data, 40-bit address, 4-bit ID)
+  // --------------------------------------------------------------------------
+  localparam int unsigned AXI_DW  = 128;
+  localparam int unsigned AXI_IDW = 4;
+  localparam logic [1:0] AXID_D = 2'b00, AXID_I = 2'b01, AXID_U = 2'b10;
+
+  // --------------------------------------------------------------------------
+  // Commit trace (simulation and performance counters)
+  // --------------------------------------------------------------------------
+  typedef struct packed {
+    logic           v;
+    logic [63:0]    pc;
+    logic [31:0]    inst;
+    logic           rvc;
+    logic           rd_v;
+    logic           rd_fp;
+    logic [4:0]     rd;
+    logic [PRW-1:0] pd;
+  } trace_t;
+
+endpackage

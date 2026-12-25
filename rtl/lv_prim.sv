@@ -1,0 +1,171 @@
+// ============================================================================
+// Arithmetic building blocks with logarithmic depth
+// ============================================================================
+
+// Leading zero count.  n is 0..W-1; z is set (and n is all ones in the padded
+// width) if the input is zero.
+module lv_lzc #(
+  parameter int unsigned W = 64,
+  localparam int unsigned L = $clog2(W)
+) (
+  input  logic [W-1:0] a,
+  output logic [L-1:0] n,
+  output logic         z
+);
+  localparam int unsigned N = 1 << L;
+  logic [N-1:0] x;
+  assign x = N'(a) << (N - W);
+  // binary tree in heap order: node 1 is the root, node k has the children 2k+1
+  // (more significant half) and 2k; the leaves are N..2N-1
+  always_comb begin
+    logic [2*N-1:0]        v;
+    logic [2*N-1:0][L-1:0] c;
+    v = '0; c = '0;
+    for (int k = 0; k < N; k++) v[N + k] = x[k];
+    for (int l = 0; l < L; l++)
+      for (int k = (N >> (l+1)); k < (N >> l); k++) begin
+        v[k] = v[2*k+1] | v[2*k];
+        c[k] = v[2*k+1] ? c[2*k+1] : (c[2*k] | (L'(1) << l));
+      end
+    n = c[1];
+    z = ~v[1];
+  end
+endmodule
+
+// AND-OR multiplexer with one-hot select.  Written as one reduction per bit, because a loop
+// of 'y |= ...' becomes a chain with one gate per input in synthesis.
+module lv_aomux #(
+  parameter int unsigned N = 4,
+  parameter int unsigned W = 8
+) (
+  input  logic [N-1:0]        sel,
+  input  logic [N-1:0][W-1:0] d,
+  output logic [W-1:0]        y
+);
+  always_comb
+    for (int b = 0; b < W; b++) begin
+      logic [N-1:0] t;
+      for (int i = 0; i < N; i++) t[i] = sel[i] & d[i][b];
+      y[b] = |t;
+    end
+endmodule
+
+// Inverters that stay where they are: a module of its own is mapped alone, so synthesis cannot merge them.  Used to
+// drive a group of loads that will stand together.
+module lv_inv #(parameter int unsigned W = 8) (input logic [W-1:0] a, output logic [W-1:0] y);
+  assign y = ~a;
+endmodule
+
+// Last gates of the operand bypass: the results of this cycle (d, one-hot select) are late, all other
+// sources are already combined in e, which is zero when one of d is selected.  A module of its own, so
+// that synthesis cannot move the late data further in.
+module lv_late #(
+  parameter int unsigned N = 5,
+  parameter int unsigned W = 64
+) (
+  input  logic [N-1:0]        sel,
+  input  logic [N-1:0][W-1:0] d,
+  input  logic [W-1:0]        e,
+  output logic [W-1:0]        y
+);
+  always_comb
+    for (int b = 0; b < W; b++) begin
+      logic [N:0] t;
+      for (int i = 0; i < N; i++) t[i] = sel[i] & d[i][b];
+      t[N] = e[b];
+      y[b] = |t;
+    end
+endmodule
+
+// Operand of an instruction: result of this cycle (x), write-back register (w), register file or,
+// with ov, the value od.
+module lv_byp import lv_pkg::*; #(
+  parameter int unsigned NX = 5,
+  parameter int unsigned NW = 5
+) (
+  input  logic [PRW-1:0]  p,
+  input  logic [63:0]     rfd,
+  input  logic            ov,
+  input  logic [63:0]     od,
+  input  wbus_t [NX-1:0]  x,
+  input  wbus_t [NW-1:0]  w,
+  output logic [63:0]     y
+);
+  logic [NX-1:0]       sx;
+  logic [NW-1:0]       sw;
+  logic [NX-1:0][63:0] xd;
+  logic [NW+1:0]       es;
+  logic [NW+1:0][63:0] ed;
+  logic [63:0]         e;
+  always_comb begin
+    for (int k = 0; k < NX; k++) begin sx[k] = x[k].v & (x[k].p == p) & ~ov; xd[k] = x[k].data; end
+    for (int k = 0; k < NW; k++) begin sw[k] = w[k].v & (w[k].p == p); ed[k] = w[k].data; es[k] = sw[k] & ~(|sx) & ~ov; end
+    es[NW]   = ~(|sw) & ~(|sx) & ~ov; ed[NW]   = rfd;
+    es[NW+1] = ov;                    ed[NW+1] = od;
+  end
+  lv_aomux #(.N(NW+2), .W(64)) u_e (.sel(es), .d(ed), .y(e));
+  lv_late #(.N(NX), .W(64)) u_l (.sel(sx), .d(xd), .e, .y);
+endmodule
+
+// Row of 3:2 compressors reducing R operands to two, recursively.
+module lv_csa_tree #(
+  parameter int unsigned R = 3,
+  parameter int unsigned W = 8
+) (
+  input  logic [R-1:0][W-1:0] x,
+  output logic [W-1:0]        s, c
+);
+  if (R == 1) begin : g_1
+    assign s = x[0]; assign c = '0;
+  end else if (R == 2) begin : g_2
+    assign s = x[0]; assign c = x[1];
+  end else begin : g_n
+    localparam int unsigned T = R / 3;
+    localparam int unsigned Q = 2*T + (R - 3*T);
+    logic [Q-1:0][W-1:0] y;
+    for (genvar i = 0; i < T; i++) begin : g_t
+      assign y[2*i]   = x[3*i] ^ x[3*i+1] ^ x[3*i+2];
+      assign y[2*i+1] = {(x[3*i][W-2:0] & x[3*i+1][W-2:0]) | (x[3*i][W-2:0] & x[3*i+2][W-2:0])
+                         | (x[3*i+1][W-2:0] & x[3*i+2][W-2:0]), 1'b0};
+    end
+    for (genvar i = 3*T; i < R; i++) begin : g_r
+      assign y[2*T + i - 3*T] = x[i];
+    end
+    lv_csa_tree #(.R(Q), .W(W)) u_n (.x(y), .s, .c);
+  end
+endmodule
+
+// Unsigned P x P multiplier with a redundant result: a * b = s + c mod 2**W.
+// Radix-4 Booth recoding; the sign of every row is replaced by its complement
+// and a constant.
+module lv_mul_csa #(parameter int unsigned P = 53, parameter int unsigned W = 2*P) (
+  input  logic [P-1:0]   a, b,
+  output logic [W-1:0]   s, c
+);
+  localparam int unsigned R = P/2 + 1;
+  logic [2*R:0] bx;
+  assign bx = (2*R+1)'({1'b0, b, 1'b0});
+  logic [R+1:0][W-1:0] x;
+  logic [R-1:0]        ng;
+  for (genvar i = 0; i < R; i++) begin : g_r
+    logic         one, two;
+    logic [P:0]   m;
+    logic [P+1:0] p;                                    // |digit| * a, inverted if negative, sign
+    assign one   = bx[2*i+1] ^ bx[2*i];
+    assign two   = (bx[2*i+2] ^ bx[2*i+1]) & ~one;
+    assign ng[i] = bx[2*i+2];
+    assign m     = ({(P+1){one}} & {1'b0, a}) | ({(P+1){two}} & {a, 1'b0});
+    assign p     = {~ng[i], m ^ {(P+1){ng[i]}}};
+    assign x[i]  = W'(p) << (2*i);
+  end
+  always_comb begin
+    logic [W-1:0] k;
+    x[R] = '0; k = '0;
+    for (int i = 0; i < R; i++) begin
+      if (2*i < W)       x[R][2*i] = ng[i];
+      if (2*i + P+1 < W) k = k - (W'(1) << (2*i + P + 1));
+    end
+    x[R+1] = k;
+  end
+  lv_csa_tree #(.R(R+2), .W(W)) u_t (.x, .s, .c);
+endmodule

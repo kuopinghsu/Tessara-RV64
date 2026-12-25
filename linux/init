@@ -1,0 +1,26 @@
+#!/bin/sh
+/bin/busybox mkdir -p /usr/bin /usr/sbin
+/bin/busybox --install -s
+mount -t devtmpfs dev /dev
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+hostname lv64
+echo
+echo "=== $(uname -srm) on the LV core ==="
+grep -E 'isa|mmu' /proc/cpuinfo
+if grep -q selftest /proc/cmdline; then
+  echo "--- self test"
+  free -k | head -2
+  fptest
+  dd if=/dev/zero of=/tmp/f bs=4k count=256 2>/dev/null
+  md5sum /tmp/f
+  i=0; while [ $i -lt 20 ]; do i=$((i+1)); (echo $i > /tmp/$i) & done; wait
+  cat /tmp/20 | sha256sum
+  seq 1 500 | sort -rn | awk '{s+=$1} END {print "sum", s}'
+  ps | wc -l
+  cat /proc/interrupts
+  echo "SELFTEST DONE"
+  poweroff -f
+fi
+echo "LV32 shell ready"
+exec setsid cttyhack /bin/sh

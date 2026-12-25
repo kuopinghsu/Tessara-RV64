@@ -1,0 +1,5 @@
+build/
+syn/build/
+*.fst
+*.vcd
+obj_dir/

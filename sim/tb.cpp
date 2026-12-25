@@ -1,0 +1,270 @@
+// ============================================================================
+// SoC testbench: AXI memory with configurable latency, CLINT, PLIC, 16550
+// UART, test finisher, ELF/binary loader, optional lockstep with Spike.
+// ============================================================================
+#include "Vtb_top.h"
+#include "verilated.h"
+#ifdef TRACE
+#include "verilated_fst_c.h"
+#endif
+#include "cosim.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cinttypes>
+#include <deque>
+#include <string>
+#include <vector>
+#include <map>
+#include <chrono>
+#include <fcntl.h>
+#include <unistd.h>
+#include <termios.h>
+#include <signal.h>
+#include <sys/mman.h>
+
+static const uint64_t BASE = 0x80000000ull;
+static uint8_t* mem; static uint64_t memsz = 256ull << 20;
+static uint64_t cyc = 0, mt = 0;
+static volatile sig_atomic_t stop_req = 0;
+static struct termios tio0; static bool tio_on = false;
+static void tio_restore() { if (tio_on) tcsetattr(0, TCSANOW, &tio0); }
+
+// ------------------------------------------------------------------- loaders
+struct Elf { uint64_t entry = 0, tohost = 0, fromhost = 0, sig0 = 0, sig1 = 0; std::map<std::string,uint64_t> sym; };
+static std::vector<uint8_t> slurp(const std::string& f) {
+  FILE* h = fopen(f.c_str(), "rb"); if (!h) { fprintf(stderr, "cannot open %s\n", f.c_str()); exit(2); }
+  std::vector<uint8_t> v; uint8_t b[65536]; size_t n; while ((n = fread(b, 1, sizeof b, h)) > 0) v.insert(v.end(), b, b + n); fclose(h); return v;
+}
+static std::vector<std::pair<uint64_t,uint64_t>> images;   // initialised parts of memory
+static void put(uint64_t pa, const void* d, size_t n) {
+  if (pa < BASE || pa + n > BASE + memsz) { fprintf(stderr, "image at %#" PRIx64 " is outside of memory\n", pa); exit(2); }
+  memcpy(mem + (pa - BASE), d, n); images.push_back({pa - BASE, n});
+}
+template<class T> static T rd(const std::vector<uint8_t>& v, size_t o) { T x{}; if (o + sizeof(T) <= v.size()) memcpy(&x, &v[o], sizeof x); return x; }
+static Elf load_elf(const std::string& f) {
+  auto v = slurp(f); Elf e;
+  if (v.size() < 64 || memcmp(&v[0], "\177ELF\2", 5)) { fprintf(stderr, "%s is not an ELF64 file\n", f.c_str()); exit(2); }
+  e.entry = rd<uint64_t>(v, 24);
+  uint64_t ph = rd<uint64_t>(v, 32), sh = rd<uint64_t>(v, 40); unsigned pn = rd<uint16_t>(v, 56), sn = rd<uint16_t>(v, 60);
+  for (unsigned i = 0; i < pn; i++) { size_t o = ph + i * 56; if (rd<uint32_t>(v, o) != 1) continue;
+    uint64_t off = rd<uint64_t>(v, o + 8), pa = rd<uint64_t>(v, o + 24), fs = rd<uint64_t>(v, o + 32); if (fs && off + fs <= v.size()) put(pa, &v[off], fs); }
+  for (unsigned i = 0; i < sn; i++) { size_t o = sh + i * 64; if (rd<uint32_t>(v, o + 4) != 2) continue;
+    uint64_t so = rd<uint64_t>(v, o + 24), sz = rd<uint64_t>(v, o + 32), lk = rd<uint32_t>(v, o + 40), str = rd<uint64_t>(v, sh + lk * 64 + 24);
+    for (uint64_t k = so; k + 24 <= so + sz; k += 24) { uint64_t nm = str + rd<uint32_t>(v, k); if (nm < v.size()) e.sym[(const char*)&v[nm]] = rd<uint64_t>(v, k + 8); } }
+  auto g = [&](const char* n) { auto i = e.sym.find(n); return i == e.sym.end() ? 0 : i->second; };
+  e.tohost = g("tohost"); e.fromhost = g("fromhost"); return e;
+}
+
+// ------------------------------------------------------------------- devices
+struct Uart {
+  uint8_t ier = 0, lcr = 0, mcr = 0, scr = 0, dll = 0, dlm = 0, fcr = 0; bool thri = false; std::deque<uint8_t> rx; FILE* log = nullptr; bool echo = true;
+  std::string line; std::string expect, last; bool seen = false; uint64_t ntx = 0;
+  uint8_t iir() { if ((ier & 1) && !rx.empty()) return 4; if ((ier & 2) && thri) return 2; return 1; }
+  bool irq() { return !(iir() & 1); }
+  uint8_t read(unsigned a) {
+    switch (a & 7) {
+      case 0: if (lcr & 0x80) return dll; if (rx.empty()) return 0; { uint8_t c = rx.front(); rx.pop_front(); return c; }
+      case 1: return lcr & 0x80 ? dlm : ier;
+      case 2: { uint8_t i = iir(); if (i == 2) thri = false; return i | (fcr & 1 ? 0xc0 : 0); }
+      case 3: return lcr; case 4: return mcr; case 5: return 0x60 | (rx.empty() ? 0 : 1); case 6: return 0xb0; default: return scr; }
+  }
+  void write(unsigned a, uint8_t d) {
+    switch (a & 7) {
+      case 0: if (lcr & 0x80) { dll = d; break; } thri = true; ntx++;
+        if (echo) { fputc(d, stdout); if (d == '\n' || rx.empty()) fflush(stdout); } if (log) { fputc(d, log); if (d == '\n') fflush(log); }
+        last.push_back(d); if (last.size() > 4096) last.erase(0, 2048); if (!expect.empty() && !seen && last.find(expect) != std::string::npos) seen = true; break;
+      case 1: if (lcr & 0x80) dlm = d; else { if (!(ier & 2) && (d & 2)) thri = true; ier = d & 15; } break;
+      case 2: fcr = d; if (d & 2) rx.clear(); break; case 3: lcr = d; break; case 4: mcr = d; break; case 7: scr = d; break; }
+  }
+} uart;
+struct Plic {
+  uint32_t prio[32] = {}, en[2] = {}, thr[2] = {}, pend = 0, act = 0, lvl = 0;
+  void level(int i, bool v) { if (v) { lvl |= 1u << i; } else lvl &= ~(1u << i); pend |= lvl & ~act; pend &= lvl | 0; }
+  int best(int c) { int b = 0; uint32_t bp = 0; for (int i = 1; i < 32; i++) if ((pend & ~act & en[c]) >> i & 1) if (prio[i] > bp) { bp = prio[i]; b = i; } return bp > thr[c] ? b : 0; }
+  uint32_t read(uint32_t a) {
+    if (a < 0x1000) return a < 128 ? prio[a >> 2] : 0; if (a == 0x1000) return pend; if (a >= 0x2000 && a < 0x2100) return (a & 0x7c) ? 0 : en[(a >> 7) & 1];
+    if (a >= 0x200000 && a < 0x202000) { int c = (a >> 12) & 1; if ((a & 0xfff) == 0) return thr[c]; if ((a & 0xfff) == 4) { int i = best(c); if (i) { pend &= ~(1u << i); act |= 1u << i; } return i; } }
+    return 0; }
+  void write(uint32_t a, uint32_t d) {
+    if (a < 0x1000) { if (a < 128 && a) prio[a >> 2] = d & 7; } else if (a >= 0x2000 && a < 0x2100) { if (!(a & 0x7c)) en[(a >> 7) & 1] = d & ~1u; }
+    else if (a >= 0x200000 && a < 0x202000) { int c = (a >> 12) & 1; if ((a & 0xfff) == 0) thr[c] = d & 7; else if ((a & 0xfff) == 4 && d < 32) act &= ~(1u << d); } }
+} plic;
+static uint64_t mtimecmp = ~0ull; static uint32_t msip = 0;
+static int exit_code = -1; static std::string exit_why;
+static bool dev_ok(uint64_t a) { return (a >= 0x2000000 && a < 0x2010000) || (a >= 0xc000000 && a < 0x10000000) || (a >= 0x10000000 && a < 0x10000100) || (a >= 0x100000 && a < 0x101000); }
+static uint64_t dev_read(uint64_t a, int sz) {
+  if (a >= 0x10000000) return uart.read(a);
+  if (a >= 0xc000000) return plic.read(a - 0xc000000);
+  if (a >= 0x2000000) { uint64_t o = a - 0x2000000, v = 0; if (o < 4) v = msip; else if ((o & ~7ull) == 0x4000) v = mtimecmp; else if ((o & ~7ull) == 0xbff8) v = mt; if (sz < 3 && (o & 4) && o >= 0x4000) v >>= 32; return v; }
+  return 0;
+}
+static void dev_write(uint64_t a, int sz, uint64_t d) {
+  if (a >= 0x10000000) uart.write(a, d);
+  else if (a >= 0xc000000) plic.write(a - 0xc000000, d);
+  else if (a >= 0x2000000) { uint64_t o = a - 0x2000000; auto w = [&](uint64_t& r) { if (sz == 3) r = d; else if (o & 4) r = (r & 0xffffffffull) | (d << 32); else r = (r & ~0xffffffffull) | (uint32_t)d; };
+    if (o < 4) msip = d & 1; else if ((o & ~7ull) == 0x4000) w(mtimecmp); else if ((o & ~7ull) == 0xbff8) w(mt); }
+  else if (a == 0x100000) { uint32_t v = d; if ((v & 0xffff) == 0x5555) { exit_code = 0; exit_why = "power off"; } else if ((v & 0xffff) == 0x3333) { exit_code = v >> 16; exit_why = "test finisher: fail"; } else if ((v & 0xffff) == 0x7777) { exit_code = 0; exit_why = "reset request"; } }
+}
+
+// ------------------------------------------------------------------ AXI slave
+struct RReq { uint64_t addr, due; unsigned len, size, burst, id, beat; bool io; uint64_t iov; };
+struct WReq { uint64_t addr; unsigned len, size, id, beat; };
+static uint64_t rng = 88172645463325252ull; static uint64_t rnd() { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return rng; }
+
+static void usage() {
+  printf("tb_top [options] [file.elf]\n"
+    "  --bin file@addr      load a raw image (repeatable)\n  --boot addr          first pc (default: ELF entry or 0x80000000)\n  --mem MB             memory size (256)\n"
+    "  --lat N              cycles from read request to first beat (60)\n  --rand               random AXI back pressure\n  --max N              stop after N cycles\n"
+    "  --cosim              compare every instruction with Spike\n  --tdiv N             core cycles per mtime tick (100)\n  --no-ff              do not fast-forward time during WFI\n"
+    "  --uart-log file      copy of the console output\n  --stdin              connect the terminal to the UART\n  --send text          type text (\\n allowed) after --expect was printed\n  --expect text        see --send; without --send: stop there\n"
+    "  --btrace file        committed branches and jumps, for sim/bpmodel.cpp (window: --log-from/--log-to)\n"
+    "  --log file [--log-from N --log-to N]  commit log\n  --wave file.fst [--wave-from N --wave-to N]   (TRACE build)\n  --seed N  --stats  --quiet\n");
+}
+int main(int argc, char** argv) {
+  std::string elf, uartlog, wave, clog, btr, send; std::vector<std::pair<std::string,uint64_t>> bins; uint64_t boot = 0, maxc = ~0ull, tdiv = 100, lat = 60, lf = 0, lt = ~0ull, wf = 0, wt = ~0ull, statn = 0;
+  bool cosim = false, randbp = false, ff = true, use_stdin = false, stats = false, quiet = false; int seed = 1;
+  for (int i = 1; i < argc; i++) { std::string a = argv[i]; auto nx = [&] { if (++i >= argc) { usage(); exit(2); } return std::string(argv[i]); }; auto nn = [&] { return strtoull(nx().c_str(), 0, 0); };
+    if (a == "--bin") { auto s = nx(); auto k = s.rfind('@'); bins.push_back({s.substr(0, k), strtoull(s.c_str() + k + 1, 0, 0)}); }
+    else if (a == "--boot") boot = nn(); else if (a == "--mem") memsz = nn() << 20; else if (a == "--lat") lat = nn(); else if (a == "--rand") randbp = true; else if (a == "--max") maxc = nn();
+    else if (a == "--cosim") cosim = true; else if (a == "--tdiv") tdiv = nn(); else if (a == "--no-ff") ff = false; else if (a == "--uart-log") uartlog = nx(); else if (a == "--stdin") use_stdin = true;
+    else if (a == "--send") { auto s = nx(); for (size_t k = 0; k < s.size(); k++) if (s[k] == '\\' && k + 1 < s.size() && s[k+1] == 'n') { send += '\n'; k++; } else send += s[k]; }
+    else if (a == "--expect") uart.expect = nx(); else if (a == "--log") clog = nx(); else if (a == "--btrace") btr = nx(); else if (a == "--log-from") lf = nn(); else if (a == "--log-to") lt = nn();
+    else if (a == "--wave") wave = nx(); else if (a == "--wave-from") wf = nn(); else if (a == "--wave-to") wt = nn(); else if (a == "--seed") seed = nn(); else if (a == "--stats") stats = true; else if (a == "--stat-every") statn = nn(); else if (a == "--quiet") quiet = true;
+    else if (a[0] == '+') continue; else if (a[0] == '-') { usage(); return 2; } else elf = a; }
+  rng += seed * 0x9E3779B97F4A7C15ull;
+  mem = (uint8_t*)mmap(0, memsz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  Elf e; if (!elf.empty()) { e = load_elf(elf); if (!boot) boot = e.entry; }
+  for (auto& b : bins) { auto v = slurp(b.first); put(b.second, v.data(), v.size()); }
+  if (!boot) boot = BASE;
+  Cosim* cs = nullptr; if (cosim) { cs = make_cosim(BASE, memsz); for (auto& r : images) memcpy(cs->mem() + r.first, mem + r.first, r.second); cs->start(boot); }
+  if (!uartlog.empty()) uart.log = fopen(uartlog.c_str(), "w");
+  uart.echo = !quiet;
+  FILE* cl = clog.empty() ? nullptr : fopen(clog.c_str(), "w");
+  FILE* bt = btr.empty() ? nullptr : fopen(btr.c_str(), "wb"); struct { uint64_t pc, next; uint32_t info, seq; } br{}; bool brv = false;
+  signal(SIGINT, [](int) { stop_req = 1; }); signal(SIGTERM, [](int) { stop_req = 1; });
+  if (use_stdin) { fcntl(0, F_SETFL, fcntl(0, F_GETFL) | O_NONBLOCK); if (isatty(0)) { tcgetattr(0, &tio0); auto t = tio0; t.c_lflag &= ~(ICANON | ECHO | ISIG); tcsetattr(0, TCSANOW, &t); tio_on = true; atexit(tio_restore); } }
+
+  Verilated::commandArgs(argc, argv); Verilated::randReset(2); Verilated::randSeed(seed);
+  auto* t = new Vtb_top;
+#ifdef TRACE
+  VerilatedFstC* fst = nullptr; if (!wave.empty()) { Verilated::traceEverOn(true); fst = new VerilatedFstC; t->trace(fst, 99); fst->open(wave.c_str()); }
+#else
+  if (!wave.empty()) { fprintf(stderr, "waves need the TRACE=1 build\n"); return 2; }
+#endif
+  t->clk = 0; t->rst_n = 0; t->boot_pc = boot; t->dram_end = BASE + memsz; t->mtime = 0; t->irq_msip = t->irq_mtip = t->irq_meip = t->irq_seip = 0;
+  t->arready = t->rvalid = t->awready = t->wready = t->bvalid = 0; t->eval();
+  for (int i = 0; i < 5; i++) { t->clk = 1; t->eval(); t->clk = 0; t->eval(); }
+  t->rst_n = 1; t->eval();
+  if (cs) cs->pmp(t->pmp_n);
+
+  std::deque<RReq> rq; std::deque<WReq> wq; std::deque<unsigned> bq; std::deque<std::pair<uint64_t,unsigned>> bdue;
+  int cur = -1; uint64_t ninst = 0, lastc = 0, npf[12] = {}, wfi = 0, dual = 0, nst = 0, narI = 0, narD = 0; uint64_t cprv[4] = {}; bool fail = false; int sent = 0; bool done = false; uint64_t send_at = 0;
+  uint64_t roi_c0 = 0, roi_i0 = 0; (void)roi_c0; (void)roi_i0;
+  auto T0 = std::chrono::steady_clock::now();
+  // riscv-tests convention: a non-zero value written to tohost ends the run
+  uint8_t* cm = (uint8_t*)mmap(0, memsz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);   // architectural memory (all committed stores)
+  for (auto& r : images) memcpy(cm + r.first, mem + r.first, r.second);
+  while (!done) {
+    // ------------------------------------------------ drive the AXI inputs
+    bool stallr = randbp && (rnd() & 3) == 0, stalla = randbp && (rnd() & 3) == 0, stallw = randbp && (rnd() & 3) == 0;
+    t->arready = rq.size() < 16 && !stalla; t->awready = wq.size() < 8 && !(randbp && (rnd() & 3) == 0); t->wready = !wq.empty() && !stallw;
+    if (cur < 0 && !stallr) { for (size_t i = 0; i < rq.size(); i++) if (rq[i].due <= cyc) { bool older = false; for (size_t k = 0; k < i; k++) if (rq[k].id == rq[i].id) older = true; if (older) continue; cur = i; if (!randbp || (rnd() & 1)) break; } }
+    static bool rhold = false;
+    t->rvalid = cur >= 0 && (rhold || !stallr);
+    if (t->rvalid) {
+      auto& r = rq[cur]; uint64_t a = r.addr; unsigned nb = 1u << r.size;
+      if (r.burst == 2) { uint64_t tot = (uint64_t)nb * (r.len + 1), b = r.addr & ~(tot - 1); a = b + ((r.addr + r.beat * nb) & (tot - 1)); } else a = r.addr + r.beat * nb;
+      uint32_t w[4] = {0,0,0,0};
+      if (r.io) { uint8_t b[16] = {}; unsigned o = r.addr & 15; for (unsigned k = 0; k < nb; k++) b[o + k] = r.iov >> (8 * k); memcpy(w, b, 16); t->rresp = dev_ok(r.addr) ? 0 : 3; }
+      else { uint64_t al = a & ~15ull; if (al >= BASE && al + 16 <= BASE + memsz) { memcpy(w, mem + (al - BASE), 16); t->rresp = 0; } else t->rresp = 3; }
+      for (int k = 0; k < 4; k++) t->rdata[k] = w[k];
+      t->rid = r.id; t->rlast = r.beat == r.len;
+    }
+    t->bvalid = !bdue.empty() && bdue.front().first <= cyc; if (t->bvalid) { t->bid = bdue.front().second; t->bresp = 0; }
+    // ---------------------------------------------------------- interrupts
+    plic.level(10, uart.irq());
+    t->mtime = mt; t->irq_msip = msip & 1; t->irq_mtip = mt >= mtimecmp; t->irq_meip = plic.best(0) != 0; t->irq_seip = plic.best(1) != 0;
+    t->eval();
+    // ----------------------------------------------------- sample handshakes
+    rhold = t->rvalid && !t->rready;
+    if (t->rvalid && t->rready) { auto& r = rq[cur]; if (r.beat == r.len) { rq.erase(rq.begin() + cur); cur = -1; } else r.beat++; }
+    if (t->bvalid && t->bready) bdue.pop_front();
+    if (t->wvalid && t->wready) {
+      auto& w = wq.front(); uint64_t a = (w.addr + w.beat * (1u << w.size)); uint8_t b[16]; memcpy(b, &t->wdata[0], 16);
+      if (a >= BASE) { uint64_t al = a & ~15ull; for (int k = 0; k < 16; k++) if (t->wstrb >> k & 1) if (al + k < BASE + memsz) mem[al + k - BASE] = b[k]; }
+      else { unsigned o = a & 15, nb = 1u << w.size; uint64_t d = 0; for (unsigned k = 0; k < nb; k++) d |= (uint64_t)b[o + k] << (8 * k); if (t->wstrb >> o & 1) dev_write(a, w.size, d); }
+      if (t->wlast != (w.beat == w.len)) { printf("AXI: wlast does not match awlen\n"); fail = true; done = true; }
+      if (w.beat == w.len) { bdue.push_back({cyc + 4, w.id}); wq.pop_front(); } else w.beat++;
+    }
+    if (t->awvalid && t->awready) wq.push_back({t->awaddr, t->awlen, t->awsize, t->awid, 0});
+    if (t->arvalid && t->arready) {
+      RReq r{t->araddr, cyc + lat, t->arlen, t->arsize, t->arburst, t->arid, 0, t->araddr < BASE, 0};
+      if (randbp) r.due = cyc + 1 + rnd() % (2 * lat + 1);
+      if (r.io) { r.due = cyc + 8; r.iov = dev_ok(r.addr) ? dev_read(r.addr, r.size) : 0; if (r.size < 3) r.iov &= (1ull << (8 << r.size)) - 1; if (cs && dev_ok(r.addr)) cs->mmio(r.addr, r.iov); }
+      else if (r.id >> 2 == 1) narI++; else narD++;
+      rq.push_back(r);
+    }
+    // --------------------------------------------------------------- commits
+    for (int k = 0; k < 2 && !fail; k++) {
+      if (!(k ? t->c1_v : t->c0_v)) continue;
+      Commit c = k ? Commit{t->c1_pc, t->c1_wd, t->c1_inst, (bool)t->c1_rdv, (bool)t->c1_fp, (bool)t->c1_rvc, t->c1_rd} : Commit{t->c0_pc, t->c0_wd, t->c0_inst, (bool)t->c0_rdv, (bool)t->c0_fp, (bool)t->c0_rvc, t->c0_rd};
+      ninst++; lastc = cyc; if (k) dual++;
+      if (bt && cyc >= lf && cyc < lt) {      // one record for every control transfer
+        if (brv) { br.next = c.pc; fwrite(&br, sizeof br, 1, bt); }
+        // info: 0 conditional, 1 jump, 2 call, 3 return; +4 indirect; +8 compressed
+        // (c.inst is the expanded form of a compressed instruction)
+        unsigned x = c.inst, rd = x >> 7 & 31, rs = x >> 15 & 31; int ty = -1; auto lk = [](unsigned r) { return r == 1 || r == 5; };
+        switch (x & 0x7f) { case 0x63: ty = 0; break; case 0x6f: ty = lk(rd) ? 2 : 1; break; case 0x67: ty = 4 + (lk(rd) ? 2 : lk(rs) ? 3 : 1); }
+        if (ty >= 0 && c.rvc) ty += 8;
+        brv = ty >= 0; br.pc = c.pc; br.info = ty; br.seq = ninst;
+      }
+      if (cl && cyc >= lf && cyc < lt) { fprintf(cl, "%" PRIu64 " %d %016" PRIx64 " %08x", cyc, t->prv, c.pc, c.inst); if (c.rdv) fprintf(cl, " %c%d %016" PRIx64, c.fp ? 'f' : 'x', c.rd, c.wd); fputc('\n', cl); }
+      if (cs && !cs->commit(c)) fail = true;
+    }
+    if (t->tr_v && !fail) { lastc = cyc; brv = false; if (cl && cyc >= lf && cyc < lt) fprintf(cl, "%" PRIu64 " trap %s %d epc %016" PRIx64 "\n", cyc, t->tr_int ? "int" : "exc", t->tr_cause, t->tr_epc); if (cs && !cs->trap(t->tr_int, t->tr_cause, t->tr_epc)) fail = true; }
+    if (t->st_v) {
+      nst++; uint64_t a = t->st_pa; for (int k = 0; k < 8; k++) if (t->st_mask >> k & 1) cm[a + k - BASE] = t->st_data >> (8 * k);
+      if (e.tohost && a == (e.tohost & ~7ull)) { uint64_t v; memcpy(&v, cm + (e.tohost - BASE), 8);
+        if (v) { exit_code = v >> 1; exit_why = "tohost"; } } }
+    if (t->wfi_idle) { wfi++; lastc = cyc; }
+    for (int k = 0; k < 12; k++) npf[k] += t->perf >> k & 1;
+    cprv[t->prv & 3]++;
+    // ----------------------------------------------------------------- clock
+#ifdef TRACE
+    bool wv = fst && cyc >= wf && cyc < wt; if (wv) fst->dump((vluint64_t)(cyc * 10));
+#endif
+    t->clk = 1; t->eval();
+#ifdef TRACE
+    if (wv) fst->dump((vluint64_t)(cyc * 10 + 5));
+#endif
+    t->clk = 0;
+    cyc++;
+    if ((ff && t->wfi_idle) || cyc % tdiv == 0) mt++;
+    if (exit_code >= 0) done = true;
+    if (fail) { done = true; }
+    if (cyc >= maxc) { exit_why = "cycle limit"; done = true; }
+    if (cyc - lastc > 20000 + 200 * lat) { printf("no commit for %" PRIu64 " cycles, last pc %016" PRIx64 "\n", cyc - lastc, (uint64_t)t->c0_pc); fail = true; done = true; }
+    if (stop_req) { exit_why = "interrupted"; done = true; }
+    if (uart.seen) { if (send.empty()) { exit_code = 0; exit_why = "expected text"; done = true; } else if ((size_t)sent < send.size() && cyc >= send_at && uart.rx.size() < 8) { uart.rx.push_back(send[sent++]); send_at = cyc + 20000; } }
+    if (use_stdin && (cyc & 0xfff) == 0) { uint8_t b[16]; int n = read(0, b, 16); for (int k = 0; k < n; k++) { if (b[k] == 0x1d) stop_req = 1; else uart.rx.push_back(b[k]); } }
+    if (statn && cyc % statn == 0) { double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - T0).count(); fprintf(stderr, "[%" PRIu64 "M cycles, %" PRIu64 "M inst, %.0f kHz, pc %016" PRIx64 "]\n", cyc / 1000000, ninst / 1000000, cyc / s / 1000, (uint64_t)t->c0_pc); }
+  }
+  double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - T0).count();
+  t->final();
+#ifdef TRACE
+  if (fst) fst->close();
+#endif
+  if (cl) fclose(cl);
+  if (uart.log) fclose(uart.log);
+  int rc = fail ? 1 : exit_code > 0 ? 1 : (exit_code == 0 ? 0 : (exit_why == "cycle limit" ? 3 : 4));
+  printf("%s%s%s (code %d) cycles %" PRIu64 " instructions %" PRIu64 " IPC %.3f\n", uart.ntx && uart.echo ? "\n" : "", rc ? "FAIL: " : "PASS: ", exit_why.empty() ? "stopped" : exit_why.c_str(), exit_code, cyc, ninst, (double)ninst / (cyc - wfi ? cyc - wfi : 1));
+  if (cs) cs->report();
+  if (stats) {
+    static const char* nm[12] = {"I$ misses", "D$ misses", "page walks", "branches/indirect jumps resolved", "mispredicts", "decode redirects", "memory order replays", "load speculation cancels", "decode empty", "rename stalled", "dispatch stalled", "loads started on port 1"};
+    for (int k = 0; k < 12; k++) printf("  %-34s %12" PRIu64 "  %.2f/kinst\n", nm[k], npf[k], 1000.0 * npf[k] / (ninst ? ninst : 1));
+    printf("  %-34s %12" PRIu64 "\n  %-34s %12" PRIu64 "\n  %-34s %12" PRIu64 "\n", "dual commits", dual, "cacheable stores", nst, "WFI cycles", wfi);
+    printf("  cycles in U/S/M: %" PRIu64 " %" PRIu64 " %" PRIu64 "\n  AXI line reads I/D: %" PRIu64 " %" PRIu64 "\n  %.1f s, %.0f kHz\n", cprv[0], cprv[1], cprv[3], narI, narD, s, cyc / s / 1000);
+  }
+  return rc;
+}

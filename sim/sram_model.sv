@@ -1,0 +1,59 @@
+// ============================================================================
+// Behavioural models of the SRAM macros connected to the sram_* ports.
+//
+// They promise no more than the contract in lv_pkg: contents are random after
+// power-up, and read data are there for one cycle only; from then on the output is
+// inverted in every cycle.  A core that relied on friendlier behaviour would fail the
+// lockstep comparison.  A read that collides with a write of the same word is
+// reported as an error.
+// ============================================================================
+
+// one read/write port
+module sram_1rw #(
+  parameter int unsigned DEPTH = 256,
+  parameter int unsigned WIDTH = 64,
+  parameter int unsigned GRAN  = 8                 // bits per write enable
+) (
+  input  logic                       clk,
+  input  logic                       en,
+  input  logic                       we,
+  input  logic [WIDTH/GRAN-1:0]      wmask,
+  input  logic [$clog2(DEPTH)-1:0]   addr,
+  input  logic [WIDTH-1:0]           wdata,
+  output logic [WIDTH-1:0]           rdata
+);
+  logic [WIDTH-1:0] mem [0:DEPTH-1];
+  always_ff @(posedge clk) begin
+    if (en & we)
+      for (int i = 0; i < WIDTH/GRAN; i++)
+        if (wmask[i]) mem[addr][i*GRAN +: GRAN] <= wdata[i*GRAN +: GRAN];
+    rdata <= (en & ~we) ? mem[addr] : ~rdata;
+  end
+  initial for (int i = 0; i < DEPTH; i++) for (int b = 0; b < WIDTH; b++) mem[i][b] = 1'($urandom);
+endmodule
+
+// one read port, one write port
+module sram_1r1w #(
+  parameter int unsigned DEPTH = 256,
+  parameter int unsigned WIDTH = 64,
+  parameter int unsigned GRAN  = 8
+) (
+  input  logic                       clk,
+  input  logic                       ren,
+  input  logic [$clog2(DEPTH)-1:0]   raddr,
+  output logic [WIDTH-1:0]           rdata,
+  input  logic                       wen,
+  input  logic [WIDTH/GRAN-1:0]      wmask,
+  input  logic [$clog2(DEPTH)-1:0]   waddr,
+  input  logic [WIDTH-1:0]           wdata
+);
+  logic [WIDTH-1:0] mem [0:DEPTH-1];
+  always_ff @(posedge clk) begin
+    rdata <= ren ? mem[raddr] : ~rdata;
+    assert (!(ren === 1'b1 && wen === 1'b1 && waddr == raddr)) else $error("SRAM read/write collision");
+    if (wen)
+      for (int i = 0; i < WIDTH/GRAN; i++)
+        if (wmask[i]) mem[waddr][i*GRAN +: GRAN] <= wdata[i*GRAN +: GRAN];
+  end
+  initial for (int i = 0; i < DEPTH; i++) for (int b = 0; b < WIDTH; b++) mem[i][b] = 1'($urandom);
+endmodule
