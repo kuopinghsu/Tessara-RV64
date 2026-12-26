@@ -45,6 +45,10 @@ the SRAMs. The SRAM macros come from OpenRAM and have the timing of circuit simu
 all late paths, meets 600 MHz with 7 ps to spare. Its wires are estimated from the placement, it is not routed: see
 [docs/layout.md](docs/layout.md). These are numbers for comparing versions of the RTL, not for a sign-off: typical corner only.
 
+![Floorplan and placement of the 2-issue core in 45 nm](docs/floorplan.png)
+
+The layout of the 2-issue core, 1.55 × 3.23 mm: left the memories and pins, right every standard cell in the colour of its unit.
+
 **Other sizes.** The core can be built for 1, 2 or 4 issues, in order or out of order, and with other sizes of the BTB, the store
 queue, the store buffer and the reorder buffer. With 4 issues it reaches 8.37 CoreMark/MHz with `-O2` and 8.66 with `-O3`,
 with 1 issue 3.29 and 3.49. All measurements are in [docs/benchmarks.md](docs/benchmarks.md).
