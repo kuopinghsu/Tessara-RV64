@@ -42,7 +42,7 @@ Zbb instruction `orc.b`. Do not compare the number with results from a plain C l
 
 **Clock.** Synthesis of `rtl/lv_top.sv` with Yosys for the open Nangate 45 nm library gives 1.58 ns (633 MHz) at 1573 kGE without
 the SRAMs. The SRAM macros come from OpenRAM and have the timing of circuit simulations. The layout, up to the clock tree and the repair of
-all late paths, meets 600 MHz with 3 ps to spare. Its wires are estimated from the placement, it is not routed: see
+all late paths, meets 600 MHz with 7 ps to spare. Its wires are estimated from the placement, it is not routed: see
 [docs/layout.md](docs/layout.md). These are numbers for comparing versions of the RTL, not for a sign-off: typical corner only.
 
 **Other sizes.** The core can be built for 1, 2 or 4 issues, in order or out of order, and with other sizes of the BTB, the store
