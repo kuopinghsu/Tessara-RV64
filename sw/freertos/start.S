@@ -1,4 +1,4 @@
-# FreeRTOS programs on lv64: start-up in machine mode, and the assembly parts of lv64.c
+# FreeRTOS programs on Tessara-RV64: start-up in machine mode, and the assembly parts of tessara_rv64.c
     .section ".text.init", "ax"
     .globl _start
 _start:

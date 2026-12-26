@@ -1,8 +1,8 @@
-// FreeRTOS on lv64: machine mode, tick from the CLINT, floating-point registers saved with every task
+// FreeRTOS on Tessara-RV64: machine mode, tick from the CLINT, floating-point registers saved with every task
 #ifndef FREERTOS_CONFIG_H
 #define FREERTOS_CONFIG_H
 
-// The port derives the tick from configCPU_CLOCK_HZ, which has to be the rate of mtime: 10 MHz, as in linux/lv64.dts.
+// The port derives the tick from configCPU_CLOCK_HZ, which has to be the rate of mtime: 10 MHz, as in linux/tessara_rv64.dts.
 // The simulator's --tdiv says how many core cycles one count of mtime takes.
 #define configCPU_CLOCK_HZ                      10000000UL
 #define configTICK_RATE_HZ                      ((TickType_t)1000)

@@ -1,4 +1,4 @@
-/* lv64 in its simulator: one hart, CLINT, PLIC, 16550 UART, 64 MB of RAM (run with --mem 64); the last one is for boot.S */
+/* Tessara-RV64 in its simulator: one hart, CLINT, PLIC, 16550 UART, 64 MB of RAM (run with --mem 64); the last one is for boot.S */
 /dts-v1/;
 #include <freq.h>
 #include <mem.h>
@@ -6,8 +6,8 @@
 / {
 	#address-cells = <1>;
 	#size-cells = <1>;
-	compatible = "lv64,sim";
-	model = "lv64";
+	compatible = "tessara,rv64-sim";
+	model = "Tessara-RV64";
 
 	chosen {
 		zephyr,console = &uart0;

@@ -1,55 +1,55 @@
-// What the specification leaves to the implementation: lv64's choices, for Spike.  Used by the lockstep comparison (cosim.cpp)
+// What the specification leaves to the implementation: Tessara-RV64's choices, for Spike.  Used by the lockstep comparison (cosim.cpp)
 // and by the reference model of the architecture tests (sw/archtest/ref.cpp).  Include after Spike's processor.h.
 #pragma once
 #include <memory>
 
 // A program counter has 40 bits.  A target that is not a valid Sv39 address becomes another one that is not valid (lv_exu.sv).
-static inline reg_t lv64_pc(reg_t a) {
+static inline reg_t tessara_rv64_pc(reg_t a) {
   const reg_t hi = a >> 39, s = (a >> 38) & 1;
   if (hi == (s ? (reg_t(1) << 25) - 1 : 0) || hi == 0) return a;
   return (s ? 0 : ~reg_t(0) << 39) | (a & ((reg_t(1) << 39) - 1));
 }
 
 // A register that keeps only some of its bits
-struct lv64_masked : csr_t {
+struct tessara_rv64_masked : csr_t {
   csr_t_p r; reg_t keep;
-  lv64_masked(processor_t* p, reg_t a, csr_t_p r, reg_t k) : csr_t(p, a), r(r), keep(k) {}
+  tessara_rv64_masked(processor_t* p, reg_t a, csr_t_p r, reg_t k) : csr_t(p, a), r(r), keep(k) {}
   void verify_permissions(insn_t i, bool w) const override { r->verify_permissions(i, w); }
   reg_t read() const noexcept override { return r->read(); }
   bool unlogged_write(const reg_t v) noexcept override { r->write(v & keep); return true; }
 };
 
 // What a trap writes to xepc: the program counter as above
-struct lv64_epc : csr_t {
+struct tessara_rv64_epc : csr_t {
   csr_t_p r;
-  lv64_epc(processor_t* p, reg_t a, csr_t_p r) : csr_t(p, a), r(r) {}
+  tessara_rv64_epc(processor_t* p, reg_t a, csr_t_p r) : csr_t(p, a), r(r) {}
   reg_t read() const noexcept override { return r->read(); }
-  bool unlogged_write(const reg_t v) noexcept override { r->write(lv64_pc(v)); return true; }
+  bool unlogged_write(const reg_t v) noexcept override { r->write(tessara_rv64_pc(v)); return true; }
 };
 
 // and to xtval, when the fault is that of a fetch
-struct lv64_tval : csr_t {
+struct tessara_rv64_tval : csr_t {
   csr_t_p r, cause;
-  lv64_tval(processor_t* p, reg_t a, csr_t_p r, csr_t_p cause) : csr_t(p, a), r(r), cause(cause) {}
+  tessara_rv64_tval(processor_t* p, reg_t a, csr_t_p r, csr_t_p cause) : csr_t(p, a), r(r), cause(cause) {}
   reg_t read() const noexcept override { return r->read(); }
   bool unlogged_write(const reg_t v) noexcept override {
     const reg_t c = cause->read();
-    r->write(c == CAUSE_FETCH_ACCESS || c == CAUSE_FETCH_PAGE_FAULT ? lv64_pc(v) : v); return true;
+    r->write(c == CAUSE_FETCH_ACCESS || c == CAUSE_FETCH_PAGE_FAULT ? tessara_rv64_pc(v) : v); return true;
   }
 };
 
-static inline void lv64_choices(processor_t* p) {
+static inline void tessara_rv64_choices(processor_t* p) {
   auto* s = p->get_state();
   // senvcfg.FIOM and menvcfg.FIOM can be set: the specification demands it for a core with address translation, Spike has no such bits
   auto fiom = [&](csr_t_p c) { auto* m = dynamic_cast<masked_csr_t*>(c.get()); if (m) const_cast<reg_t&>(m->mask) |= 1; };
   fiom(s->senvcfg); fiom(s->menvcfg);
   // traps write these; csrw goes through csrmap and is not changed
-  s->mepc = std::make_shared<lv64_epc>(p, CSR_MEPC, s->mepc);
-  s->nonvirtual_sepc = std::make_shared<lv64_epc>(p, CSR_SEPC, s->nonvirtual_sepc);
-  s->mtval = std::make_shared<lv64_tval>(p, CSR_MTVAL, s->mtval, s->mcause);
-  s->nonvirtual_stval = std::make_shared<lv64_tval>(p, CSR_STVAL, s->nonvirtual_stval, s->nonvirtual_scause);
+  s->mepc = std::make_shared<tessara_rv64_epc>(p, CSR_MEPC, s->mepc);
+  s->nonvirtual_sepc = std::make_shared<tessara_rv64_epc>(p, CSR_SEPC, s->nonvirtual_sepc);
+  s->mtval = std::make_shared<tessara_rv64_tval>(p, CSR_MTVAL, s->mtval, s->mcause);
+  s->nonvirtual_stval = std::make_shared<tessara_rv64_tval>(p, CSR_STVAL, s->nonvirtual_stval, s->nonvirtual_scause);
   auto fix  = [&](reg_t a, reg_t v) { s->csrmap[a] = std::make_shared<const_csr_t>(p, a, v); };
-  auto keep = [&](reg_t a, reg_t m) { s->csrmap[a] = std::make_shared<lv64_masked>(p, a, s->csrmap.at(a), m); };
+  auto keep = [&](reg_t a, reg_t m) { s->csrmap[a] = std::make_shared<tessara_rv64_masked>(p, a, s->csrmap.at(a), m); };
   fix(CSR_MISA, s->misa->read());                                // extensions cannot be switched off
   fix(CSR_MVENDORID, 0); fix(CSR_MARCHID, 0); fix(CSR_MIMPID, 0);
   fix(CSR_MCOUNTINHIBIT, 0);                                     // counters always run

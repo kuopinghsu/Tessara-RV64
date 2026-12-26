@@ -1,5 +1,5 @@
 # rvmodel_macros.h
-# lv64 in its simulator; from config of riscv-arch-test for Spike
+# Tessara-RV64 in its simulator; from config of riscv-arch-test for Spike
 # Jordan Carlin jcarlin@hmc.edu Jan 2026
 # SPDX-License-Identifier: BSD-3-Clause
 
@@ -131,7 +131,7 @@
 
 #endif // _RVMODEL_MACROS_H
 
-// addi for constants over 2047: the memory protection tests add the region size, 4096 on lv64 (see sw/archtest.mk)
+// addi for constants over 2047: the memory protection tests add the region size, 4096 on Tessara-RV64 (see sw/archtest.mk)
 .macro ADDI_BIG rd:req, rs:req, imm:vararg
   .if (\imm) < 2048
     addi \rd, \rs, \imm

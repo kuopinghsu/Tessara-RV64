@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs inside the lv64-tools container: /src = linux/, /dl = build/dl, /out = build/linux, /work = volume
+# Runs inside the tessara-rv64-tools container: /src = linux/, /dl = build/dl, /out = build/linux, /work = volume
 set -e
 export ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu-
 J=-j$(nproc)

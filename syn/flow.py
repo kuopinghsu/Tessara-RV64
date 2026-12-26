@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synthesis flow, runs inside the lv64-tools container.
+"""Synthesis flow, runs inside the tessara-rv64-tools container.
 
   1. read the elaborated lv_top (elab.il from synth.sh, one module per set of parameters)
   2. map every module in its own Yosys process; results are cached by content;

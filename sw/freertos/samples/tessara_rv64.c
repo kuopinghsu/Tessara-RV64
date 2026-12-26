@@ -135,13 +135,13 @@ static void main_task(void *p) {
   check(upage.u.got == 0x55 && secret[0] == 0x123456789abcdef0ull && *(uint64_t *)__text_start == code, "nothing leaked, nothing changed");
   check(upage.u.steps == 60000 && upage.u.sum == s, "the user program computed the right result");
   check(t1 > t0 && other_runs > 0, "it was preempted by another task meanwhile");
-  printf(bad ? "\n[FAIL] %d checks\n" : "\n[PASS] lv64 test\n", bad);
+  printf(bad ? "\n[FAIL] %d checks\n" : "\n[PASS] Tessara-RV64 test\n", bad);
   fflush(stdout);
   kv_exit(bad != 0);
 }
 
 int main(void) {
-  printf("\nFreeRTOS %s on lv64\n", tskKERNEL_VERSION_NUMBER);
+  printf("\nFreeRTOS %s on Tessara-RV64\n", tskKERNEL_VERSION_NUMBER);
   xTaskCreate(main_task, "main", configMINIMAL_STACK_SIZE * 4, NULL, 2, NULL);
   vTaskStartScheduler();
   return 1;

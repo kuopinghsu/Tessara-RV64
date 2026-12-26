@@ -1,5 +1,5 @@
 // ============================================================================
-// lv_pkg : global parameters and types of the LV core
+// lv_pkg : global parameters and types of the Tessara-RV64 core
 //          RV64GC (+Zba/Zbb/Zbs/Zicond), M/S/U, Sv39, out-of-order
 //
 // The width of the core is one parameter, `LV_ISSUE: 1, 2 or 4 instructions per cycle.  Everything else

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""usage: char.py macro dir [period ns] [high time ns] [load fF]          runs in the container lv64-openram
+"""usage: char.py macro dir [period ns] [high time ns] [load fF]          runs in the container tessara-rv64-openram
 Circuit simulation of a macro with ngspice: typical corner, 1.1 V, 25 C, like the cell library.
 
 The netlist of OpenRAM has no wires.  The bit cell array gets them here: 0.2 fF and 3.6 Ohm per um along word and bit lines

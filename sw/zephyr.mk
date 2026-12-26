@@ -1,4 +1,4 @@
-# Zephyr's own tests in lockstep with Spike; board: sw/zephyr/boards/lv64.  Source: build/dl/zephyr (4.5.1 used so far),
+# Zephyr's own tests in lockstep with Spike; board: sw/zephyr/boards/tessara_rv64.  Source: build/dl/zephyr (4.5.1 used so far),
 # tools: see sw/zephyr/build.sh.  A test passes when it prints PROJECT EXECUTION SUCCESSFUL.
 # core cycles per tick of mtime (10 MHz): some tests keep the core busy for seconds, so few cycles make them bearable
 ZE_TDIV  ?= 1
@@ -28,7 +28,7 @@ $(ZE_OUT)/boot.bin: sw/zephyr/boot.S
 	@$(CROSS)gcc -march=rv64gc -mabi=lp64d -nostdlib -Ttext=$(ZE_STUB) $< -o $(ZE_OUT)/boot.elf
 	@$(CROSS)objcopy -O binary $(ZE_OUT)/boot.elf $@
 define ze_rule
-$(ZE_OUT)/$(call ze_name,$(1)).elf: sw/zephyr/build.sh $(wildcard sw/zephyr/boards/lv64/*)
+$(ZE_OUT)/$(call ze_name,$(1)).elf: sw/zephyr/build.sh $(wildcard sw/zephyr/boards/tessara_rv64/*)
 	@JOBS=3 sw/zephyr/build.sh $(call ze_name,$(1)) tests/$(1) $(ZE_OPT_$(call ze_name,$(1)))
 endef
 $(foreach t,$(ZE_TESTS),$(eval $(call ze_rule,$(t))))

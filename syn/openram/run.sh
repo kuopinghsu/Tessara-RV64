@@ -8,10 +8,10 @@
 # PROF: options for Python, such as "-m cProfile -o prof"
 set -e -o pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd); OPENRAM=${OPENRAM:-$HOME/opt/OpenRAM}; OUT=${OUT:-$ROOT/syn/build/openram}; RUNS=${RUNS:-2.4:1.2:10 2.4:1.2:60 1.667:0.6:10 1.667:0.66:10}
-docker image inspect lv64-openram > /dev/null 2>&1 || docker build -t lv64-openram "$ROOT/syn/openram"
+docker image inspect tessara-rv64-openram > /dev/null 2>&1 || docker build -t tessara-rv64-openram "$ROOT/syn/openram"
 layout() {
   mkdir -p "$OUT/$1"; rm -f "$OUT/$1/$1.v"                                      # its last file: tells that a macro is finished
-  docker run --rm --network none --memory 3g --oom-score-adj 1000 --name "lvram_$1_$$" -v "$OPENRAM":/openram:ro -v "$ROOT/syn/openram":/cfg:ro -v "$OUT/$1":/out lv64-openram sh -c '
+  docker run --rm --network none --memory 3g --oom-score-adj 1000 --name "lvram_$1_$$" -v "$OPENRAM":/openram:ro -v "$ROOT/syn/openram":/cfg:ro -v "$OUT/$1":/out tessara-rv64-openram sh -c '
     mkdir -p /tmp/o/openram; cp -r /openram/compiler /openram/technology /openram/*.py /openram/VERSION /tmp/o/openram/
     cd /tmp/o/openram; export OPENRAM_HOME=$PWD/compiler OPENRAM_TECH=$PWD/technology PYTHONPATH=$PWD/compiler:$PWD:/cfg OPENRAM_TMP=/tmp/work PYTHONHASHSEED=0; mkdir -p /tmp/work
     sh /cfg/hook.sh compiler tech fast circuit || exit 1

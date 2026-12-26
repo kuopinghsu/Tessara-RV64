@@ -1,4 +1,4 @@
-// Reference model for the RISC-V architecture tests: Spike with the choices that the specification leaves to lv64.
+// Reference model for the RISC-V architecture tests: Spike with the choices that the specification leaves to Tessara-RV64.
 // Takes the options with which the test framework calls the Sail model:
 //   --version, --test-signature=FILE, --signature-granularity N, --config FILE (ignored), --trace-output FILE, ELF
 #define private public
@@ -6,7 +6,7 @@
 #include "riscv/processor.h"
 #include "riscv/mmu.h"
 #include "riscv/sim.h"
-#include "spike_lv64.h"
+#include "spike_tessara_rv64.h"
 #undef private
 #undef protected
 #include <cstring>
@@ -35,7 +35,7 @@ int main(int argc, char** argv) {
   processor_t* p = s.get_core(0);
   auto* st = p->get_state();
   p->set_max_vaddr_bits(39);
-  lv64_choices(p);
+  tessara_rv64_choices(p);
   for (auto& e : st->pmpaddr) { e->val = 0; e->cfg = 0; }        // no access for S and U after reset
   st->stimecmp->write(~reg_t(0));
   const uint64_t never = ~0ull;                                  // no timer interrupt pending; for these runs the framework does not use RVMODEL_BOOT

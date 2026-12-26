@@ -29,7 +29,7 @@ printf '%s\n' 'read_rtlil /out/elab1.il' opt_hier opt_clean opt_expr opt_hier 'o
 ys() { docker run --rm --network none $LIMIT -v "$OUT":/out "$IMAGE" yosys -q -l "/out/$1.log" "/out/$1.ys" > "$OUT/$1.txt" 2>&1 || { tail -5 "$OUT/$1.txt"; exit 1; }; }
 ys elab0; if grep 'out of bounds' "$OUT/elab0.txt"; then echo 'Yosys would connect the wrong bits, see mline in rtl/lv_dcache.sv'; exit 1; fi
 sed '/^    connect .* { }$/d' "$OUT/elab0.il" > "$OUT/elab1.il"; ys elab
-docker run --rm --network none $LIMIT -e ABC -v "$OUT":/out -v "$ROOT/syn":/syn:ro -v "$LIBDIR":/lib45:ro lv64-tools python3 /syn/flow.py "$PS" "$JOBS"
+docker run --rm --network none $LIMIT -e ABC -v "$OUT":/out -v "$ROOT/syn":/syn:ro -v "$LIBDIR":/lib45:ro tessara-rv64-tools python3 /syn/flow.py "$PS" "$JOBS"
 sta() { python3 "$ROOT/syn/sta.py" "$OUT/netlist.json" "$LIB" --sram "$OUT/lib/lvram.lib" --high "$HIGH" --wire "$WIRE" "$@"; }
 [ "$OUT/size" -nt "$ROOT/syn/size.cpp" ] || c++ -O3 -ffast-math -std=c++17 "$ROOT/syn/size.cpp" -o "$OUT/size"
 sta --export "$OUT/design.txt"

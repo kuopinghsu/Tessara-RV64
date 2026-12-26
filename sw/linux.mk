@@ -8,14 +8,14 @@ LX_ARGS   = --mem 128 --bin $(OPENSBI)@0x80000000 --bin $(LX)/Image@0x80200000 -
 
 linux-image:
 	@mkdir -p $(LX)
-	docker build -t lv64-tools linux
-	docker run --rm -v $(ROOT)/linux:/src:ro -v $(BUILD)/dl:/dl:ro -v $(LX):/out -v lv64-linux:/work lv64-tools /src/build.sh
+	docker build -t tessara-rv64-tools linux
+	docker run --rm -v $(ROOT)/linux:/src:ro -v $(BUILD)/dl:/dl:ro -v $(LX):/out -v tessara-rv64-linux:/work tessara-rv64-tools /src/build.sh
 
 define boot_rule
-$(LX)/boot$(1).bin: linux/lv64.dts linux/boot.S sw/linux.mk
+$(LX)/boot$(1).bin: linux/tessara_rv64.dts linux/boot.S sw/linux.mk
 	@mkdir -p $(LX)
-	@sed 's|BOOTARGS|$(BOOTARGS)$(2)|' linux/lv64.dts | $(DTC) -q -I dts -O dtb -o $(LX)/lv64$(1).dtb
-	@$(CROSS)gcc -march=rv64gc -mabi=lp64d -nostdlib -Ttext=$(STUB) -DDTB='"$(LX)/lv64$(1).dtb"' linux/boot.S -o $(LX)/boot$(1).elf
+	@sed 's|BOOTARGS|$(BOOTARGS)$(2)|' linux/tessara_rv64.dts | $(DTC) -q -I dts -O dtb -o $(LX)/tessara_rv64$(1).dtb
+	@$(CROSS)gcc -march=rv64gc -mabi=lp64d -nostdlib -Ttext=$(STUB) -DDTB='"$(LX)/tessara_rv64$(1).dtb"' linux/boot.S -o $(LX)/boot$(1).elf
 	@$(CROSS)objcopy -O binary $(LX)/boot$(1).elf $(LX)/boot$(1).bin
 endef
 $(eval $(call boot_rule,,))

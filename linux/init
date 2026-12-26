@@ -4,9 +4,9 @@
 mount -t devtmpfs dev /dev
 mount -t proc proc /proc
 mount -t sysfs sys /sys
-hostname lv64
+hostname tessara-rv64
 echo
-echo "=== $(uname -srm) on the LV core ==="
+echo "=== $(uname -srm) on the Tessara-RV64 core ==="
 grep -E 'isa|mmu' /proc/cpuinfo
 if grep -q selftest /proc/cmdline; then
   echo "--- self test"
@@ -22,5 +22,5 @@ if grep -q selftest /proc/cmdline; then
   echo "SELFTEST DONE"
   poweroff -f
 fi
-echo "LV32 shell ready"
+echo "Tessara-RV64 shell ready"
 exec setsid cttyhack /bin/sh

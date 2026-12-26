@@ -1,0 +1,6 @@
+board:
+  name: tessara_rv64
+  full_name: Tessara-RV64 core in its simulator
+  vendor: tessara
+  socs:
+    - name: qemu_virt_riscv64

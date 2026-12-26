@@ -1,4 +1,4 @@
-# Architecture of the LV core
+# Architecture of the Tessara-RV64 core
 
 RV64IMAFDC with Zicsr, Zifencei, Zicntr, Zba, Zbb, Zbs, Zicond and Sstc; M, S and U mode;
 Sv39 with 16-bit ASIDs. All sizes are parameters in `rtl/lv_pkg.sv`. The issue width is one of them: `ISSUE=1`, `2` or `4`

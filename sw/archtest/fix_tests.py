@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Correct tests of riscv-arch-test (commit 2b1d76fb) that do not suit choices which the specification leaves to lv64.
+"""Correct tests of riscv-arch-test (commit 2b1d76fb) that do not suit choices which the specification leaves to Tessara-RV64.
 Can be run again.
 
 usage: fix_tests.py TESTS_DIRECTORY
@@ -37,7 +37,7 @@ for f in tests.glob("priv/SvPMP/sv*_pmp_on_pte_?mode.S"):
 f = tests / "priv/Sm/Sm-00.S"
 if f.exists():
     s = f.read_text()
-    # expects that mcountinhibit stops mcycle and minstret; in lv64 it is always zero, so they have to go on
+    # expects that mcountinhibit stops mcycle and minstret; in Tessara-RV64 it is always zero, so they have to go on
     s = re.sub(r"(sub (x\d+), \2, x\d+) +# difference should be 0", r"\1\n  sgtz \2, \2          # no mcountinhibit: 1", s)
     # reads time directly after a store to mtime; only a fence puts these in order
     s = re.sub(r"(# write mtime = 42 using memory-mapped I/O\n)(?!  fence)", r"\1  fence\n", s)

@@ -1,4 +1,4 @@
-"""JTAG access to the debug module of lv64, over the remote bitbang protocol that OpenOCD uses, too.
+"""JTAG access to the debug module of Tessara-RV64, over the remote bitbang protocol that OpenOCD uses, too.
 
 Tap: scans of the test access port.  Debugger: halt, resume, step, registers, memory, software breakpoints."""
 import re, socket, struct, subprocess, threading

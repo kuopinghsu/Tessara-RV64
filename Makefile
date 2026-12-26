@@ -1,4 +1,4 @@
-# LV core: simulation and test flow.  See README.md.
+# Tessara-RV64 core: simulation and test flow.  See README.md.
 SHELL     := /bin/bash
 ROOT      := $(abspath .)
 BUILD     := $(ROOT)/build
@@ -43,7 +43,7 @@ SIM       := $(OBJ)/Vtb_top
 .PHONY: all sim lint fpu clean
 all: sim
 sim: $(SIM)
-$(SIM): $(RTL) $(TB) $(SIMD)/tb.cpp sim/ddr5.h sim/cosim.cpp sim/cosim.h sim/spike_lv64.h $(if $(RAMULATOR),$(RAM)/ddr5.o)
+$(SIM): $(RTL) $(TB) $(SIMD)/tb.cpp sim/ddr5.h sim/cosim.cpp sim/cosim.h sim/spike_tessara_rv64.h $(if $(RAMULATOR),$(RAM)/ddr5.o)
 	@mkdir -p $(OBJ)
 	@$(VERILATOR) $(VFLAGS) $(WDEF) $(DEFS) $(if $(TRACE),--trace-fst -DLV_DEBUG) -Mdir $(OBJ) $(RTL) $(TB) $(ROOT)/$(SIMD)/tb.cpp $(ROOT)/sim/cosim.cpp $(if $(RAMULATOR),$(RAM)/ddr5.o $(RAM)/lib.o) > $(OBJ)/build.log 2>&1 \
 	  || { grep -E 'rror|%Warn' -A6 $(OBJ)/build.log | cut -c1-300 | head -60; exit 1; }

@@ -1,9 +1,9 @@
-# lv64 for the architecture tests, in the form of riscv-unified-db.  Only the parameters that the tests ask for.
+# Tessara-RV64 for the architecture tests, in the form of riscv-unified-db.  Only the parameters that the tests ask for.
 $schema: config_schema.json#
 kind: architecture configuration
 type: fully configured
-name: lv64
-description: lv64, RV64GC with bit manipulation, Sv39 and memory protection
+name: tessara_rv64
+description: Tessara-RV64, RV64GC with bit manipulation, Sv39 and memory protection
 implemented_extensions:
   - { name: I, version: "= 2.1" }
   - { name: M, version: "= 2.0" }

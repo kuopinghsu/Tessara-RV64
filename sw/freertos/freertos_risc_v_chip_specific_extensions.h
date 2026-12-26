@@ -1,4 +1,4 @@
-/* lv64: a CLINT, and the 32 floating-point registers and fcsr as additional context of a task */
+/* Tessara-RV64: a CLINT, and the 32 floating-point registers and fcsr as additional context of a task */
 #ifndef FREERTOS_RISC_V_EXTENSIONS_H
 #define FREERTOS_RISC_V_EXTENSIONS_H
 

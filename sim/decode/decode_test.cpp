@@ -3,7 +3,7 @@
 #define protected public
 #include "riscv/processor.h"
 #include "riscv/mmu.h"
-#include "../spike_lv64.h"
+#include "../spike_tessara_rv64.h"
 #undef private
 #undef protected
 #include "riscv/simif.h"
@@ -16,7 +16,7 @@ using namespace std;
 static const uint64_t B = 0x80000000, N = 1 << 20;
 struct S : simif_t { cfg_t cfg; processor_t* p; map<size_t, processor_t*> h; vector<char> m = vector<char>(N);
   S() { cfg.isa = "rv64imafdc_zicsr_zifencei_zicntr_zihpm_zba_zbb_zbs_zicond_sstc_svade"; cfg.priv = "MSU"; cfg.pmpregions = 16; cfg.pmpgranularity = 4096; cfg.trigger_count = 0; cfg.hartids = {0};
-    p = new processor_t(cfg.isa, cfg.priv, &cfg, this, 0, false, stderr, cerr); h[0] = p; p->set_max_vaddr_bits(39); p->reset(); lv64_choices(p); }
+    p = new processor_t(cfg.isa, cfg.priv, &cfg, this, 0, false, stderr, cerr); h[0] = p; p->set_max_vaddr_bits(39); p->reset(); tessara_rv64_choices(p); }
   char* addr_to_mem(reg_t a) override { return a >= B && a < B + N ? &m[a - B] : nullptr; }
   bool mmio_fetch(reg_t, size_t, uint8_t*) override { return false; } bool mmio_load(reg_t, size_t, uint8_t*) override { return false; } bool mmio_store(reg_t, size_t, const uint8_t*) override { return false; }
   void proc_reset(unsigned) override {} const cfg_t& get_cfg() const override { return cfg; } const map<size_t, processor_t*>& get_harts() const override { return h; } const char* get_symbol(uint64_t) override { return nullptr; } };

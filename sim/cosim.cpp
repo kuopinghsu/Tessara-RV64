@@ -13,7 +13,7 @@
 #define protected public
 #include "riscv/processor.h"
 #include "riscv/mmu.h"
-#include "spike_lv64.h"
+#include "spike_tessara_rv64.h"
 #undef private
 #undef protected
 #include "riscv/simif.h"
@@ -47,7 +47,7 @@ struct Ref : Cosim, simif_t {
     harts[0] = p;
     p->set_max_vaddr_bits(39);
     p->reset();
-    lv64_choices(p);
+    tessara_rv64_choices(p);
   }
   // ---- simif_t
   char* addr_to_mem(reg_t a) override {
@@ -159,7 +159,7 @@ struct Ref : Cosim, simif_t {
   bool trap(bool intr, unsigned cause, uint64_t epc) override {
     auto* s = p->get_state();
     ntrap++;
-    s->pc = lv64_pc(s->pc);
+    s->pc = tessara_rv64_pc(s->pc);
     if (s->pc != epc) {
       char b[128]; snprintf(b, sizeof b, "trap pc: core %016" PRIx64 ", reference %016" PRIx64, epc, (uint64_t)s->pc); dump(b); return false;
     }
@@ -189,7 +189,7 @@ struct Ref : Cosim, simif_t {
   // ---- debug mode: the instructions of the debug module run on Spike, too
   bool debug(uint64_t dpc) override {
     auto* s = p->get_state();
-    s->pc = lv64_pc(s->pc);
+    s->pc = tessara_rv64_pc(s->pc);
     if (s->pc != dpc) {
       char b[128]; snprintf(b, sizeof b, "debug mode entered at: core %016" PRIx64 ", reference %016" PRIx64, dpc, (uint64_t)s->pc); dump(b); return false;
     }

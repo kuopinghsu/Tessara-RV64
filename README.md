@@ -1,4 +1,4 @@
-# LV: a 64-bit dual-issue out-of-order RISC-V core
+# Tessara-RV64: a 64-bit dual-issue out-of-order RISC-V core
 
 A RV64GC core in SystemVerilog, simulated with Verilator. It boots Linux 6.12 to a shell.
 
@@ -78,15 +78,15 @@ All of these except `make fpu` run in lockstep with Spike: every committed instr
 compared, including its result, traps with `mtval` and `stval`, every access to a device, and the memory at the end.
 Values that legally differ are taken from the core: device reads, `time`, `cycle`, `instret` and `mip`, the moment of an
 interrupt, and failing `sc` instructions. Errors in exactly these values would not be noticed. What the specification leaves to
-the implementation is set in `sim/spike_lv64.h`.
+the implementation is set in `sim/spike_tessara_rv64.h`.
 
-**Architecture tests.** The expected results come from Spike, set up like lv64 (`sw/archtest/ref.cpp`), not from the Sail model
-that the RISC-V project uses, so this is no official certification run. `sw/archtest/lv64.yaml` describes the core;
+**Architecture tests.** The expected results come from Spike, set up like Tessara-RV64 (`sw/archtest/ref.cpp`), not from the Sail model
+that the RISC-V project uses, so this is no official certification run. `sw/archtest/tessara_rv64.yaml` describes the core;
 the framework picks the tests that apply to it. Differences from the original tests:
 
 * `sw/archtest/fix_tests.py` corrects tests that do not work with memory protection regions of 4 KiB, and lets `Sm-00` expect that the
-  counters go on, because lv64 has no `mcountinhibit`. `Sm-00` also gets a `fence` between a store to `mtime` and a read of `time`.
-* Left out: `pmpsm_cfg_A_tor_zero`. It stores to address 0, where lv64 has nothing and ignores the error, but Spike has its debug module.
+  counters go on, because Tessara-RV64 has no `mcountinhibit`. `Sm-00` also gets a `fence` between a store to `mtime` and a read of `time`.
+* Left out: `pmpsm_cfg_A_tor_zero`. It stores to address 0, where Tessara-RV64 has nothing and ignores the error, but Spike has its debug module.
 * Left out: `InterruptsSm`. The generator of this version cannot make it, and the project leaves it out as well.
 
 ## Running it
@@ -158,7 +158,7 @@ Third-party sources are not part of this directory tree. They are expected in `b
 |------|---------|
 | `rtl/` | the core; `files.f` is the compile order, `lv_core.sv` its top level; `lv_top.sv`: the core with its SRAM macros |
 | `sim/` | testbench, DDR5 (own and Ramulator) and SRAM models, Spike comparison, FPU test; `gate/`: simulation and comparison of netlists |
-| `sw/` | tests, benchmarks and the random program generator; `archtest/`, `freertos/`, `zephyr/`: what these need for lv64 |
+| `sw/` | tests, benchmarks and the random program generator; `archtest/`, `freertos/`, `zephyr/`: what these need for Tessara-RV64 |
 | `linux/` | kernel configuration, root file system, device tree |
 | `syn/` | synthesis script, gate sizing (`size.cpp`) and timing analysis (`sta.py`) |
 | `syn/pnr/` | layout with OpenROAD and KLayout, one script per step; see [docs/layout.md](docs/layout.md) |

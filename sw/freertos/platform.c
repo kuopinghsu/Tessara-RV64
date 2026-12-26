@@ -1,4 +1,4 @@
-// lv64 under FreeRTOS: console, end of the simulation, what newlib needs, and defaults for the hooks
+// Tessara-RV64 under FreeRTOS: console, end of the simulation, what newlib needs, and defaults for the hooks
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
