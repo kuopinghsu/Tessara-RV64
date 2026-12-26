@@ -3,56 +3,157 @@
 // single sub-unit) to attach another implementation; only the latencies in
 // lv_pkg have to match.
 // ============================================================================
-module lv_fpu import lv_pkg::*; (
-  input logic   clk,
-  input logic   rst_n,
-  lv_fpu_if.unit fp
+module lv_fpu
+  import lv_pkg::*;
+(
+    input logic clk,
+    input logic rst_n,
+    lv_fpu_if.unit fp
 );
   logic [63:0] y_fs, y_fd, y_cv, y_ms;
-  logic [4:0]  f_fs, f_fd, f_cv, f_ms;
+  logic [4:0] f_fs, f_fd, f_cv, f_ms;
   logic [63:0] y_cv2, y_ms2;
-  logic [4:0]  f_cv2, f_ms2;
+  logic [4:0] f_cv2, f_ms2;
 
-  lv_fp_fma #(.FMT(1'b0), .LAT(FP_LAT_FMA_S)) u_fma_s (
-    .clk, .op(fp.op), .rm(fp.rm), .a(fp.a), .b(fp.b), .c(fp.c), .y(y_fs), .flags(f_fs));
-  lv_fp_fma #(.FMT(1'b1), .LAT(FP_LAT_FMA_D)) u_fma_d (
-    .clk, .op(fp.op), .rm(fp.rm), .a(fp.a), .b(fp.b), .c(fp.c), .y(y_fd), .flags(f_fd));
-  lv_fp_conv #(.LAT(FP_LAT_CONV_S)) u_conv (
-    .clk, .op(fp.op), .fmt(fp.fmt), .rm(fp.rm), .a(fp.a), .ia(fp.ia), .y(y_cv), .flags(f_cv));
-  lv_fp_simple #(.LAT(FP_LAT_MISC_S)) u_misc (
-    .clk, .op(fp.op), .fmt(fp.fmt), .a(fp.a), .b(fp.b), .ia(fp.ia), .y(y_ms), .flags(f_ms));
+  lv_fp_fma #(
+      .FMT(1'b0),
+      .LAT(FP_LAT_FMA_S)
+  ) u_fma_s (
+      .clk,
+      .op(fp.op),
+      .rm(fp.rm),
+      .a(fp.a),
+      .b(fp.b),
+      .c(fp.c),
+      .y(y_fs),
+      .flags(f_fs)
+  );
+  lv_fp_fma #(
+      .FMT(1'b1),
+      .LAT(FP_LAT_FMA_D)
+  ) u_fma_d (
+      .clk,
+      .op(fp.op),
+      .rm(fp.rm),
+      .a(fp.a),
+      .b(fp.b),
+      .c(fp.c),
+      .y(y_fd),
+      .flags(f_fd)
+  );
+  lv_fp_conv #(
+      .LAT(FP_LAT_CONV_S)
+  ) u_conv (
+      .clk,
+      .op(fp.op),
+      .fmt(fp.fmt),
+      .rm(fp.rm),
+      .a(fp.a),
+      .ia(fp.ia),
+      .y(y_cv),
+      .flags(f_cv)
+  );
+  lv_fp_simple #(
+      .LAT(FP_LAT_MISC_S)
+  ) u_misc (
+      .clk,
+      .op(fp.op),
+      .fmt(fp.fmt),
+      .a(fp.a),
+      .b(fp.b),
+      .ia(fp.ia),
+      .y(y_ms),
+      .flags(f_ms)
+  );
   // a separate double-precision instance is only needed for a different latency
   if (FP_LAT_CONV_D != FP_LAT_CONV_S) begin : g_cv2
-    lv_fp_conv #(.LAT(FP_LAT_CONV_D)) u_conv_d (
-      .clk, .op(fp.op), .fmt(fp.fmt), .rm(fp.rm), .a(fp.a), .ia(fp.ia), .y(y_cv2), .flags(f_cv2));
-  end else begin : g_cv2 assign y_cv2 = y_cv; assign f_cv2 = f_cv; end
+    lv_fp_conv #(
+        .LAT(FP_LAT_CONV_D)
+    ) u_conv_d (
+        .clk,
+        .op(fp.op),
+        .fmt(fp.fmt),
+        .rm(fp.rm),
+        .a(fp.a),
+        .ia(fp.ia),
+        .y(y_cv2),
+        .flags(f_cv2)
+    );
+  end else begin : g_cv2
+    assign y_cv2 = y_cv;
+    assign f_cv2 = f_cv;
+  end
   if (FP_LAT_MISC_D != FP_LAT_MISC_S) begin : g_ms2
-    lv_fp_simple #(.LAT(FP_LAT_MISC_D)) u_misc_d (
-      .clk, .op(fp.op), .fmt(fp.fmt), .a(fp.a), .b(fp.b), .ia(fp.ia), .y(y_ms2), .flags(f_ms2));
-  end else begin : g_ms2 assign y_ms2 = y_ms; assign f_ms2 = f_ms; end
+    lv_fp_simple #(
+        .LAT(FP_LAT_MISC_D)
+    ) u_misc_d (
+        .clk,
+        .op(fp.op),
+        .fmt(fp.fmt),
+        .a(fp.a),
+        .b(fp.b),
+        .ia(fp.ia),
+        .y(y_ms2),
+        .flags(f_ms2)
+    );
+  end else begin : g_ms2
+    assign y_ms2 = y_ms;
+    assign f_ms2 = f_ms;
+  end
 
   fpcls_e cls;
   assign cls = fp_class(fp.op);
   lv_fp_divsqrt u_div (
-    .clk, .rst_n, .start(fp.req & (cls == FPC_DIV)), .kill(fp.div_kill), .issqrt(fp.op == FP_SQRT), .fmt(fp.fmt), .rm(fp.rm),
-    .a(fp.a), .b(fp.b), .done(fp.div_done), .take(fp.div_take), .y(fp.div_data), .flags(fp.div_flags));
+      .clk,
+      .rst_n,
+      .start(fp.req & (cls == FPC_DIV)),
+      .kill(fp.div_kill),
+      .issqrt(fp.op == FP_SQRT),
+      .fmt(fp.fmt),
+      .rm(fp.rm),
+      .a(fp.a),
+      .b(fp.b),
+      .done(fp.div_done),
+      .take(fp.div_take),
+      .y(fp.div_data),
+      .flags(fp.div_flags)
+  );
 
   // output selection follows the request through a delay line
-  typedef struct packed { logic v; fpcls_e c; logic f; } sel_t;
+  typedef struct packed {
+    logic   v;
+    fpcls_e c;
+    logic   f;
+  } sel_t;
   sel_t [FP_LAT_MAX:0] sr, srn;
   logic [3:0] lat;
   assign lat = fp_latency(cls, fp.fmt);
   always_comb begin
     srn = '0;
     for (int i = 0; i < FP_LAT_MAX; i++) srn[i] = sr[i+1];
-    if (fp.req && cls != FPC_DIV) begin srn[lat - 4'd2].v = 1'b1; srn[lat - 4'd2].c = cls; srn[lat - 4'd2].f = fp.fmt; end
+    if (fp.req && cls != FPC_DIV) begin
+      srn[lat-4'd2].v = 1'b1;
+      srn[lat-4'd2].c = cls;
+      srn[lat-4'd2].f = fp.fmt;
+    end
   end
-  always_ff @(posedge clk or negedge rst_n) if (!rst_n) sr <= '0; else sr <= srn;
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) sr <= '0;
+    else sr <= srn;
   always_comb begin
     case (sr[0].c)
-      FPC_FMA:  begin fp.rsp_data = sr[0].f ? y_fd : y_fs;   fp.rsp_flags = sr[0].f ? f_fd : f_fs;   end
-      FPC_CONV: begin fp.rsp_data = sr[0].f ? y_cv2 : y_cv;  fp.rsp_flags = sr[0].f ? f_cv2 : f_cv;  end
-      default:  begin fp.rsp_data = sr[0].f ? y_ms2 : y_ms;  fp.rsp_flags = sr[0].f ? f_ms2 : f_ms;  end
+      FPC_FMA: begin
+        fp.rsp_data  = sr[0].f ? y_fd : y_fs;
+        fp.rsp_flags = sr[0].f ? f_fd : f_fs;
+      end
+      FPC_CONV: begin
+        fp.rsp_data  = sr[0].f ? y_cv2 : y_cv;
+        fp.rsp_flags = sr[0].f ? f_cv2 : f_cv;
+      end
+      default: begin
+        fp.rsp_data  = sr[0].f ? y_ms2 : y_ms;
+        fp.rsp_flags = sr[0].f ? f_ms2 : f_ms;
+      end
     endcase
   end
   wire unused = &{1'b0, sr[0].v};
