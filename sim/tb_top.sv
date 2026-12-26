@@ -18,15 +18,23 @@ module tb_top import lv_pkg::*; (
   output logic          wvalid, input logic wready, output logic [127:0] wdata, output logic [15:0] wstrb, output logic wlast,
   input  logic          bvalid, output logic bready, input logic [3:0] bid, input logic [1:0] bresp,
   // commit
-  output logic          c0_v, c1_v, c0_rdv, c1_rdv, c0_fp, c1_fp, c0_rvc, c1_rvc,
-  output logic [4:0]    c0_rd, c1_rd,
-  output logic [63:0]   c0_pc, c1_pc, c0_wd, c1_wd,
-  output logic [31:0]   c0_inst, c1_inst,
+  output logic [3:0]    c_v, c_rdv, c_fp, c_rvc,       // [DW-1:0] are used
+  output logic [4:0]    c_rd   [0:3],
+  output logic [63:0]   c_pc   [0:3],
+  output logic [63:0]   c_wd   [0:3],
+  output logic [31:0]   c_inst [0:3],
   output logic          tr_v, tr_int, output logic [4:0] tr_cause, output logic [63:0] tr_epc,
   output logic          st_v, output logic [39:0] st_pa, output logic [7:0] st_mask, output logic [63:0] st_data,
   output logic [1:0]    prv,
   output logic [11:0]   perf,
-  output logic [6:0]    pmp_n         // number of PMP entries, for the reference model
+  output logic [6:0]    pmp_n,        // number of PMP entries, for the reference model
+  // debugging
+  input  logic          dbg_rst_n, jtag_tck, jtag_tms, jtag_tdi, jtag_trst_n,
+  output logic          jtag_tdo, ndmreset, dbg_clk_req,
+  output logic          dbg_in,       // debug mode is entered at tr_epc
+  output logic          dbg,          // debug mode
+  output logic          xtval_v,      // the values below are known
+  output logic [63:0]   mtval, stval
 );
   assign pmp_n = 7'(PMP_N);
   // ------------------------------------------------- SRAM macros of the core
@@ -50,9 +58,11 @@ module tb_top import lv_pkg::*; (
     .clk, .en(ic_tag_req.en), .we(ic_tag_req.we), .wmask(ic_tag_req.wmask), .addr(ic_tag_req.addr),
     .wdata(ic_tag_req.wdata), .rdata(ic_tag_rd));
   for (genvar w = 0; w < IC_WAYS; w++) begin : g_ic_way
-    sram_1rw #(.DEPTH(SETS*4), .WIDTH(128), .GRAN(128)) u_ic_dat (
-      .clk, .en(ic_dat_req.en[w]), .we(ic_dat_req.we), .wmask(1'b1), .addr(ic_dat_req.addr),
-      .wdata(ic_dat_req.wdata), .rdata(ic_dat_rd[w]));
+    for (genvar b = 0; b < FSB; b++) begin : g_bk
+      sram_1rw #(.DEPTH(SETS*4/FSB), .WIDTH(128), .GRAN(128)) u_ic_dat (
+        .clk, .en(ic_dat_req.en[b][w]), .we(ic_dat_req.we), .wmask(1'b1), .addr(ic_dat_req.addr[b]),
+        .wdata(ic_dat_req.wdata), .rdata(ic_dat_rd[b][w]));
+    end
   end
   for (genvar c = 0; c < NLP; c++) begin : g_dc_copy
     sram_1rw #(.DEPTH(SETS), .WIDTH(DC_WAYS*DTG_W), .GRAN(DTG_W)) u_dc_tag (
@@ -67,24 +77,33 @@ module tb_top import lv_pkg::*; (
   sram_1rw #(.DEPTH(STLB_SETS), .WIDTH(STLB_WAYS*STLB_EW), .GRAN(STLB_EW)) u_stlb (
     .clk, .en(stlb_req.en), .we(stlb_req.we), .wmask(stlb_req.wmask), .addr(stlb_req.addr),
     .wdata(stlb_req.wdata), .rdata(stlb_rd));
-  for (genvar w = 0; w < 2; w++) begin : g_btb_way
-    sram_1r1w #(.DEPTH(BTB_SETS), .WIDTH(BTB_EW), .GRAN(BTB_EW)) u_btb (
-      .clk, .ren(btb_req.ren), .raddr(btb_req.raddr), .rdata(btb_rd[w]),
-      .wen(btb_req.wen[w]), .wmask(1'b1), .waddr(btb_req.waddr), .wdata(btb_req.wdata));
-  end
-  sram_1r1w #(.DEPTH(1 << BHT_IW), .WIDTH(8), .GRAN(2)) u_bht (
-    .clk, .ren(bht_req.ren), .raddr(bht_req.raddr), .rdata(bht_rd),
-    .wen(bht_req.wen), .wmask(bht_req.wmask), .waddr(bht_req.waddr), .wdata(bht_req.wdata));
-  for (genvar t = 0; t < TG_N; t++) begin : g_tage
-    sram_1r1w #(.DEPTH(1 << TG_IW), .WIDTH($bits(tge_t)), .GRAN($bits(tge_t))) u_tage (
-      .clk, .ren(tage_req.ren), .raddr(tage_req.raddr[t]), .rdata(tage_rd[t]),
-      .wen(tage_req.wen[t]), .wmask(1'b1), .waddr(tage_req.waddr[t]), .wdata(tage_req.wdata[t]));
+  for (genvar b = 0; b < FSB; b++) begin : g_bp
+    if (!BTB_ON) begin : g_nobtb assign btb_rd[b] = '0; end
+    for (genvar w = 0; w < (BTB_ON ? 2 : 0); w++) begin : g_btb_way
+      sram_1r1w #(.DEPTH(BTB_SETS), .WIDTH(BTB_EW), .GRAN(BTB_EW)) u_btb (
+        .clk, .ren(btb_req.ren), .raddr(btb_req.raddr[b]), .rdata(btb_rd[b][w]),
+        .wen(btb_req.wen[b][w]), .wmask(1'b1), .waddr(btb_req.waddr), .wdata(btb_req.wdata));
+    end
+    sram_1r1w #(.DEPTH(1 << BHT_IW), .WIDTH(8), .GRAN(2)) u_bht (
+      .clk, .ren(bht_req.ren), .raddr(bht_req.raddr[b]), .rdata(bht_rd[b]),
+      .wen(bht_req.wen[b]), .wmask(bht_req.wmask), .waddr(bht_req.waddr), .wdata(bht_req.wdata));
+    for (genvar t = 0; t < TG_N; t++) begin : g_tage
+      sram_1r1w #(.DEPTH(1 << TG_IW), .WIDTH($bits(tge_t)), .GRAN($bits(tge_t))) u_tage (
+        .clk, .ren(tage_req.ren), .raddr(tage_req.raddr[b][t]), .rdata(tage_rd[b][t]),
+        .wen(tage_req.wen[b][t]), .wmask(1'b1), .waddr(tage_req.waddr[t]), .wdata(tage_req.wdata[t]));
+    end
   end
 
-  trace_t [1:0]     t;
-  logic [1:0][63:0] wd;
+  trace_t [DW-1:0]     t;
+  logic [DW-1:0][63:0] wd;
+  dbg_req_t dreq;
+  dbg_rsp_t drsp;
+  logic     tdo_oe;
+  lv_dbg u_dbg (.clk, .rst_n(dbg_rst_n), .core_rst_n(rst_n), .tck(jtag_tck), .tms(jtag_tms), .tdi(jtag_tdi), .trst_n(jtag_trst_n),
+    .tdo(jtag_tdo), .tdo_oe, .ndmreset, .clk_req(dbg_clk_req), .req(dreq), .rsp(drsp));
+  assign dbg = drsp.halted;
   lv_core dut (
-    .clk, .rst_n, .boot_pc, .dram_end, .mtime, .irq_msip, .irq_mtip, .irq_meip, .irq_seip, .wfi_idle,
+    .clk, .rst_n, .boot_pc, .dram_end, .mtime, .irq_msip, .irq_mtip, .irq_meip, .irq_seip, .wfi_idle, .dbg_req(dreq), .dbg_rsp(drsp),
     .m_arvalid(arvalid), .m_arready(arready), .m_araddr(araddr), .m_arid(arid), .m_arlen(arlen), .m_arsize(arsize), .m_arburst(arburst),
     .m_rvalid(rvalid), .m_rready(rready), .m_rdata(rdata), .m_rid(rid), .m_rresp(rresp), .m_rlast(rlast),
     .m_awvalid(awvalid), .m_awready(awready), .m_awaddr(awaddr), .m_awid(awid), .m_awlen(awlen), .m_awsize(awsize), .m_awburst(awburst),
@@ -98,17 +117,23 @@ module tb_top import lv_pkg::*; (
     .sram_btb_req(btb_req), .sram_btb_rd(btb_rd),
     .sram_bht_req(bht_req), .sram_bht_rd(bht_rd),
     .sram_tage_req(tage_req), .sram_tage_rd(tage_rd),
-    .trace(t), .trace_wd(wd), .trace_trap(tr_v), .trace_int(tr_int), .trace_cause(tr_cause), .trace_epc(tr_epc),
+    .trace(t), .trace_wd(wd), .trace_trap(tr_v), .trace_int(tr_int), .trace_dbg(dbg_in), .trace_cause(tr_cause), .trace_epc(tr_epc),
     .trace_st_v(st_v), .trace_st_pa(st_pa), .trace_st_mask(st_mask), .trace_st_data(st_data), .perf);
 `ifdef LV_GATES
   assign prv = 2'd3;                    // the synthesised core has no names inside
+  assign {xtval_v, mtval, stval} = '0;
 `else
   assign prv = dut.prv;
+  assign {xtval_v, mtval, stval} = {1'b1, dut.u_csr.mtval, dut.u_csr.stval};
 `endif
-  assign {c0_v, c0_rdv, c0_fp, c0_rvc, c0_rd, c0_pc, c0_inst} = {t[0].v, t[0].rd_v, t[0].rd_fp, t[0].rvc, t[0].rd, t[0].pc, t[0].inst};
-  assign {c1_v, c1_rdv, c1_fp, c1_rvc, c1_rd, c1_pc, c1_inst} = {t[1].v, t[1].rd_v, t[1].rd_fp, t[1].rvc, t[1].rd, t[1].pc, t[1].inst};
-  assign c0_wd = wd[0];
-  assign c1_wd = wd[1];
+  always_comb
+    for (int k = 0; k < 4; k++) begin
+      {c_v[k], c_rdv[k], c_fp[k], c_rvc[k], c_rd[k], c_pc[k], c_inst[k], c_wd[k]} = '0;
+      if (k < DW) begin
+        {c_v[k], c_rdv[k], c_fp[k], c_rvc[k]} = {t[k%DW].v, t[k%DW].rd_v, t[k%DW].rd_fp, t[k%DW].rvc};
+        c_rd[k] = t[k%DW].rd; c_pc[k] = t[k%DW].pc; c_inst[k] = t[k%DW].inst; c_wd[k] = wd[k%DW];
+      end
+    end
 
 `ifndef LV_GATES
   // --------------------------------------------------------------- assertions
@@ -118,8 +143,8 @@ module tb_top import lv_pkg::*; (
     a_dport: assert (!((|dut.u_lsu.u_dc.m1_rd) && (dut.u_lsu.u_dc.i1.ev || dut.u_lsu.u_dc.i1.fill || dut.u_lsu.u_dc.i1.w_v || dut.u_lsu.u_dc.i1.p_v)))
       else $error("D-cache port conflict");
     // the copies of the D-cache arrays are written together, and never while one is read
-    a_dc_wr: assert (dc_tag_req[0].we == dc_tag_req[1].we && dc_dat_req[0].we == dc_dat_req[1].we
-                     && (!dc_tag_req[0].we || dc_tag_req[0] == dc_tag_req[1]) && (dc_dat_req[0].we == '0 || dc_dat_req[0] == dc_dat_req[1]))
+    a_dc_wr: assert (dc_tag_req[0].we == dc_tag_req[NLP-1].we && dc_dat_req[0].we == dc_dat_req[NLP-1].we
+                     && (!dc_tag_req[0].we || dc_tag_req[0] == dc_tag_req[NLP-1]) && (dc_dat_req[0].we == '0 || dc_dat_req[0] == dc_dat_req[NLP-1]))
       else $error("D-cache copies written differently");
     // one result per FP result slot
     a_long:  assert (!(dut.m3_v && (dut.f2i_take || dut.cq_take || dut.dv_take))) else $error("long result port conflict");
@@ -130,11 +155,11 @@ module tb_top import lv_pkg::*; (
 
   // a line must never be present in two ways of a cache
   a_dc_dup: assert property (@(posedge clk) disable iff (!rst_n) (dut.u_lsu.u_dc.m3_v[0] | dut.u_lsu.u_dc.i3.p_v | dut.u_lsu.u_dc.i3.f_v) |-> $onehot0(dut.u_lsu.u_dc.hw[0])) else $error("D-cache line in two ways");
-  a_dc_dup1: assert property (@(posedge clk) disable iff (!rst_n) dut.u_lsu.u_dc.m3_v[1] |-> $onehot0(dut.u_lsu.u_dc.hw[1])) else $error("D-cache line in two ways (copy 1)");
+  a_dc_dup1: assert property (@(posedge clk) disable iff (!rst_n) dut.u_lsu.u_dc.m3_v[NLP-1] |-> $onehot0(dut.u_lsu.u_dc.hw[NLP-1])) else $error("D-cache line in two ways (copy 1)");
   // both copies of the D-cache give the same answer
   a_dc_copy: assert property (@(posedge clk) disable iff (!rst_n)
-    ((&dut.u_lsu.u_dc.m3_v) && dut.u_lsu.u_dc.m3_pa[0] == dut.u_lsu.u_dc.m3_pa[1]) |->
-    (dut.u_lsu.u_dc.hw[0] == dut.u_lsu.u_dc.hw[1] && (!dut.u_lsu.u_dc.m3_hit[0] || dut.u_lsu.u_dc.m3_data[0] == dut.u_lsu.u_dc.m3_data[1])))
+    ((&dut.u_lsu.u_dc.m3_v) && dut.u_lsu.u_dc.m3_pa[0] == dut.u_lsu.u_dc.m3_pa[NLP-1]) |->
+    (dut.u_lsu.u_dc.hw[0] == dut.u_lsu.u_dc.hw[NLP-1] && (!dut.u_lsu.u_dc.m3_hit[0] || dut.u_lsu.u_dc.m3_data[0] == dut.u_lsu.u_dc.m3_data[NLP-1])))
     else $error("D-cache copies differ");
   a_ic_dup: assert property (@(posedge clk) disable iff (!rst_n) dut.u_fe.u_ic.f2_lookup |-> $onehot0(dut.u_fe.u_ic.hw)) else $error("I-cache line in two ways");
 `endif
@@ -144,6 +169,7 @@ module tb_top import lv_pkg::*; (
   logic memlog;
   int   cyc;
   logic bplog;
+  // bank 0 only
   logic [4:0] bplost;        // branch predictor writes dropped because the write buffer is full: {bht, tage[3:0]}
   assign bplost[4] = dut.u_fe.u_bpu.u_cw.v & dut.u_fe.u_bpu.u_cw.v1 & ~dut.u_fe.u_bpu.u_cw.pop;
   for (genvar g = 0; g < 4; g++) begin : g_bplost assign bplost[g] = dut.u_fe.u_bpu.g_tw[g].u_w.v & dut.u_fe.u_bpu.g_tw[g].u_w.v1 & ~dut.u_fe.u_bpu.g_tw[g].u_w.pop; end
@@ -152,10 +178,10 @@ module tb_top import lv_pkg::*; (
   always_ff @(posedge clk) begin
     cyc <= rst_n ? cyc + 1 : 0;
     if (bplog && rst_n) begin
-      if (dut.u_fe.u_bpu.f2_done) $display("%0d F2 pc%h tm%b ctr%b hit%b taken%b tgt%h ghr%h", cyc, dut.u_fe.u_bpu.f2_pc, dut.u_fe.u_bpu.tm, dut.u_fe.u_bpu.ctr, dut.u_fe.u_bpu.hit, dut.u_fe.u_bpu.taken, dut.u_fe.u_bpu.f2_meta.target, dut.u_fe.u_bpu.f2_ghr);
+      if (dut.u_fe.u_bpu.f2_done) $display("%0d F2 pc%h tm%b ctr%b hit%b taken%b tgt%h ghr%h", cyc, dut.u_fe.u_bpu.f2_pc, dut.u_fe.u_bpu.tm[0], dut.u_fe.u_bpu.ctr[0], dut.u_fe.u_bpu.hit[0], dut.u_fe.u_bpu.taken, dut.u_fe.u_bpu.f2_meta.target, dut.u_fe.u_bpu.f2_ghr);
       if (|dut.u_fe.fix) $display("%0d FIX pc%h table taken%b off%0d next%h, right %b", cyc, dut.u_fe.u_bpu.f2_pc, dut.u_fe.u_bpu.f2_ntk, dut.u_fe.u_bpu.f2_noff, dut.u_fe.f1_pc, dut.u_fe.f2_sel);
       if (dut.u_fe.u_bpu.upd.valid) $display("%0d UPD inval%b way%b.%b pc%h ty%0d tgt%h", cyc, dut.u_fe.u_bpu.upd.inval, dut.u_fe.u_bpu.upd.way_v, dut.u_fe.u_bpu.upd.way, dut.u_fe.u_bpu.upd.pc, dut.u_fe.u_bpu.upd.ty, dut.u_fe.u_bpu.upd.target);
-      if (dut.u_fe.u_bpu.trn.valid) $display("%0d TRN pc%h taken%b misp%b ctr%b th%b tu%b tc%h wv%b lost%b ghr%h", cyc, dut.u_fe.u_bpu.trn.pc, dut.u_fe.u_bpu.trn.taken, dut.br_misp,
+      if (dut.u_fe.u_bpu.trn.valid) $display("%0d TRN pc%h taken%b misp%b ctr%b th%b tu%b tc%h wv%b lost%b ghr%h", cyc, dut.u_fe.u_bpu.trn.pc, dut.u_fe.u_bpu.trn.taken, |dut.br_misp,
         dut.u_fe.u_bpu.trn.ctr, dut.u_fe.u_bpu.trn.th, dut.u_fe.u_bpu.trn.tu, dut.u_fe.u_bpu.trn.tc, dut.u_fe.u_bpu.wv, bplost & {dut.u_fe.u_bpu.cw_push, dut.u_fe.u_bpu.wv}, dut.u_fe.u_bpu.trn.ghr);
       if (dut.u_fe.u_bpu.rd.valid) $display("%0d REDIR ghr_v%b ghr%h pre%h", cyc, dut.u_fe.u_bpu.rd.ghr_v, dut.u_fe.u_bpu.rd.ghr, dut.u_fe.u_bpu.rd.ghr_pre);
     end

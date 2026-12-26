@@ -8,25 +8,44 @@ THREADS   ?= 1
 JOBS      ?= $(shell sysctl -n hw.ncpu 2>/dev/null || nproc)
 CROSS     ?= $(RV)/bin/riscv64-unknown-elf-
 
-RTL       := $(addprefix $(ROOT)/rtl/,$(shell cat rtl/files.f))
+# Core options, each combination is built in its own directory: ISSUE=1, 2 or 4 instructions per cycle, BTB= entries of the
+# branch target buffer (0: none), SQ= entries of the store queue, SB= entries of the store buffer behind it, 0: none,
+# ROB= entries of the reorder buffer, OOO=0: in-order issue.  Without them the defaults of lv_pkg.sv: 2, 1024 (2048 with
+# ISSUE=4), 16, 8, 64 (32 with ISSUE=1, 128 with ISSUE=4), out of order
+# RTLD, SIMD: other folders with the RTL and the testbench; their names become part of the build directory
+RTLD      ?= rtl
+SIMD      ?= sim
+RTL       := $(addprefix $(ROOT)/$(RTLD)/,$(shell cat $(RTLD)/files.f))
 LINT_OFF  := -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY -Wno-UNDRIVEN
 SPIKE_CF  := -std=c++2a -O2 -I$(RV)/include -I$(ROOT)/sim
 SPIKE_LF  := -L$(RV)/lib -lriscv -lsoftfloat -Wl,-rpath,$(RV)/lib
 VFLAGS    := --cc --exe --build -j $(JOBS) -O3 $(if $(FAST),--no-assert --x-assign fast --x-initial fast --threads $(THREADS),--assert --x-assign unique --x-initial unique) -Wall $(LINT_OFF) --top-module tb_top \
              -CFLAGS "$(SPIKE_CF) $(if $(TRACE),-DTRACE)" -LDFLAGS "$(SPIKE_LF)" -MAKEFLAGS "OPT_FAST='-O3 $(if $(FAST),-mcpu=native)' OPT_SLOW=-O1"
+WDEF      := $(if $(ISSUE),+define+LV_ISSUE=$(ISSUE)) $(if $(BTB),+define+LV_BTB_N=$(BTB)) $(if $(SQ),+define+LV_SQ_N=$(SQ)) $(if $(SB),+define+LV_SB_N=$(SB)) $(if $(ROB),+define+LV_ROB_N=$(ROB)) $(if $(OOO),+define+LV_OOO=$(OOO))
+# RAMULATOR=1: the simulator also contains the DDR5 controller of Ramulator 2, for DDR5=4800B,model=ramulator, which sets it by itself
+ifneq ($(findstring model=ramulator,$(DDR5)),)
+  RAMULATOR := 1
+endif
+RAM_SRC   ?= $(BUILD)/dl/ramulator2
+RAM       := $(BUILD)/ramulator
 # DEFS="+define+X=1 ..." TAG=_name: build a variant in its own directory
 # TOP=1: simulate lv_top, the core with models of its OpenRAM macros
-TB        := $(addprefix $(ROOT)/,$(if $(TOP),rtl/lv_top.sv sim/lvram_model.sv sim/tb_lv_top.sv,sim/sram_model.sv sim/tb_top.sv))
-OBJ       := $(BUILD)/$(if $(TRACE),obj_trace,$(if $(FAST),obj_fast,obj))$(if $(TOP),_top)$(TAG)
+TB        := $(addprefix $(ROOT)/,$(if $(TOP),$(RTLD)/lv_top.sv $(SIMD)/lvram_model.sv $(SIMD)/tb_lv_top.sv,$(SIMD)/sram_model.sv $(SIMD)/tb_top.sv))
+OBJ       := $(BUILD)/$(if $(TRACE),obj_trace,$(if $(FAST),obj_fast,obj))$(if $(TOP),_top)$(if $(ISSUE),_i$(ISSUE))$(if $(BTB),_b$(BTB))$(if $(SQ),_q$(SQ))$(if $(SB),_s$(SB))$(if $(ROB),_r$(ROB))$(if $(OOO),_o$(OOO))$(if $(RAMULATOR),_ram)$(if $(filter-out rtl,$(RTLD)),_$(subst /,-,$(RTLD)))$(if $(filter-out sim,$(SIMD)),_$(subst /,-,$(SIMD)))$(TAG)
+# DDR5=4800B: every program runs with a DDR5 memory behind the AXI port instead of a fixed latency; more parameters after commas,
+# such as DDR5=5600B,clk=1000,ch=1 (see sim/ddr5.h). The same simulator serves both.
+ifdef DDR5
+  export LV_DDR5 := $(DDR5)
+endif
 # FAST=1: no assertions, for long runs such as Linux (THREADS=n helps on an idle machine)
 SIM       := $(OBJ)/Vtb_top
 
 .PHONY: all sim lint fpu clean
 all: sim
 sim: $(SIM)
-$(SIM): $(RTL) $(TB) sim/tb.cpp sim/cosim.cpp sim/cosim.h
+$(SIM): $(RTL) $(TB) $(SIMD)/tb.cpp sim/ddr5.h sim/cosim.cpp sim/cosim.h sim/spike_lv64.h $(if $(RAMULATOR),$(RAM)/ddr5.o)
 	@mkdir -p $(OBJ)
-	@$(VERILATOR) $(VFLAGS) $(DEFS) $(if $(TRACE),--trace-fst -DLV_DEBUG) -Mdir $(OBJ) $(RTL) $(TB) $(ROOT)/sim/tb.cpp $(ROOT)/sim/cosim.cpp > $(OBJ)/build.log 2>&1 \
+	@$(VERILATOR) $(VFLAGS) $(WDEF) $(DEFS) $(if $(TRACE),--trace-fst -DLV_DEBUG) -Mdir $(OBJ) $(RTL) $(TB) $(ROOT)/$(SIMD)/tb.cpp $(ROOT)/sim/cosim.cpp $(if $(RAMULATOR),$(RAM)/ddr5.o $(RAM)/lib.o) > $(OBJ)/build.log 2>&1 \
 	  || { grep -E 'rror|%Warn' -A6 $(OBJ)/build.log | cut -c1-300 | head -60; exit 1; }
 
 include sw/isa.mk
@@ -34,10 +53,13 @@ include sw/tests.mk
 include sw/linux.mk
 include sw/bench.mk
 include sw/coremark.mk
+include sw/freertos.mk
+include sw/zephyr.mk
+include sw/archtest.mk
 
 lint:
-	$(VERILATOR) --lint-only -Wall $(LINT_OFF) --top-module lv_core $(RTL)
-	$(VERILATOR) --lint-only -Wall $(LINT_OFF) --top-module lv_top $(RTL) $(ROOT)/rtl/lv_top.sv $(ROOT)/sim/lvram_model.sv
+	$(VERILATOR) --lint-only -Wall $(LINT_OFF) $(WDEF) --top-module lv_core $(RTL)
+	$(VERILATOR) --lint-only -Wall $(LINT_OFF) $(WDEF) --top-module lv_top $(RTL) $(ROOT)/$(RTLD)/lv_top.sv $(ROOT)/$(SIMD)/lvram_model.sv
 
 FPU_N ?= 5000000
 fpu:
@@ -46,6 +68,33 @@ fpu:
 	  -CFLAGS "-O2 -std=c++17 -I$(RV)/include" -LDFLAGS "-L$(RV)/lib -lsoftfloat -Wl,-rpath,$(RV)/lib" \
 	  $(filter %lv_pkg.sv %lv_fp_pkg.sv %lv_fpu_if.sv %lv_prim.sv %lv_fp_fma.sv %lv_fp_misc.sv %lv_fp_divsqrt.sv %lv_fpu.sv,$(RTL)) sim/fpu/fpu_tb.sv sim/fpu/fpu_test.cpp
 	$(BUILD)/obj_fpu/Vfpu_tb $(FPU_N)
+
+# the DDR5 model: spacing of all commands under random traffic, latency, bandwidth
+ddr5-test:
+	@mkdir -p $(BUILD)/ddr
+	@c++ -std=c++17 -O2 -Wall -Wextra -o $(BUILD)/ddr/ddr5_test sim/ddr5_test.cpp && $(BUILD)/ddr/ddr5_test
+# Ramulator 2 and its connection to the interface of sim/ddr5.h
+RAM_CXX   := c++ -std=c++20 -O2 -Wall -Wextra -Wno-unused-parameter -Isim -DLV_RAMULATOR_CFG='"$(RAM)/cfg"' -isystem $(RAM)/fix -isystem $(RAM_SRC)/src
+$(RAM)/lib.o: sim/ramulator.sh sim/ramulator_cfg.py
+	@mkdir -p $(RAM) && JOBS=$(JOBS) sim/ramulator.sh $(RAM_SRC) $(RAM)
+$(RAM)/ddr5.o: sim/ramulator.cpp sim/ddr5.h $(RAM)/lib.o
+	@$(RAM_CXX) -c -o $@ sim/ramulator.cpp
+# both models: each one's commands checked with the rules of the other side, latency and bandwidth of both
+ramulator-test: $(RAM)/ddr5.o
+	@$(RAM_CXX) -o $(RAM)/test sim/ramulator_test.cpp $(RAM)/ddr5.o $(RAM)/lib.o && $(RAM)/test $(RAM_ARGS)
+.PHONY: ddr5-test ramulator-test
+
+# the decoders against Spike: 9.2 million 32-bit encodings in each of 6 machine states (privilege, FS, frm, TVM, TW, TSR), and
+# all compressed ones: is it legal, and has the expanded instruction the same effect?
+DECODE_RUNS := 32_0 32_1 32_2 32_3 32_4 32_5 16
+decode:
+	@mkdir -p $(BUILD)/obj_decode
+	@$(VERILATOR) --cc --exe --build -j $(JOBS) -O3 -Wno-fatal -Wno-lint --top-module decode_tb -Mdir $(BUILD)/obj_decode -CFLAGS "$(SPIKE_CF) -O2 -w" -LDFLAGS "$(SPIKE_LF)" \
+	  $(filter %lv_pkg.sv %lv_rvc.sv %lv_decode.sv,$(RTL)) sim/decode/decode_tb.sv sim/decode/decode_test.cpp > $(BUILD)/obj_decode/build.log 2>&1 || { tail -20 $(BUILD)/obj_decode/build.log; exit 1; }
+	@$(MAKE) -s -j $(JOBS) $(DECODE_RUNS:%=decode-run-%)
+decode-run-%:
+	@$(BUILD)/obj_decode/Vdecode_tb $(subst _, ,$*) > $(BUILD)/obj_decode/$*.txt; r=$$?; tail -1 $(BUILD)/obj_decode/$*.txt; exit $$r
+.PHONY: decode
 
 # the synthesised lv_top (SYN: directory of the synthesis, GRTL: the RTL it was made from) beside its RTL, which can run in
 # lockstep with Spike; the simulation stops when the gates differ in an output or in an access to a memory
@@ -73,4 +122,6 @@ STRESS_N    ?= 60
 STRESS_SEED ?= 1
 stress: $(SIM)
 	@JOBS=$(JOBS) python3 sw/stress/stress.py $(SIM) $(CROSS)gcc $(STRESS_SEED) $(STRESS_N)
+	@GEN=gen_io JOBS=$(JOBS) python3 sw/stress/stress.py $(SIM) $(CROSS)gcc $(STRESS_SEED) $(STRESS_N)
+	@GEN=gen_pte JOBS=$(JOBS) python3 sw/stress/stress.py $(SIM) $(CROSS)gcc $(STRESS_SEED) $(STRESS_N)
 .PHONY: stress

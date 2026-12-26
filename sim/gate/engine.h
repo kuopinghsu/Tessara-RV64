@@ -14,6 +14,7 @@ template <class T> struct Netlist {
   std::vector<Ff> ff;
   std::vector<Run> run;                 // gates with the same function on one level
   std::vector<T> v, s;                  // nets, states of the flip-flops
+  bool tree = false;                    // a reset comes from gates, such as the buffers of a reset tree
   explicit Netlist(const char* path) {
     FILE* f = fopen(path, "r"); int n, ni, no, nf, ng; char b[4096];
     if (!f || fscanf(f, "%d %d %d %d %d", &n, &ni, &no, &nf, &ng) != 5) { fprintf(stderr, "cannot read %s\n", path); exit(1); }
@@ -31,14 +32,23 @@ template <class T> struct Netlist {
       made[o] = i; dst.push_back(o); args.insert(args.end(), a, a + 6);
     }
     if (ng) run.push_back({last, from, ng});
+    for (const Ff& r : ff) tree |= made[r.rn] >= 0 || made[r.sn] >= 0;
     fclose(f); v.assign(n, 0); v[1] = T(~T(0)); s.assign(nf, 0);
   }
   void comb() {                         // from inputs (v[in[i]]) and states to all nets
+    outputs(); gates();                 // with a reset tree the outputs used the reset from before: again, until nothing changes
+    for (int k = 0; tree && outputs(); k++) { if (k > 20) { fprintf(stderr, "the resets do not settle\n"); exit(1); } gates(); }
+  }
+  bool outputs() {                      // of the flip-flops, with asynchronous set and reset; true: one has changed
+    bool c = false;
     for (size_t i = 0; i < ff.size(); i++) {
       T q = T((s[i] | T(~v[ff[i].sn])) & v[ff[i].rn]);
-      if (ff[i].q >= 0) v[ff[i].q] = q;
-      if (ff[i].qn >= 0) v[ff[i].qn] = T(~q);
+      if (ff[i].q >= 0) { c |= v[ff[i].q] != q; v[ff[i].q] = q; }
+      if (ff[i].qn >= 0) { c |= v[ff[i].qn] != T(~q); v[ff[i].qn] = T(~q); }
     }
+    return c;
+  }
+  void gates() {
     for (const Run& r : run) {
       const int* a = &args[size_t(r.from) * 6]; const int* d = &dst[r.from]; int n = r.to - r.from; T* v = this->v.data();
 #define LOOP(e) for (int i = 0; i < n; i++, a += 6) v[d[i]] = T(e); break;

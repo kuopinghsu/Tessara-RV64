@@ -8,7 +8,8 @@ create_clock -name clk -period $T -waveform [list 0 $H] [get_ports clk]
 create_clock -name bus -period $T -waveform [list 0 $H]
 set_input_delay  [expr {0.4 * $T}] -clock bus [get_ports {mtime* m_arready m_rvalid m_rdata* m_rid* m_rresp* m_rlast m_awready m_wready m_bvalid m_bid* m_bresp*}]
 set_output_delay [expr {0.4 * $T}] -clock bus [all_outputs]
-# reset is synchronised outside and held for many cycles; straps and interrupt pins are quasi-static
-set_false_path -from [get_ports {rst_n boot_pc* dram_end* irq_*}]
+# reset is synchronised outside and held for many cycles; straps are quasi-static; the interrupts, JTAG and the reset of lv_dbg are
+# asynchronous and have synchronizers
+set_false_path -from [get_ports {rst_n boot_pc* dram_end* irq_* dbg_rst_n jtag_tck jtag_tms jtag_tdi jtag_trst_n}]
 set_driving_cell -lib_cell BUF_X4 [all_inputs]
 set_load 5 [all_outputs]

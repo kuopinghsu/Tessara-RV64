@@ -18,32 +18,50 @@ module tb_top import lv_pkg::*; (
   output logic          wvalid, input logic wready, output logic [127:0] wdata, output logic [15:0] wstrb, output logic wlast,
   input  logic          bvalid, output logic bready, input logic [3:0] bid, input logic [1:0] bresp,
   // commit
-  output logic          c0_v, c1_v, c0_rdv, c1_rdv, c0_fp, c1_fp, c0_rvc, c1_rvc,
-  output logic [4:0]    c0_rd, c1_rd,
-  output logic [63:0]   c0_pc, c1_pc, c0_wd, c1_wd,
-  output logic [31:0]   c0_inst, c1_inst,
+  output logic [3:0]    c_v, c_rdv, c_fp, c_rvc,       // [DW-1:0] are used
+  output logic [4:0]    c_rd   [0:3],
+  output logic [63:0]   c_pc   [0:3],
+  output logic [63:0]   c_wd   [0:3],
+  output logic [31:0]   c_inst [0:3],
   output logic          tr_v, tr_int, output logic [4:0] tr_cause, output logic [63:0] tr_epc,
   output logic          st_v, output logic [39:0] st_pa, output logic [7:0] st_mask, output logic [63:0] st_data,
   output logic [1:0]    prv,
   output logic [11:0]   perf,
-  output logic [6:0]    pmp_n         // number of PMP entries, for the reference model
+  output logic [6:0]    pmp_n,        // number of PMP entries, for the reference model
+  // debugging
+  input  logic          dbg_rst_n, jtag_tck, jtag_tms, jtag_tdi, jtag_trst_n,
+  output logic          jtag_tdo, ndmreset, dbg_clk_req,
+  output logic          dbg_in,       // debug mode is entered at tr_epc
+  output logic          dbg,          // debug mode
+  output logic          xtval_v,
+  output logic [63:0]   mtval, stval
 );
   assign pmp_n = 7'(PMP_N);
   lv_top u_top (
     .clk, .rst_n, .boot_pc, .dram_end, .mtime, .irq_msip, .irq_mtip, .irq_meip, .irq_seip, .wfi_idle,
+    .dbg_rst_n, .jtag_tck, .jtag_tms, .jtag_tdi, .jtag_trst_n, .jtag_tdo, .jtag_tdo_oe(), .ndmreset, .dbg_clk_req,
     .m_arvalid(arvalid), .m_arready(arready), .m_araddr(araddr), .m_arid(arid), .m_arlen(arlen), .m_arsize(arsize), .m_arburst(arburst),
     .m_rvalid(rvalid), .m_rready(rready), .m_rdata(rdata), .m_rid(rid), .m_rresp(rresp), .m_rlast(rlast),
     .m_awvalid(awvalid), .m_awready(awready), .m_awaddr(awaddr), .m_awid(awid), .m_awlen(awlen), .m_awsize(awsize), .m_awburst(awburst),
     .m_wvalid(wvalid), .m_wready(wready), .m_wdata(wdata), .m_wstrb(wstrb), .m_wlast(wlast),
     .m_bvalid(bvalid), .m_bready(bready), .m_bid(bid), .m_bresp(bresp));
 
-  trace_t [1:0] t;
-  assign t = u_top.u_core.trace;
-  assign {c0_v, c0_rdv, c0_fp, c0_rvc, c0_rd, c0_pc, c0_inst} = {t[0].v, t[0].rd_v, t[0].rd_fp, t[0].rvc, t[0].rd, t[0].pc, t[0].inst};
-  assign {c1_v, c1_rdv, c1_fp, c1_rvc, c1_rd, c1_pc, c1_inst} = {t[1].v, t[1].rd_v, t[1].rd_fp, t[1].rvc, t[1].rd, t[1].pc, t[1].inst};
-  assign {c1_wd, c0_wd} = u_top.u_core.trace_wd;
+  assign {dbg, dbg_in} = {u_top.u_core.dbg, u_top.u_core.trace_dbg};
+  trace_t [DW-1:0]     t;
+  logic [DW-1:0][63:0] wd;
+  assign t  = u_top.u_core.trace;
+  assign wd = u_top.u_core.trace_wd;
+  always_comb
+    for (int k = 0; k < 4; k++) begin
+      {c_v[k], c_rdv[k], c_fp[k], c_rvc[k], c_rd[k], c_pc[k], c_inst[k], c_wd[k]} = '0;
+      if (k < DW) begin
+        {c_v[k], c_rdv[k], c_fp[k], c_rvc[k]} = {t[k%DW].v, t[k%DW].rd_v, t[k%DW].rd_fp, t[k%DW].rvc};
+        c_rd[k] = t[k%DW].rd; c_pc[k] = t[k%DW].pc; c_inst[k] = t[k%DW].inst; c_wd[k] = wd[k%DW];
+      end
+    end
   assign {tr_v, tr_int, tr_cause, tr_epc} = {u_top.u_core.trace_trap, u_top.u_core.trace_int, u_top.u_core.trace_cause, u_top.u_core.trace_epc};
   assign {st_v, st_pa, st_mask, st_data}  = {u_top.u_core.trace_st_v, u_top.u_core.trace_st_pa, u_top.u_core.trace_st_mask, u_top.u_core.trace_st_data};
   assign prv  = u_top.u_core.prv;
+  assign {xtval_v, mtval, stval} = {1'b1, u_top.u_core.u_csr.mtval, u_top.u_core.u_csr.stval};
   assign perf = u_top.u_core.perf;
 endmodule

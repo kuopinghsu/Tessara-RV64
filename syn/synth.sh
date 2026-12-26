@@ -3,19 +3,23 @@
 # Top level: rtl/lv_top.sv, the core with its memory macros.  The macros stay black boxes; their timing comes from syn/lib when
 # that has the OpenRAM macros, before that from a provisional model (openram/export.py -p).
 # WIRE: wire capacitance per fanout in fF (3), SIZE_TIME: limit for the gate sizing in seconds (60)
+# ISSUE, BTB, SQ, SB, ROB, OOO: options of the core as for make, see docs/benchmarks.md
 # HIGH: time in ns from the rising to the falling clock edge, where the memories start to read (0.6, see "Clock" in docs/layout.md)
 # MEM: memory limit of a container (6g), more goes to swap.  If Docker runs out of memory, it stops these containers before any other one.
 set -e -o pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd); OUT=${OUT:-$ROOT/syn/build/synth}; RTL=${RTL:-$ROOT/rtl}; PS=${1:-800}; JOBS=${2:-4}
 LIBDIR=${LIBDIR:-$HOME/opt/nangate/lib}; LIB=$LIBDIR/NangateOpenCellLibrary_typical.lib; WIRE=${WIRE:-3}; HIGH=${HIGH:-0.6}; SRAM=${SRAM:-$ROOT/syn/lib}
 IMAGE=${IMAGE:-ghcr.io/librelane/librelane:3.0.4}
+DEF="${ISSUE:+-DLV_ISSUE=$ISSUE} ${BTB:+-DLV_BTB_N=$BTB} ${SQ:+-DLV_SQ_N=$SQ} ${SB:+-DLV_SB_N=$SB} ${ROB:+-DLV_ROB_N=$ROB} ${OOO:+-DLV_OOO=$OOO}"
 LIMIT="--memory ${MEM:-6g} --memory-swap 20g --oom-score-adj 1000"
 mkdir -p "$OUT/lib"
 if grep -qs csb0 "$SRAM/lvram.v"; then cp "$SRAM/lvram.lib" "$SRAM/lvram.v" "$OUT/lib/"; echo "memories: $SRAM" > "$OUT/memories.txt"
 else python3 "$ROOT/syn/openram/export.py" -p "$OUT/lib" > "$OUT/memories.txt"; fi
 cat "$OUT/memories.txt"
-docker run --rm --network none $LIMIT --platform linux/amd64 -v "$ROOT":/p:ro -v "$RTL":/rtl:ro -v "$OUT/lib":/sram:ro debian:trixie-slim sh -c \
-  'cd /rtl && /p/build/dl/sv2v/sv2v-Linux/sv2v -DSYNTHESIS --top=lv_top $(cat files.f) lv_top.sv /sram/lvram.v' > "$OUT/lv_top.v"
+docker run --rm --network none $LIMIT -e DEF="$DEF" --platform linux/amd64 -v "$ROOT":/p:ro -v "$RTL":/rtl:ro -v "$OUT/lib":/sram:ro debian:trixie-slim sh -c \
+  'cd /rtl && /p/build/dl/sv2v/sv2v-Linux/sv2v -DSYNTHESIS $DEF --top=lv_top $(cat files.f) lv_top.sv /sram/lvram.v' > "$OUT/lv_top.v"
+# a cast like W'(1 << i) keeps the sign: as an index it is negative for Yosys, which then connects anything, and not for Verilator
+if grep -nE '\[[ (]*sv2v_cast_[0-9A-Za-z]+_signed\(' "$OUT/lv_top.v"; then echo 'signed index, see the choice of the way in rtl/lv_icache.sv'; exit 1; fi
 printf 'set_driving_cell BUF_X2\nset_load 5.0 [all_outputs]\n' > "$OUT/abc.constr"
 # elaboration with a newer Yosys: opt_hier takes constants and unused outputs across the module boundaries
 # (it does not accept the empty connections of open ports: sed drops them)

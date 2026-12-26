@@ -5,8 +5,8 @@
 package lv_fp_pkg;
   typedef struct packed {
     logic        s;
-    logic [10:0] e;       // biased exponent as stored
-    logic [51:0] m;       // fraction, left aligned
+    logic [10:0] e;                          // biased exponent as stored
+    logic [51:0] m;                          // fraction, left aligned
     logic        zero, sub, inf, nan, snan;
   } unp_t;
 
@@ -17,9 +17,13 @@ package lv_fp_pkg;
     box = &x[63:32];
     w   = box ? x[31:0] : 32'h7fc0_0000;
     if (fmt) begin
-      u.s = x[63]; u.e = x[62:52]; u.m = x[51:0];
+      u.s = x[63];
+      u.e = x[62:52];
+      u.m = x[51:0];
     end else begin
-      u.s = w[31]; u.e = {3'b0, w[30:23]}; u.m = {w[22:0], 29'd0};
+      u.s = w[31];
+      u.e = {3'b0, w[30:23]};
+      u.m = {w[22:0], 29'd0};
     end
     u.zero = (u.e == '0) & (u.m == '0);
     u.sub  = (u.e == '0) & (u.m != '0);
@@ -39,7 +43,8 @@ package lv_fp_pkg;
     return fmt ? {s, 11'h7ff, 52'd0} : {32'hffff_ffff, s, 8'hff, 23'd0};
   endfunction
 
-  function automatic logic round_up(input logic [2:0] rm, input logic s, input logic lsb, input logic r, input logic st);
+  function automatic logic round_up(input logic [2:0] rm, input logic s, input logic lsb,
+                                    input logic r, input logic st);
     case (rm)
       3'd0:    return r & (st | lsb);
       3'd1:    return 1'b0;
@@ -58,22 +63,25 @@ package lv_fp_pkg;
   // r/st: round and sticky bit;  r2/st2: the same one position further down
   // (used only to decide whether a subnormal result is tiny).
   function automatic res_t fp_round(input logic fmt, input logic s, input logic [2:0] rm,
-                                    input logic [62:0] mag, input logic r, input logic r2, input logic st2,
-                                    input logic ovf);
+                                    input logic [62:0] mag, input logic r, input logic r2,
+                                    input logic st2, input logic ovf);
     res_t o;
     logic st, up, exp0, exp0r, of, nx, tiny, tomax;
     logic [62:0] rr;
     st    = r2 | st2;
     up    = round_up(rm, s, mag[0], r, st);
-    rr    = up ? mag + 63'd1 : mag;               // both ready before the sticky bit
+    rr    = up ? mag + 63'd1 : mag;  // both ready before the sticky bit
     exp0  = fmt ? (mag[62:52] == '0) : (mag[30:23] == '0);
-    exp0r = fmt ? (rr[62:52] == '0)  : (rr[30:23] == '0);
+    exp0r = fmt ? (rr[62:52] == '0) : (rr[30:23] == '0);
     of    = ovf | (fmt ? (&rr[62:52]) : (&rr[30:23]));
     nx    = r | st | of;
     tiny  = exp0r | (exp0 & ~(r & round_up(rm, s, 1'b1, r2, st2)));
     tomax = (rm == 3'd1) | (rm == 3'd2 & ~s) | (rm == 3'd3 & s);
-    if (of) o.v = tomax ? (fmt ? {s, 63'h7fef_ffff_ffff_ffff} : {32'hffff_ffff, s, 31'h7f7f_ffff}) : inf_of(fmt, s);
-    else    o.v = pack(fmt, s, rr);
+    if (of)
+      o.v = tomax ? (fmt ? {s, 63'h7fef_ffff_ffff_ffff} : {32'hffff_ffff, s, 31'h7f7f_ffff}) : inf_of(
+          fmt, s
+      );
+    else o.v = pack(fmt, s, rr);
     o.f = {1'b0, 1'b0, of, tiny & nx & ~of, nx};
     return o;
   endfunction

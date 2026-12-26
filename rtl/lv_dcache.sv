@@ -3,7 +3,7 @@
 //   * 16 KiB, 4-way, 64-byte lines, VIPT, write-back, write-allocate
 //   * non-blocking: NMSHR outstanding line fills, critical beat first; loads
 //     can take their data straight from a filling MSHR
-//   * WB_N x 16-byte coalescing write buffer; loads see it as an overlay
+//   * WB_N x 16-byte coalescing write buffer; loads see it as an overlay; can be reduced to one register (SB_ON)
 //   * two evict buffers
 //   * stream prefetcher: PS_N ascending streams, up to PS_DEG lines ahead
 //   * NLP load ports, each with its own copy of the tag and data arrays;
@@ -17,158 +17,193 @@
 // right way at once, the lowest PTG_W bits of all tags are kept in flip-flops and compared in M2: at most one way
 // of a set matches, because a line replaces the one with the same bits.  M3 compares the rest.
 // ============================================================================
-module lv_dcache import lv_pkg::*; (
-  input  logic                clk,
-  input  logic                rst_n,
-  // array slot scheduling
-  input  logic                arr_gnt,
-  output logic                arr_urgent,       // blocks loads in this cycle
-  output logic                arr_urg_n,        // ... in the next cycle
-  // load pipes
-  input  logic [NLP-1:0]            m1_rd,
-  input  logic [NLP-1:0][11:3]      m1_idx,
-  input  logic [NLP-1:0]            m3_v,
-  input  logic [NLP-1:0][PAW-1:3]   m2_pa,      // address of the next M3
-  input  logic [NLP-1:0][PAW-1:3]   m3_pa,
-  output logic [NLP-1:0]            m3_hit,
-  output logic [NLP-1:0]            m3_err,
-  output logic [NLP-1:0][63:0]      m3_data,
-  // miss allocation (one cycle after M3)
-  input  logic                mq_v,
-  input  logic [PAW-1:4]      mq_pa,
-  output logic                mq_full,
-  output logic [MSW-1:0]      mq_id,
-  output logic [NMSHR-1:0]    ms_v,
-  output logic [NMSHR-1:0][3:0] ms_beat,
-  // committed stores
-  input  logic                enq_v,
-  input  logic [PAW-1:3]      enq_pa,
-  input  logic [7:0]          enq_mask,
-  input  logic [63:0]         enq_data,
-  output logic                enq_rdy,
-  output logic                wb_empty,
-  input  logic                wb_drain,
-  // write back all dirty lines
-  input  logic                clean_req,
-  output logic                clean_done,
-  // AXI
-  output logic                ar_valid,
-  input  logic                ar_ready,
-  output logic [PAW-1:0]      ar_addr,
-  output logic [1:0]          ar_id,
-  input  logic                r_valid,
-  input  logic [1:0]          r_id,
-  input  logic [127:0]        r_data,
-  input  logic                r_err,
-  input  logic                r_last,
-  output logic                aw_valid,
-  input  logic                aw_ready,
-  output logic [PAW-1:0]      aw_addr,
-  output logic                aw_id,
-  output logic                w_valid,
-  input  logic                w_ready,
-  output logic [127:0]        w_data,
-  output logic                w_last,
-  input  logic                b_valid,
-  input  logic                b_id,
-  output logic                ev_miss,
-  // SRAM macros
-  output dc_tag_req_t [NLP-1:0] tag_req,        // [copy]
-  input  dc_tag_rd_t  [NLP-1:0] tag_rd,
-  output dc_dat_req_t [NLP-1:0] dat_req,
-  input  dc_dat_rd_t  [NLP-1:0] dat_rd
+module lv_dcache
+  import lv_pkg::*;
+(
+    input  logic                             clk,
+    input  logic                             rst_n,
+    // array slot scheduling
+    input  logic                             arr_gnt,
+    output logic                             arr_urgent,  // blocks loads in this cycle
+    output logic                             arr_urg_n,   // ... in the next cycle
+    // load pipes
+    input  logic        [  NLP-1:0]          m1_rd,
+    input  logic        [  NLP-1:0][   11:3] m1_idx,
+    input  logic        [  NLP-1:0]          m3_v,
+    input  logic        [  NLP-1:0][PAW-1:3] m2_pa,       // address of the next M3
+    input  logic        [  NLP-1:0][PAW-1:3] m3_pa,
+    output logic        [  NLP-1:0]          m3_hit,
+    output logic        [  NLP-1:0]          m3_err,
+    output logic        [  NLP-1:0][   63:0] m3_data,
+    // miss allocation (one cycle after M3)
+    input  logic                             mq_v,
+    input  logic        [  PAW-1:4]          mq_pa,
+    output logic                             mq_full,
+    output logic        [  MSW-1:0]          mq_id,
+    output logic        [NMSHR-1:0]          ms_v,
+    output logic        [NMSHR-1:0][    3:0] ms_beat,
+    // committed stores
+    input  logic                             enq_v,
+    input  logic        [  PAW-1:3]          enq_pa,
+    input  logic        [      7:0]          enq_mask,
+    input  logic        [     63:0]          enq_data,
+    output logic                             enq_rdy,
+    output logic                             wb_empty,
+    input  logic                             wb_drain,
+    // write back all dirty lines
+    input  logic                             clean_req,
+    output logic                             clean_done,
+    // AXI
+    output logic                             ar_valid,
+    input  logic                             ar_ready,
+    output logic        [  PAW-1:0]          ar_addr,
+    output logic        [      1:0]          ar_id,
+    input  logic                             r_valid,
+    input  logic        [      1:0]          r_id,
+    input  logic        [    127:0]          r_data,
+    input  logic                             r_err,
+    input  logic                             r_last,
+    output logic                             aw_valid,
+    input  logic                             aw_ready,
+    output logic        [  PAW-1:0]          aw_addr,
+    output logic                             aw_id,
+    output logic                             w_valid,
+    input  logic                             w_ready,
+    output logic        [    127:0]          w_data,
+    output logic                             w_last,
+    input  logic                             b_valid,
+    input  logic                             b_id,
+    output logic                             ev_miss,
+    // SRAM macros
+    output dc_tag_req_t [  NLP-1:0]          tag_req,     // [copy]
+    input  dc_tag_rd_t  [  NLP-1:0]          tag_rd,
+    output dc_dat_req_t [  NLP-1:0]          dat_req,
+    input  dc_dat_rd_t  [  NLP-1:0]          dat_rd
 );
   localparam int unsigned W  = DC_WAYS;
   localparam int unsigned WW = $clog2(W);
 
   // ==================================================================== state
   logic [W-1:0][SETS-1:0] val, dirty;
-  logic [W-1:0][SETS-1:0][PTG_W-1:0] ptg;       // lowest tag bits
-  logic [SETS-1:0][2:0]   plru;
+  logic [   W-1:0][SETS-1:0][PTG_W-1:0] ptg;  // lowest tag bits
+  logic [SETS-1:0][     2:0]            plru;
 
   // MSHRs
-  typedef enum logic [2:0] { MS_FREE, MS_REQ, MS_WAIT, MS_FULL, MS_INST, MS_ERR } ms_e;
+  typedef enum logic [2:0] {
+    MS_FREE,
+    MS_REQ,
+    MS_WAIT,
+    MS_FULL,
+    MS_INST,
+    MS_ERR
+  } ms_e;
   ms_e                     mst   [0:NMSHR-1];
   // Never write mline[i][a:b]: Yosys takes the wrong bits when the elements of an array do not start at bit 0.
   // Read the whole element into a wire first (fa_*, wa_*, wset).
-  logic [PAW-1:6]          mline [0:NMSHR-1];
-  logic [NMSHR-1:0][3:0]   mbeat;
-  logic [NMSHR-1:0][1:0]   mptr;
+  logic [  PAW-1:6]        mline [0:NMSHR-1];
+  logic [NMSHR-1:0][  3:0] mbeat;
+  logic [NMSHR-1:0][  1:0] mptr;
   logic [NMSHR-1:0]        merr;
-  logic [3:0]              mtmr  [0:NMSHR-1];
-  logic [3:0][127:0]       mdat  [0:NMSHR-1];
+  logic [      3:0]        mtmr  [0:NMSHR-1];
+  logic [      3:0][127:0] mdat  [0:NMSHR-1];
 
   // write buffer
-  typedef enum logic [2:0] { W_IDLE, W_VALID, W_PROBE, W_HIT, W_WRITE, W_WAITM, W_FULL } wb_e;
-  wb_e                     wst   [0:WB_N-1];
-  logic [PAW-1:4]          wadr  [0:WB_N-1];           // see mline
-  logic [15:0]             wmsk  [0:WB_N-1];
-  logic [127:0]            wdat  [0:WB_N-1];
-  logic [WW-1:0]           wway  [0:WB_N-1];
-  logic [MSW-1:0]          wmid  [0:WB_N-1];
+  typedef enum logic [2:0] {
+    W_IDLE,
+    W_VALID,
+    W_PROBE,
+    W_HIT,
+    W_WRITE,
+    W_WAITM,
+    W_FULL
+  } wb_e;
+  wb_e            wst [0:WB_N-1];
+  logic [PAW-1:4] wadr[0:WB_N-1];  // see mline
+  logic [   15:0] wmsk[0:WB_N-1];
+  logic [  127:0] wdat[0:WB_N-1];
+  logic [ WW-1:0] wway[0:WB_N-1];
+  logic [MSW-1:0] wmid[0:WB_N-1];
 
   // evict buffers
-  logic [1:0]              ev_v, ev_tok, ev_aw, ev_wd;
-  logic [1:0][3:0]         ev_got;
-  logic [PAW-1:6]          ev_line [0:1];
-  logic [3:0][127:0]       ev_dat  [0:1];
+  logic [1:0] ev_v, ev_tok, ev_aw, ev_wd;
+  logic [    1:0][  3:0] ev_got;
+  logic [PAW-1:6]        ev_line[0:1];
+  logic [    3:0][127:0] ev_dat [0:1];
 
   // =========================================================== internal ops
   typedef struct packed {
-    logic              ev, fill;          // evict read / fill write
-    logic              first, last;
-    logic [SET_W-1:0]  set;
-    logic [WW-1:0]     way;
-    logic [1:0]        beat;
-    logic [MSW-1:0]    m;
-    logic              eb;
-    logic              p_v, w_v;          // write buffer probe / write
-    logic              f_v;               // prefetch probe
-    logic [WB_W-1:0]   p_e, w_e;
+    logic             ev,    fill;  // evict read / fill write
+    logic             first, last;
+    logic [SET_W-1:0] set;
+    logic [WW-1:0]    way;
+    logic [1:0]       beat;
+    logic [MSW-1:0]   m;
+    logic             eb;
+    logic             p_v,   w_v;   // write buffer probe / write
+    logic             f_v;          // prefetch probe
+    logic [WB_W-1:0]  p_e,   w_e;
   } iop_t;
   iop_t is_op, i0, i1, i2, i3;
 
-  typedef enum logic [2:0] { FE_IDLE, FE_TAG, FE_PICK, FE_EV, FE_FILL, FE_CSCAN, FE_CEV, FE_CWAIT } fe_e;
-  fe_e               fst;
-  logic [MSW-1:0]    fm;
-  logic [SET_W-1:0]  fset;
-  logic [WW-1:0]     fway;
-  logic [1:0]        fcnt;
-  logic              feb;
-  logic              fe_op;
+  typedef enum logic [2:0] {
+    FE_IDLE,
+    FE_TAG,
+    FE_PICK,
+    FE_EV,
+    FE_FILL,
+    FE_CSCAN,
+    FE_CEV,
+    FE_CWAIT
+  } fe_e;
+  fe_e              fst;
+  logic [  MSW-1:0] fm;
+  logic [SET_W-1:0] fset;
+  logic [   WW-1:0] fway;
+  logic [      1:0] fcnt;
+  logic             feb;
+  logic             fe_op;
   assign fe_op = (fst == FE_EV) | (fst == FE_FILL) | (fst == FE_CEV);
 
   // prefetcher
-  logic            pf_want, pf_room, pf_alloc;
-  logic [PAW-1:6]  pf_line;
+  logic pf_want, pf_room, pf_alloc;
+  logic [PAW-1:6] pf_line;
 
   // write buffer scheduling
   logic [WB_N-1:0] wv, wcanw, wcanp;
   logic [WB_W-1:0] wsel_w, wsel_p, wlast;
-  logic [3:0]      wcnt, widle;
-  logic            whold, ms_full;
-  logic            pick_now;               // a victim is being chosen in this cycle
+  localparam int unsigned WC_W = (WB_N > 15) ? WB_W + 1 : 4;
+  logic [WC_W-1:0] wcnt;
+  logic [     3:0] widle;
+  logic whold, ms_full;
+  logic pick_now;  // a victim is being chosen in this cycle
   assign pick_now = (fst == FE_PICK) | (fst == FE_CSCAN);
   // the fill level is a scheduling hint: one cycle old is good enough
-  logic            wlow, whigh;
+  logic wlow, whigh;
   always_ff @(posedge clk or negedge rst_n)
-    if (!rst_n) begin wlow <= 1'b1; whigh <= 1'b0; end
-    else begin wlow <= (wcnt < 4'd4); whigh <= (wcnt >= 4'd6); end
-  assign whold    = ~wb_drain & (widle != 4'd15) & wlow;
+    if (!rst_n) begin
+      wlow  <= 1'b1;
+      whigh <= 1'b0;
+    end else begin
+      wlow  <= (wcnt < WC_W'(4));
+      whigh <= (wcnt >= WC_W'(6));
+    end
+  assign whold = SB_ON & ~wb_drain & (widle != 4'd15) & wlow;
   always_comb begin
-    wcnt = '0; wsel_w = '0; wsel_p = '0;
+    wcnt   = '0;
+    wsel_w = '0;
+    wsel_p = '0;
     for (int e = 0; e < WB_N; e++) begin
       wv[e]    = wst[e] != W_IDLE;
-      wcnt     = wcnt + 4'(wv[e]);
+      wcnt     = wcnt + WC_W'(wv[e]);
       wcanw[e] = (wst[e] == W_HIT) & ~pick_now & ~(whold && wlast == WB_W'(e));
       wcanp[e] = (wst[e] == W_VALID) & ~(whold && wlast == WB_W'(e));
     end
-    for (int e = WB_N-1; e >= 0; e--) begin
+    for (int e = WB_N - 1; e >= 0; e--) begin
       if (wcanw[e]) wsel_w = WB_W'(e);
       if (wcanp[e]) wsel_p = WB_W'(e);
     end
   end
-  assign wb_empty   = ~(|wv);
+  assign wb_empty = ~(|wv);
   // Decided one cycle ahead.  While it is set nobody else uses the arrays, so a
   // fill or an eviction moves in every cycle and its last beat is known.
   assign arr_urg_n = pick_now | (fe_op & ~(arr_urgent & (fcnt == 2'd3) & (fst != FE_EV)))
@@ -176,7 +211,9 @@ module lv_dcache import lv_pkg::*; (
   // work left after the operations of this cycle, which are certain to go
   logic wmore;
   assign wmore = (|(wcanw & (wcanw - 1'b1))) | (|(wcanp & (wcanp - 1'b1)));
-  always_ff @(posedge clk or negedge rst_n) if (!rst_n) arr_urgent <= 1'b0; else arr_urgent <= arr_urg_n;
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) arr_urgent <= 1'b0;
+    else arr_urgent <= arr_urg_n;
 
   always_comb begin
     is_op = '0;
@@ -186,29 +223,53 @@ module lv_dcache import lv_pkg::*; (
         is_op.fill  = (fst == FE_FILL);
         is_op.first = (fcnt == 2'd0);
         is_op.last  = (fcnt == 2'd3);
-        is_op.set   = fset; is_op.way = fway; is_op.beat = fcnt; is_op.m = fm; is_op.eb = feb;
+        is_op.set   = fset;
+        is_op.way = fway;
+        is_op.beat = fcnt;
+        is_op.m = fm;
+        is_op.eb = feb;
       end else begin
-        is_op.w_v = |wcanw; is_op.w_e = wsel_w;
-        is_op.p_v = |wcanp; is_op.p_e = wsel_p;
+        is_op.w_v = |wcanw;
+        is_op.w_e = wsel_w;
+        is_op.p_v = |wcanp;
+        is_op.p_e = wsel_p;
         is_op.f_v = pf_want & ~(|wcanp);
       end
     end
   end
   always_ff @(posedge clk or negedge rst_n)
-    if (!rst_n) begin i0 <= '0; i1 <= '0; i2 <= '0; i3 <= '0; end
-    else        begin i0 <= is_op; i1 <= i0; i2 <= i1; i3 <= i2; end
+    if (!rst_n) begin
+      i0 <= '0;
+      i1 <= '0;
+      i2 <= '0;
+      i3 <= '0;
+    end else begin
+      i0 <= is_op;
+      i1 <= i0;
+      i2 <= i1;
+      i3 <= i2;
+    end
 
   // =================================================================== arrays
-  logic                    t_we;
-  logic [SET_W-1:0]        t_iset;                    // set of the internal operation
-  logic [NLP-1:0][SET_W-1:0] t_set;
-  dc_tag_rd_t [NLP-1:0]    tq;
-  assign t_we   = i1.fill & i1.last;
-  logic [PAW-1:4] wa_p, wa_w, wa_0;            // write-buffer addresses of the operations in the array pipeline
+  logic                              t_we;
+  logic       [SET_W-1:0]            t_iset;  // set of the internal operation
+  logic       [  NLP-1:0][SET_W-1:0] t_set;
+  dc_tag_rd_t [  NLP-1:0]            tq;
+  assign t_we = i1.fill & i1.last;
+  logic [PAW-1:4]
+      wa_p, wa_w, wa_0;  // write-buffer addresses of the operations in the array pipeline
   logic [PAW-1:6] fa_1;
   logic [WB_N-1:0][SET_W-1:0] wset;
-  assign wa_p = wadr[i1.p_e]; assign wa_w = wadr[i1.w_e]; assign wa_0 = wadr[i0.w_e]; assign fa_1 = mline[i1.m];
-  always_comb for (int e = 0; e < WB_N; e++) begin logic [PAW-1:4] t; t = wadr[e]; wset[e] = t[11:6]; end
+  assign wa_p = wadr[i1.p_e];
+  assign wa_w = wadr[i1.w_e];
+  assign wa_0 = wadr[i0.w_e];
+  assign fa_1 = mline[i1.m];
+  always_comb
+    for (int e = 0; e < WB_N; e++) begin
+      logic [PAW-1:4] t;
+      t = wadr[e];
+      wset[e] = t[11:6];
+    end
   assign t_iset = i1.p_v ? wa_p[11:6] : i1.f_v ? pf_line[11:6] : i1.set;
   always_comb
     for (int c = 0; c < NLP; c++) begin
@@ -220,9 +281,9 @@ module lv_dcache import lv_pkg::*; (
       tag_req[c].wdata = {W{fa_1[PAW-1:12+PTG_W]}};
     end
 
-  logic [W-1:0]        d_we;
-  logic [WW-1:0]       d_wy;
-  dc_dat_rd_t [NLP-1:0]        dq;
+  logic       [  W-1:0] d_we;
+  logic       [ WW-1:0] d_wy;
+  dc_dat_rd_t [NLP-1:0] dq;
   assign d_wy = i1.w_v ? wway[i1.w_e] : i1.way;
   always_comb begin
     for (int w = 0; w < W; w++) d_we[w] = (i1.fill | i1.w_v) & (d_wy == WW'(w));
@@ -232,19 +293,25 @@ module lv_dcache import lv_pkg::*; (
       dat_req[c].wmask = i1.fill ? '1 : wmsk[i1.w_e];
       dat_req[c].wdata = i1.fill ? mdat[i1.m][i1.beat] : wdat[i1.w_e];
       for (int w = 0; w < W; w++)
-        dat_req[c].en[w] = m1_rd[c] | d_we[w] | ((c == 0) & i1.ev & (i1.way == WW'(w)));
+      dat_req[c].en[w] = m1_rd[c] | d_we[w] | ((c == 0) & i1.ev & (i1.way == WW'(w)));
     end
   end
 
   // outputs of the SRAMs, for the operations in M3
-  always_ff @(posedge clk) begin tq <= tag_rd; dq <= dat_rd; end
+  always_ff @(posedge clk) begin
+    tq <= tag_rd;
+    dq <= dat_rd;
+  end
 
-  logic [NLP-1:0][W-1:0]     v2;
+  logic [NLP-1:0][    W-1:0] v2;
   logic [NLP-1:0]            m2_hi;
   logic [NLP-1:0][SET_W-1:0] m2_set;
   always_ff @(posedge clk or negedge rst_n)
-    if (!rst_n) begin v2 <= '0; m2_hi <= '0; m2_set <= '0; end
-    else begin
+    if (!rst_n) begin
+      v2 <= '0;
+      m2_hi <= '0;
+      m2_set <= '0;
+    end else begin
       for (int c = 0; c < NLP; c++) begin
         for (int w = 0; w < W; w++) v2[c][w] <= val[w][t_set[c]];
         m2_hi[c] <= m1_idx[c][3];
@@ -253,28 +320,28 @@ module lv_dcache import lv_pkg::*; (
     end
 
   // ================================================================ M3 lookup
-  logic [NLP-1:0][PAW-1:4] cpa;
-  logic [NLP-1:0][W-1:0]   hw;                 // the only way that can have the line
-  logic [NLP-1:0][W-1:0]   ht;                 // ... and it has it
-  logic [NLP-1:0][W-1:0][1:0] hwh;             // hw for each half of the 16 bytes
+  logic [NLP-1:0][PAW-1:4]      cpa;
+  logic [NLP-1:0][  W-1:0]      hw;  // the only way that can have the line
+  logic [NLP-1:0][  W-1:0]      ht;  // ... and it has it
+  logic [NLP-1:0][  W-1:0][1:0] hwh;  // hw for each half of the 16 bytes
   // address to compare: of the load, or (port 0) of an internal probe, never both
-  logic [NLP-1:0][PAW-1:4] cpa_n;
+  logic [NLP-1:0][PAW-1:4]      cpa_n;
   always_comb begin
     for (int c = 0; c < NLP; c++) cpa_n[c] = m2_pa[c][PAW-1:4];
-    if (i2.f_v)      cpa_n[0] = {pf_line, 2'b00};
+    if (i2.f_v) cpa_n[0] = {pf_line, 2'b00};
     else if (i2.p_v) cpa_n[0] = wadr[i2.p_e];
   end
   // The addresses are compared at the end of M2, so that M3 starts with the way select.  A miss
   // register or write buffer entry that is allocated in the same cycle is compared with its new address.
   // The entry has to be in use as well, so M3 starts with registers that select data.
-  logic [NLP-1:0][NMSHR-1:0] msel;             // the data come from this miss register
+  logic [  NLP-1:0][NMSHR-1:0] msel;  // the data come from this miss register
   // The offset in the line is not translated: every miss register is read in M2 already, with
   // the beat that arrives in this cycle.
-  logic [NLP-1:0][NMSHR-1:0]       mbq_n;            // the beat is there
-  logic [NMSHR-1:0]                msv_n;            // state in the next cycle
-  logic [WB_N-1:0]                 wal, wv_n;
+  logic [  NLP-1:0][NMSHR-1:0] mbq_n;  // the beat is there
+  logic [NMSHR-1:0]            msv_n;  // state in the next cycle
+  logic [WB_N-1:0] wal, wv_n;
   logic [NLP-1:0][NMSHR-1:0][63:0] mdq;
-  logic [NLP-1:0][WB_N-1:0][1:0]   wmh;              // address match and half of the 16 bytes
+  logic [NLP-1:0][ WB_N-1:0][ 1:0] wmh;  // address match and half of the 16 bytes
   always_comb begin
     for (int k = 0; k < NMSHR; k++) msv_n[k] = ms_v[k] & ~(i2.fill & i2.last & (i2.m == MSW'(k)));
     for (int e = 0; e < WB_N; e++) begin
@@ -282,17 +349,21 @@ module lv_dcache import lv_pkg::*; (
       wv_n[e] = wal[e] | (wv[e] & ~(i2.w_v & (i2.w_e == WB_W'(e))));
     end
     for (int c = 0; c < NLP; c++)
-      for (int k = 0; k < NMSHR; k++)
-        mbq_n[c][k] = ~((ev_miss | pf_alloc) && q_fid == MSW'(k)) & (mbeat[k][m2_pa[c][5:4]] | (r_valid && r_id == MSW'(k) && mptr[k] == m2_pa[c][5:4]));
+    for (int k = 0; k < NMSHR; k++)
+    mbq_n[c][k] = ~((ev_miss | pf_alloc) && q_fid == MSW'(k)) & (mbeat[k][m2_pa[c][5:4]] | (r_valid && r_id == MSW'(k) && mptr[k] == m2_pa[c][5:4]));
   end
   always_ff @(posedge clk or negedge rst_n)
-    if (!rst_n) begin msel <= '0; wmh <= '0; end
-    else for (int c = 0; c < NLP; c++) begin
-      for (int k = 0; k < NMSHR; k++) msel[c][k] <= msv_n[k] & mbq_n[c][k] & (mline[k] == cpa_n[c][PAW-1:6]);
-      for (int e = 0; e < WB_N; e++)
+    if (!rst_n) begin
+      msel <= '0;
+      wmh  <= '0;
+    end else
+      for (int c = 0; c < NLP; c++) begin
+        for (int k = 0; k < NMSHR; k++)
+        msel[c][k] <= msv_n[k] & mbq_n[c][k] & (mline[k] == cpa_n[c][PAW-1:6]);
+        for (int e = 0; e < WB_N; e++)
         for (int h = 0; h < 2; h++)
-          wmh[c][e][h] <= wv_n[e] & ((wal[e] ? enq_pa[PAW-1:4] : wadr[e]) == m2_pa[c][PAW-1:4]) & (m2_pa[c][3] == 1'(h));
-    end
+        wmh[c][e][h] <= wv_n[e] & ((wal[e] ? enq_pa[PAW-1:4] : wadr[e]) == m2_pa[c][PAW-1:4]) & (m2_pa[c][3] == 1'(h));
+      end
   always_ff @(posedge clk)
     for (int c = 0; c < NLP; c++)
       for (int k = 0; k < NMSHR; k++) begin
@@ -304,87 +375,122 @@ module lv_dcache import lv_pkg::*; (
     cpa <= cpa_n;
   end
   always_ff @(posedge clk or negedge rst_n)
-    if (!rst_n) begin hw <= '0; hwh <= '0; end
-    else for (int c = 0; c < NLP; c++) for (int w = 0; w < W; w++) begin
-      logic h;
-      h = v2[c][w] & (ptg[w][m2_set[c]] == cpa_n[c][12 +: PTG_W]);
-      hw[c][w] <= h; hwh[c][w] <= {h & m2_hi[c], h & ~m2_hi[c]};
-    end
-  always_comb for (int c = 0; c < NLP; c++) for (int w = 0; w < W; w++) ht[c][w] = hw[c][w] & (tq[c][w] == cpa[c][PAW-1:12+PTG_W]);
+    if (!rst_n) begin
+      hw  <= '0;
+      hwh <= '0;
+    end else
+      for (int c = 0; c < NLP; c++)
+        for (int w = 0; w < W; w++) begin
+          logic h;
+          h = v2[c][w] & (ptg[w][m2_set[c]] == cpa_n[c][12+:PTG_W]);
+          hw[c][w]  <= h;
+          hwh[c][w] <= {h & m2_hi[c], h & ~m2_hi[c]};
+        end
+  always_comb
+    for (int c = 0; c < NLP; c++)
+      for (int w = 0; w < W; w++) ht[c][w] = hw[c][w] & (tq[c][w] == cpa[c][PAW-1:12+PTG_W]);
 `ifndef SYNTHESIS
-  always_ff @(posedge clk or negedge rst_n) if (rst_n)
-    for (int c = 0; c < NLP; c++) begin
-      for (int k = 0; k < NMSHR; k++)
-        if (m3_v[c]) a_ms: assert ((msel[c][k] == (ms_v[k] && mline[k] == cpa[c][PAW-1:6] && mbeat[k][cpa[c][5:4]]) || merr[k]) &&
-          (!msel[c][k] || mdq[c][k] == mdat[k][cpa[c][5:4]][{m3_pa[c][3], 6'd0} +: 64])) else $error("early look at a miss register");
-      if (m3_v[c]) a_mw: assert (!((|msel[c]) && (|ht[c]))) else $error("line in the cache and in a miss register");
-      for (int e = 0; e < WB_N; e++)
-        if (m3_v[c]) a_wm: assert (wmh[c][e] == ({2{wv[e] && wadr[e] == m3_pa[c][PAW-1:4]}} & {m3_pa[c][3], ~m3_pa[c][3]})) else $error("early look at the write buffer");
-    end
+  always_ff @(posedge clk or negedge rst_n)
+    if (rst_n)
+      for (int c = 0; c < NLP; c++) begin
+        for (int k = 0; k < NMSHR; k++)
+        if (m3_v[c])
+          a_ms :
+          assert ((msel[c][k] == (ms_v[k] && mline[k] == cpa[c][PAW-1:6] && mbeat[k][cpa[c][5:4]]) || merr[k]) &&
+          (!msel[c][k] || mdq[c][k] == mdat[k][cpa[c][5:4]][{m3_pa[c][3], 6'd0} +: 64]))
+          else $error("early look at a miss register");
+        if (m3_v[c])
+          a_mw :
+          assert (!((|msel[c]) && (|ht[c])))
+          else $error("line in the cache and in a miss register");
+        for (int e = 0; e < WB_N; e++)
+        if (m3_v[c])
+          a_wm :
+          assert (wmh[c][e] == ({2{wv[e] && wadr[e] == m3_pa[c][PAW-1:4]}} & {m3_pa[c][3], ~m3_pa[c][3]}))
+          else $error("early look at the write buffer");
+      end
 `endif
   always_comb
     for (int c = 0; c < NLP; c++) begin
       logic [63:0] dc, dw, dwm;
       // A line in a miss register is not in the array, but another one with the same low tag bits can be.
       for (int b = 0; b < 64; b++) begin
-        logic [2*W-1:0]   t;
+        logic [  2*W-1:0] t;
         logic [NMSHR-1:0] u;
-        for (int w = 0; w < W; w++) for (int h = 0; h < 2; h++) t[2*w+h] = hwh[c][w][h] & dq[c][w][64*h + b];
+        for (int w = 0; w < W; w++)
+        for (int h = 0; h < 2; h++) t[2*w+h] = hwh[c][w][h] & dq[c][w][64*h+b];
         for (int k = 0; k < NMSHR; k++) u[k] = msel[c][k] & mdq[c][k][b];
         dc[b] = ((|t) & ~(|msel[c])) | (|u);
       end
       m3_err[c] = |(msel[c] & merr);
       // write buffer overlay
       for (int b = 0; b < 8; b++) begin
-        logic [2*WB_N-1:0]      h;
-        logic [7:0][2*WB_N-1:0] t;
+        logic [2*WB_N-1:0]             h;
+        logic [       7:0][2*WB_N-1:0] t;
         for (int e = 0; e < WB_N; e++)
-          for (int u = 0; u < 2; u++) begin
-            h[2*e+u] = wmh[c][e][u] & wmsk[e][{1'(u), 3'(b)}];
-            for (int i = 0; i < 8; i++) t[i][2*e+u] = h[2*e+u] & wdat[e][{1'(u), 3'(b), 3'(i)}];
-          end
-        dwm[b*8 +: 8] = {8{|h}};
-        for (int i = 0; i < 8; i++) dw[b*8 + i] = |t[i];
+        for (int u = 0; u < 2; u++) begin
+          h[2*e+u] = wmh[c][e][u] & wmsk[e][{1'(u), 3'(b)}];
+          for (int i = 0; i < 8; i++) t[i][2*e+u] = h[2*e+u] & wdat[e][{1'(u), 3'(b), 3'(i)}];
+        end
+        dwm[b*8+:8] = {8{|h}};
+        for (int i = 0; i < 8; i++) dw[b*8+i] = |t[i];
       end
       m3_hit[c]  = (|ht[c]) | (|msel[c]);
       m3_data[c] = (dc & ~dwm) | dw;
     end
 
   // write buffer probe result
-  logic          p_hit;
+  logic                   p_hit;
   logic [NLP-1:0][WW-1:0] hway;
-  logic          p_kill;
+  logic                   p_kill;
   always_comb begin
     hway = '0;
-    for (int c = 0; c < NLP; c++)
-      for (int w = 0; w < W; w++) if (hw[c][w]) hway[c] = WW'(w);
+    for (int c = 0; c < NLP; c++) for (int w = 0; w < W; w++) if (hw[c][w]) hway[c] = WW'(w);
     p_kill = (evict_now && evict_set == cpa[0][11:6] && evict_way == hway[0]) | ~val[hway[0]][cpa[0][11:6]];
-    p_hit  = (|ht[0]) & ~p_kill;
+    p_hit = (|ht[0]) & ~p_kill;
   end
 
   // ========================================================= miss allocation
-  logic                 q_v, q_wb;
-  logic [PAW-1:4]       q_pa;
-  logic [WB_W-1:0]      wq_e;
-  logic                 wq_v, pq_v;
-  logic [PAW-1:4]       wq_pa;
-  logic                 q_match, q_free;
-  logic [MSW-1:0]       q_mid, q_fid;
+  logic q_v, q_wb;
+  logic [ PAW-1:4] q_pa;
+  logic [WB_W-1:0] wq_e;
+  logic wq_v, pq_v;
+  logic [PAW-1:4] wq_pa;
+  logic q_match, q_free;
+  logic [MSW-1:0] q_mid, q_fid;
   always_ff @(posedge clk or negedge rst_n)
-    if (!rst_n) begin wq_v <= 1'b0; pq_v <= 1'b0; wq_e <= '0; wq_pa <= '0; end
-    else begin wq_v <= i3.p_v & ~(|ht[0]); pq_v <= i3.f_v & ~(|ht[0]); wq_e <= i3.p_e; wq_pa <= cpa[0]; end
+    if (!rst_n) begin
+      wq_v  <= 1'b0;
+      pq_v  <= 1'b0;
+      wq_e  <= '0;
+      wq_pa <= '0;
+    end else begin
+      wq_v  <= i3.p_v & ~(|ht[0]);
+      pq_v  <= i3.f_v & ~(|ht[0]);
+      wq_e  <= i3.p_e;
+      wq_pa <= cpa[0];
+    end
   assign q_wb = wq_v;
   assign q_v  = mq_v | wq_v;
   assign q_pa = (wq_v | pq_v) ? wq_pa : mq_pa;
   always_comb begin
-    q_match = 1'b0; q_mid = '0; q_free = 1'b0; q_fid = '0;
-    for (int k = NMSHR-1; k >= 0; k--) begin
-      if (ms_v[k] && mline[k] == q_pa[PAW-1:6]) begin q_match = 1'b1; q_mid = MSW'(k); end
-      if (!ms_v[k]) begin q_free = 1'b1; q_fid = MSW'(k); end
+    q_match = 1'b0;
+    q_mid   = '0;
+    q_free  = 1'b0;
+    q_fid   = '0;
+    for (int k = NMSHR - 1; k >= 0; k--) begin
+      if (ms_v[k] && mline[k] == q_pa[PAW-1:6]) begin
+        q_match = 1'b1;
+        q_mid   = MSW'(k);
+      end
+      if (!ms_v[k]) begin
+        q_free = 1'b1;
+        q_fid  = MSW'(k);
+      end
     end
   end
   assign mq_full = ~q_match & ~q_free;
-  assign mq_id   = q_match ? q_mid : q_fid;
+  assign mq_id = q_match ? q_mid : q_fid;
   assign ev_miss = q_v & ~q_match & q_free;
   assign ms_full = &ms_v;
   assign pf_alloc = pq_v & ~q_match & pf_room;
@@ -397,136 +503,215 @@ module lv_dcache import lv_pkg::*; (
   // prefetched line lies in a page the program has accessed.  A prefetch takes
   // the path of a write-buffer probe and never uses the last free MSHR.
   localparam int unsigned PS_N = 4, PS_W = 2;
-  localparam logic [6:0]  PS_DEG = 7'd3;
-  logic [PS_N-1:0]        ps_v, ps_c;
-  logic [PAW-1:12]        ps_pg  [0:PS_N-1];
-  logic [PS_N-1:0][6:0]   ps_exp, ps_nxt;   // next line expected / to prefetch
-  logic [PS_W-1:0]        ps_rr, pf_s, pf_sq;
-  logic                   pf_busy, pf_f4, ps_any;
-  logic [NLP-1:0]          tch_v;            // lines touched
+  localparam logic [6:0] PS_DEG = 7'd3;
+  logic [PS_N-1:0] ps_v, ps_c;
+  logic [PAW-1:12] ps_pg[0:PS_N-1];
+  logic [PS_N-1:0][6:0] ps_exp, ps_nxt;  // next line expected / to prefetch
+  logic [PS_W-1:0] ps_rr, pf_s, pf_sq;
+  logic pf_busy, pf_f4, ps_any;
+  logic [NLP-1:0]          tch_v;  // lines touched
   logic [NLP-1:0][PAW-1:6] tch_l;
-  logic [PS_N-1:0]        ps_hit, ps_w;
+  logic [PS_N-1:0] ps_hit, ps_w;
   always_comb begin
     logic [2:0] fr;
     fr = '0;
-    for (int k = 0; k < NMSHR; k++) fr = fr + 3'(~ms_v[k]);
+    for (int k = 0; k < NMSHR; k++) fr = fr + {2'b00, ~ms_v[k]};
     pf_room = fr >= 3'd2;
-    ps_any = 1'b0; pf_s = '0;
-    for (int k = PS_N-1; k >= 0; k--) begin
+    ps_any = 1'b0;
+    pf_s = '0;
+    for (int k = PS_N - 1; k >= 0; k--) begin
       ps_hit[k] = 1'b0;
       for (int c = 0; c < NLP; c++)
-        ps_hit[k] |= ps_v[k] & tch_v[c] & (tch_l[c] == {ps_pg[k], ps_exp[k][5:0]}) & ~ps_exp[k][6];
-      ps_w[k]   = ps_v[k] & ps_c[k] & ~ps_nxt[k][6] & (7'(ps_nxt[k] - ps_exp[k]) < PS_DEG);
-      if (ps_w[k]) begin ps_any = 1'b1; pf_s = PS_W'(k); end
+      ps_hit[k] |= ps_v[k] & tch_v[c] & (tch_l[c] == {ps_pg[k], ps_exp[k][5:0]}) & ~ps_exp[k][6];
+      ps_w[k] = ps_v[k] & ps_c[k] & ~ps_nxt[k][6] & (7'(ps_nxt[k] - ps_exp[k]) < PS_DEG);
+      if (ps_w[k]) begin
+        ps_any = 1'b1;
+        pf_s   = PS_W'(k);
+      end
     end
   end
   assign pf_want = ps_any & ~pf_busy & pf_room;
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      ps_v <= '0; ps_c <= '0; ps_exp <= '0; ps_nxt <= '0; ps_rr <= '0; pf_sq <= '0;
-      pf_busy <= 1'b0; pf_f4 <= 1'b0; tch_v <= '0; tch_l <= '0; pf_line <= '0;
+      ps_v <= '0;
+      ps_c <= '0;
+      ps_exp <= '0;
+      ps_nxt <= '0;
+      ps_rr <= '0;
+      pf_sq <= '0;
+      pf_busy <= 1'b0;
+      pf_f4 <= 1'b0;
+      tch_v <= '0;
+      tch_l <= '0;
+      pf_line <= '0;
       for (int k = 0; k < PS_N; k++) ps_pg[k] <= '0;
     end else begin
-      for (int c = 0; c < NLP; c++) begin tch_v[c] <= m3_v[c] | ((c == 0) & i3.p_v); tch_l[c] <= cpa[c][PAW-1:6]; end
+      for (int c = 0; c < NLP; c++) begin
+        tch_v[c] <= m3_v[c] | ((c == 0) & i3.p_v);
+        tch_l[c] <= cpa[c][PAW-1:6];
+      end
       // one probe at a time; its result is known one cycle after i3
       pf_f4 <= i3.f_v;
-      if (is_op.f_v) begin pf_busy <= 1'b1; pf_sq <= pf_s; pf_line <= {ps_pg[pf_s], ps_nxt[pf_s][5:0]}; end
-      else if (pf_f4) pf_busy <= 1'b0;
+      if (is_op.f_v) begin
+        pf_busy <= 1'b1;
+        pf_sq   <= pf_s;
+        pf_line <= {ps_pg[pf_s], ps_nxt[pf_s][5:0]};
+      end else if (pf_f4) pf_busy <= 1'b0;
       if (pf_f4 && (!pq_v || q_match || pf_alloc) && ps_nxt[pf_sq][5:0] == pf_line[11:6])
         ps_nxt[pf_sq] <= ps_nxt[pf_sq] + 7'd1;
       for (int k = 0; k < PS_N; k++)
-        if (ps_hit[k]) begin
-          ps_c[k] <= 1'b1; ps_exp[k] <= ps_exp[k] + 7'd1;
-          if (!ps_c[k] || ps_nxt[k] == ps_exp[k]) ps_nxt[k] <= ps_exp[k] + 7'd1;
-        end
+      if (ps_hit[k]) begin
+        ps_c[k]   <= 1'b1;
+        ps_exp[k] <= ps_exp[k] + 7'd1;
+        if (!ps_c[k] || ps_nxt[k] == ps_exp[k]) ps_nxt[k] <= ps_exp[k] + 7'd1;
+      end
       if (ev_miss && !(|ps_hit)) begin
-        ps_v[ps_rr] <= 1'b1; ps_c[ps_rr] <= 1'b0; ps_pg[ps_rr] <= q_pa[PAW-1:12];
-        ps_exp[ps_rr] <= 7'(q_pa[11:6]) + 7'd1; ps_nxt[ps_rr] <= 7'(q_pa[11:6]) + 7'd1;
+        ps_v[ps_rr] <= 1'b1;
+        ps_c[ps_rr] <= 1'b0;
+        ps_pg[ps_rr] <= q_pa[PAW-1:12];
+        ps_exp[ps_rr] <= 7'(q_pa[11:6]) + 7'd1;
+        ps_nxt[ps_rr] <= 7'(q_pa[11:6]) + 7'd1;
         ps_rr <= ps_rr + 1'b1;
       end
     end
   end
 
   // line fill requests: must not overtake the write-back of the same line
-  logic            rq_v;
-  logic [MSW-1:0]  rq_m;
+  logic           rq_v;
+  logic [MSW-1:0] rq_m;
   always_comb begin
-    rq_v = 1'b0; rq_m = '0;
-    for (int k = NMSHR-1; k >= 0; k--)
-      if (mst[k] == MS_REQ
+    rq_v = 1'b0;
+    rq_m = '0;
+    for (int k = NMSHR - 1; k >= 0; k--)
+    if (mst[k] == MS_REQ
           && !(ev_v[0] && (!ev_tok[0] || ev_line[0] == mline[k]))
           && !(ev_v[1] && (!ev_tok[1] || ev_line[1] == mline[k]))) begin
-        rq_v = 1'b1; rq_m = MSW'(k);
-      end
+      rq_v = 1'b1;
+      rq_m = MSW'(k);
+    end
   end
   assign ar_valid = rq_v;
   assign ar_id    = rq_m;
   assign ar_addr  = {mline[rq_m], mptr[rq_m], 4'b0};
 
   // ============================================================== fill engine
-  logic              fr_v;
-  logic [MSW-1:0]    fr_m;
-  logic [SET_W-1:0]  pset;                     // set of the line in MSHR fm
-  logic [PAW-1:6]    fa_r;
+  logic             fr_v;
+  logic [  MSW-1:0] fr_m;
+  logic [SET_W-1:0] pset;  // set of the line in MSHR fm
+  logic [  PAW-1:6] fa_r;
   assign fa_r = mline[fr_m];
-  logic [WW-1:0]     pway, cway;
-  logic              pdirty, cany, ev_free, ev_sel, scan_ev;
-  logic              evict_now, evict_go;
-  logic [SET_W-1:0]  evict_set;
-  logic [WW-1:0]     evict_way;
-  logic              perr, pwait;
-  logic [PTG_W-1:0]  ptag;                     // low tag bits of the line in MSHR fm
-  logic [W-1:0]      psm;                      // way that has them already.  One cycle old: see FE_TAG and pwait
-  always_ff @(posedge clk) for (int w = 0; w < W; w++) psm[w] <= val[w][pset] & (ptg[w][pset] == ptag);
-  logic [NLP-1:0]    uv;
+  logic [WW-1:0] pway, cway;
+  logic pdirty, cany, ev_free, ev_sel, scan_ev;
+  logic evict_now, evict_go;
+  logic [SET_W-1:0] evict_set;
+  logic [   WW-1:0] evict_way;
+  logic perr, pwait;
+  logic [PTG_W-1:0] ptag;  // low tag bits of the line in MSHR fm
+  logic [    W-1:0] psm;  // way that has them already.  One cycle old: see FE_TAG and pwait
+  always_ff @(posedge clk)
+    for (int w = 0; w < W; w++)
+      psm[w] <= val[w][pset] & (ptg[w][pset] == ptag);
+  logic [NLP-1:0] uv;
   always_comb begin
-    fr_v = 1'b0; fr_m = '0;
-    for (int k = NMSHR-1; k >= 0; k--) if (mst[k] == MS_FULL) begin fr_v = 1'b1; fr_m = MSW'(k); end
+    fr_v = 1'b0;
+    fr_m = '0;
+    for (int k = NMSHR - 1; k >= 0; k--)
+    if (mst[k] == MS_FULL) begin
+      fr_v = 1'b1;
+      fr_m = MSW'(k);
+    end
     pway = plru[pset][0] ? {1'b1, plru[pset][2]} : {1'b0, plru[pset][1]};
-    for (int w = W-1; w >= 0; w--) if (!val[w][pset]) pway = WW'(w);
-    for (int w = 0; w < W; w++) if (psm[w]) pway = WW'(w);       // two lines with the same low tag bits cannot stay together
+    for (int w = W - 1; w >= 0; w--) if (!val[w][pset]) pway = WW'(w);
+    for (int w = 0; w < W; w++)
+    if (psm[w]) pway = WW'(w);  // two lines with the same low tag bits cannot stay together
     pdirty = val[pway][pset] & dirty[pway][pset];
-    cany = 1'b0; cway = '0;
-    for (int w = 0; w < W; w++) if (val[w][fset] & dirty[w][fset]) begin cany = 1'b1; cway = WW'(w); end
+    cany   = 1'b0;
+    cway   = '0;
+    for (int w = 0; w < W; w++)
+    if (val[w][fset] & dirty[w][fset]) begin
+      cany = 1'b1;
+      cway = WW'(w);
+    end
     ev_free = ~(&ev_v);
-    ev_sel  = ev_v[0];
-    scan_ev = (fst == FE_CSCAN) & ~i0.w_v & cany & ev_free;   // dirty bits are final without i0.w_v
-    perr      = merr[fm];
+    ev_sel = ev_v[0];
+    scan_ev = (fst == FE_CSCAN) & ~i0.w_v & cany & ev_free;  // dirty bits are final without i0.w_v
+    perr = merr[fm];
     // the previous fill of this set updates valid and PLRU state only when it
     // leaves the array pipeline
     // and a store marks its line dirty one cycle after it was scheduled
-    pwait     = ((i0.fill | i1.fill | i2.fill | i3.fill | uv[0]) & (pset == fset)) | i0.w_v;
+    pwait = ((i0.fill | i1.fill | i2.fill | i3.fill | uv[0]) & (pset == fset)) | i0.w_v;
     evict_now = (fst == FE_PICK) & ~perr & ~pwait & (~pdirty | ev_free);
-    evict_go  = evict_now & pdirty;
-    evict_set = pset; evict_way = pway;
+    evict_go = evict_now & pdirty;
+    evict_set = pset;
+    evict_way = pway;
   end
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      fst <= FE_IDLE; fm <= '0; pset <= '0; ptag <= '0; fset <= '0; fway <= '0; fcnt <= '0; feb <= 1'b0; clean_done <= 1'b0;
+      fst <= FE_IDLE;
+      fm <= '0;
+      pset <= '0;
+      ptag <= '0;
+      fset <= '0;
+      fway <= '0;
+      fcnt <= '0;
+      feb <= 1'b0;
+      clean_done <= 1'b0;
     end else begin
       clean_done <= 1'b0;
       case (fst)
         FE_IDLE:
-          if (fr_v) begin fst <= FE_TAG; fm <= fr_m; pset <= fa_r[11:6]; ptag <= fa_r[12 +: PTG_W]; end
-          else if (clean_req && !clean_done) begin fst <= FE_CSCAN; fset <= '0; end
-        FE_TAG:  fst <= FE_PICK;
+        if (fr_v) begin
+          fst  <= FE_TAG;
+          fm   <= fr_m;
+          pset <= fa_r[11:6];
+          ptag <= fa_r[12+:PTG_W];
+        end else if (clean_req && !clean_done) begin
+          fst  <= FE_CSCAN;
+          fset <= '0;
+        end
+        FE_TAG: fst <= FE_PICK;
         FE_PICK:
-          if (perr) fst <= FE_IDLE;
-          else if (evict_now) begin
-            fst <= pdirty ? FE_EV : FE_FILL; fcnt <= '0; fset <= pset; fway <= pway; feb <= ev_sel;
-          end
-        FE_EV:   if (arr_gnt) begin fcnt <= fcnt + 1'b1; if (fcnt == 2'd3) fst <= FE_FILL; end
-        FE_FILL: if (arr_gnt) begin fcnt <= fcnt + 1'b1; if (fcnt == 2'd3) fst <= FE_IDLE; end
+        if (perr) fst <= FE_IDLE;
+        else if (evict_now) begin
+          fst  <= pdirty ? FE_EV : FE_FILL;
+          fcnt <= '0;
+          fset <= pset;
+          fway <= pway;
+          feb  <= ev_sel;
+        end
+        FE_EV:
+        if (arr_gnt) begin
+          fcnt <= fcnt + 1'b1;
+          if (fcnt == 2'd3) fst <= FE_FILL;
+        end
+        FE_FILL:
+        if (arr_gnt) begin
+          fcnt <= fcnt + 1'b1;
+          if (fcnt == 2'd3) fst <= FE_IDLE;
+        end
         FE_CSCAN:
-          if (i0.w_v | cany) begin
-            if (scan_ev) begin fst <= FE_CEV; fway <= cway; feb <= ev_sel; fcnt <= '0; end
-          end else begin
-            fset <= fset + 1'b1;
-            if (&fset) fst <= FE_CWAIT;
+        if (i0.w_v | cany) begin
+          if (scan_ev) begin
+            fst  <= FE_CEV;
+            fway <= cway;
+            feb  <= ev_sel;
+            fcnt <= '0;
           end
-        FE_CEV:  if (arr_gnt) begin fcnt <= fcnt + 1'b1; if (fcnt == 2'd3) fst <= FE_CSCAN; end
-        default: if (ev_v == 2'b00) begin fst <= FE_IDLE; clean_done <= 1'b1; end
+        end else begin
+          fset <= fset + 1'b1;
+          if (&fset) fst <= FE_CWAIT;
+        end
+        FE_CEV:
+        if (arr_gnt) begin
+          fcnt <= fcnt + 1'b1;
+          if (fcnt == 2'd3) fst <= FE_CSCAN;
+        end
+        default:
+        if (ev_v == 2'b00) begin
+          fst <= FE_IDLE;
+          clean_done <= 1'b1;
+        end
       endcase
     end
   end
@@ -536,32 +721,55 @@ module lv_dcache import lv_pkg::*; (
   logic [NLP-1:0][SET_W-1:0] us;
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      val <= '0; dirty <= '0; ptg <= '0; plru <= '0; uv <= '0; uw <= '0; us <= '0;
+      val <= '0;
+      dirty <= '0;
+      ptg <= '0;
+      plru <= '0;
+      uv <= '0;
+      uw <= '0;
+      us <= '0;
     end else begin
-      if (evict_now) begin val[pway][pset] <= 1'b0; dirty[pway][pset] <= 1'b0; end
+      if (evict_now) begin
+        val[pway][pset]   <= 1'b0;
+        dirty[pway][pset] <= 1'b0;
+      end
       if (scan_ev) dirty[cway][fset] <= 1'b0;
       if (i0.w_v) dirty[wway[i0.w_e]][wa_0[11:6]] <= 1'b1;
-      if (i1.fill & i1.last) begin val[i1.way][i1.set] <= 1'b1; ptg[i1.way][i1.set] <= fa_1[12 +: PTG_W]; end
+      if (i1.fill & i1.last) begin
+        val[i1.way][i1.set] <= 1'b1;
+        ptg[i1.way][i1.set] <= fa_1[12+:PTG_W];
+      end
       for (int c = 0; c < NLP; c++) begin
         uv[c] <= m3_v[c] & (|ht[c]);
         uw[c] <= hway[c];
         us[c] <= cpa[c][11:6];
       end
       if (i3.p_v & (|ht[0])) uv[0] <= 1'b1;
-      if (i3.fill) begin uv[0] <= i3.last; uw[0] <= i3.way; us[0] <= i3.set; end
+      if (i3.fill) begin
+        uv[0] <= i3.last;
+        uw[0] <= i3.way;
+        us[0] <= i3.set;
+      end
       for (int c = 0; c < NLP; c++)
-        if (uv[c]) begin
-          plru[us[c]][0] <= ~uw[c][1];
-          if (uw[c][1]) plru[us[c]][2] <= ~uw[c][0]; else plru[us[c]][1] <= ~uw[c][0];
-        end
+      if (uv[c]) begin
+        plru[us[c]][0] <= ~uw[c][1];
+        if (uw[c][1]) plru[us[c]][2] <= ~uw[c][0];
+        else plru[us[c]][1] <= ~uw[c][0];
+      end
     end
   end
 
   // ==================================================================== MSHRs
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      for (int k = 0; k < NMSHR; k++) begin mst[k] <= MS_FREE; mline[k] <= '0; mtmr[k] <= '0; end
-      mbeat <= '0; mptr <= '0; merr <= '0;
+      for (int k = 0; k < NMSHR; k++) begin
+        mst[k]   <= MS_FREE;
+        mline[k] <= '0;
+        mtmr[k]  <= '0;
+      end
+      mbeat <= '0;
+      mptr  <= '0;
+      merr  <= '0;
     end else begin
       if (ev_miss | pf_alloc) begin
         mst[q_fid]   <= MS_REQ;
@@ -574,74 +782,102 @@ module lv_dcache import lv_pkg::*; (
       if (r_valid) begin
         mbeat[r_id][mptr[r_id]] <= 1'b1;
         mptr[r_id] <= mptr[r_id] + 1'b1;
-        if (r_err)  merr[r_id] <= 1'b1;
-        if (r_last) mst[r_id]  <= MS_FULL;
+        if (r_err) merr[r_id] <= 1'b1;
+        if (r_last) mst[r_id] <= MS_FULL;
       end
       if (fst == FE_PICK) begin
-        if (perr)           begin mst[fm] <= MS_ERR; mtmr[fm] <= '1; end
-        else if (evict_now) mst[fm] <= MS_INST;
+        if (perr) begin
+          mst[fm]  <= MS_ERR;
+          mtmr[fm] <= '1;
+        end else if (evict_now) mst[fm] <= MS_INST;
       end
       // the MSHR stays visible until every lookup that raced with the array
       // update has passed M3
       if (i2.fill & i2.last) mst[i2.m] <= MS_FREE;
       for (int k = 0; k < NMSHR; k++)
-        if (mst[k] == MS_ERR) begin
-          mtmr[k] <= mtmr[k] - 1'b1;
-          if (mtmr[k] == '0) mst[k] <= MS_FREE;
-        end
+      if (mst[k] == MS_ERR) begin
+        mtmr[k] <= mtmr[k] - 1'b1;
+        if (mtmr[k] == '0) mst[k] <= MS_FREE;
+      end
     end
   end
   always_ff @(posedge clk) if (r_valid) mdat[r_id][mptr[r_id]] <= r_data;
 
   // ============================================================= write buffer
   logic [WB_N-1:0] em;
-  logic            emany, embusy, efree;
+  logic emany, embusy, efree;
   logic [WB_W-1:0] emi, efi, eix;
   always_comb begin
-    emany = 1'b0; embusy = 1'b0; efree = 1'b0; emi = '0; efi = '0;
-    for (int e = WB_N-1; e >= 0; e--) begin
+    emany = 1'b0;
+    embusy = 1'b0;
+    efree = 1'b0;
+    emi = '0;
+    efi = '0;
+    for (int e = WB_N - 1; e >= 0; e--) begin
       em[e] = wv[e] & (wadr[e] == enq_pa[PAW-1:4]);
       if (em[e]) begin
-        emany = 1'b1; emi = WB_W'(e);
+        emany = 1'b1;
+        emi   = WB_W'(e);
         // the array write reads mask and data in i1: a store that arrives before
         // that is still merged, one that arrives in i1 or i2 has to wait
         if ((i1.w_v && i1.w_e == WB_W'(e)) || (i2.w_v && i2.w_e == WB_W'(e))) embusy = 1'b1;
       end
-      if (!wv[e]) begin efree = 1'b1; efi = WB_W'(e); end
+      if (!wv[e]) begin
+        efree = 1'b1;
+        efi   = WB_W'(e);
+      end
     end
-    enq_rdy = emany ? ~embusy : efree;
+    enq_rdy = (emany & SB_ON) ? ~embusy : efree;
     eix     = emany ? emi : efi;
   end
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      for (int e = 0; e < WB_N; e++) begin wst[e] <= W_IDLE; wmsk[e] <= '0; wway[e] <= '0; wmid[e] <= '0; end
-      wlast <= '0; widle <= '0;
+      for (int e = 0; e < WB_N; e++) begin
+        wst[e]  <= W_IDLE;
+        wmsk[e] <= '0;
+        wway[e] <= '0;
+        wmid[e] <= '0;
+      end
+      wlast <= '0;
+      widle <= '0;
     end else begin
       widle <= (enq_v && enq_rdy) ? '0 : (widle == 4'd15) ? widle : widle + 1'b1;
       for (int e = 0; e < WB_N; e++)
-        case (wst[e])
-          W_WAITM: if (!ms_v[wmid[e]]) wst[e] <= W_VALID;
-          W_FULL:  if (!ms_full)       wst[e] <= W_VALID;
-          W_HIT:   if (evict_now && wset[e] == evict_set && wway[e] == evict_way) wst[e] <= W_VALID;
-          default: ;
-        endcase
+      case (wst[e])
+        W_WAITM: if (!ms_v[wmid[e]]) wst[e] <= W_VALID;
+        W_FULL:  if (!ms_full) wst[e] <= W_VALID;
+        W_HIT:   if (evict_now && wset[e] == evict_set && wway[e] == evict_way) wst[e] <= W_VALID;
+        default: ;
+      endcase
       if (is_op.p_v) wst[is_op.p_e] <= W_PROBE;
       if (is_op.w_v) wst[is_op.w_e] <= W_WRITE;
       if (i3.p_v) begin
-        if (p_hit)       begin wst[i3.p_e] <= W_HIT; wway[i3.p_e] <= hway[0]; end
-        else if (|ht[0]) wst[i3.p_e] <= W_VALID;          // lost the line meanwhile
+        if (p_hit) begin
+          wst[i3.p_e]  <= W_HIT;
+          wway[i3.p_e] <= hway[0];
+        end else if (|ht[0]) wst[i3.p_e] <= W_VALID;  // lost the line meanwhile
         // miss: decided in the next cycle
       end
       if (wq_v) begin
         wst[wq_e]  <= mq_full ? W_FULL : W_WAITM;
         wmid[wq_e] <= mq_id;
       end
-      if (i2.w_v) begin wst[i2.w_e] <= W_IDLE; wmsk[i2.w_e] <= '0; end
+      if (i2.w_v) begin
+        wst[i2.w_e]  <= W_IDLE;
+        wmsk[i2.w_e] <= '0;
+      end
       if (enq_v && enq_rdy) begin
         if (!emany) wst[eix] <= W_VALID;
         wlast <= eix;
         for (int b = 0; b < 8; b++) if (enq_mask[b]) wmsk[eix][{enq_pa[3], 3'(b)}] <= 1'b1;
+      end
+      // The bus cannot deliver the line: these stores have been committed long ago and are lost.  Trying again would
+      // block the write buffer, and with it every fence, for ever.
+      for (int e = 0; e < WB_N; e++)
+      if (wst[e] == W_WAITM && mst[wmid[e]] == MS_ERR) begin
+        wst[e]  <= W_IDLE;
+        wmsk[e] <= '0;
       end
     end
   end
@@ -649,11 +885,11 @@ module lv_dcache import lv_pkg::*; (
     if (enq_v && enq_rdy) begin
       wadr[eix] <= enq_pa[PAW-1:4];
       for (int b = 0; b < 8; b++)
-        if (enq_mask[b]) wdat[eix][{enq_pa[3], 3'(b), 3'b0} +: 8] <= enq_data[b*8 +: 8];
+      if (enq_mask[b]) wdat[eix][{enq_pa[3], 3'(b), 3'b0}+:8] <= enq_data[b*8+:8];
     end
 
   // ============================================================ evict buffers
-  logic       awk, wk;
+  logic awk, wk;
   logic [1:0] wbt;
   assign awk      = ~(ev_v[0] & (&ev_got[0]) & ev_tok[0] & ~ev_aw[0]);
   assign aw_valid = (ev_v[awk] & (&ev_got[awk]) & ev_tok[awk] & ~ev_aw[awk]) & ~w_act;
@@ -665,18 +901,40 @@ module lv_dcache import lv_pkg::*; (
   assign w_last  = (wbt == 2'd3);
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      ev_v <= '0; ev_tok <= '0; ev_aw <= '0; ev_got <= '0; ev_wd <= '0; w_act <= 1'b0; wk <= 1'b0; wbt <= '0;
-      ev_line[0] <= '0; ev_line[1] <= '0;
+      ev_v <= '0;
+      ev_tok <= '0;
+      ev_aw <= '0;
+      ev_got <= '0;
+      ev_wd <= '0;
+      w_act <= 1'b0;
+      wk <= 1'b0;
+      wbt <= '0;
+      ev_line[0] <= '0;
+      ev_line[1] <= '0;
     end else begin
       if (evict_go | scan_ev) begin
-        ev_v[ev_sel] <= 1'b1; ev_tok[ev_sel] <= 1'b0; ev_aw[ev_sel] <= 1'b0; ev_got[ev_sel] <= '0;
+        ev_v[ev_sel]   <= 1'b1;
+        ev_tok[ev_sel] <= 1'b0;
+        ev_aw[ev_sel]  <= 1'b0;
+        ev_got[ev_sel] <= '0;
       end
       if (i3.ev) begin
         ev_got[i3.eb][i3.beat] <= 1'b1;
-        if (i3.first) begin ev_tok[i3.eb] <= 1'b1; ev_line[i3.eb] <= {tq[0][i3.way], ptg[i3.way][i3.set], i3.set}; end
+        if (i3.first) begin
+          ev_tok[i3.eb]  <= 1'b1;
+          ev_line[i3.eb] <= {tq[0][i3.way], ptg[i3.way][i3.set], i3.set};
+        end
       end
-      if (aw_valid && aw_ready) begin ev_aw[awk] <= 1'b1; w_act <= 1'b1; wk <= awk; wbt <= '0; end
-      if (w_valid && w_ready) begin wbt <= wbt + 1'b1; if (w_last) w_act <= 1'b0; end
+      if (aw_valid && aw_ready) begin
+        ev_aw[awk] <= 1'b1;
+        w_act <= 1'b1;
+        wk <= awk;
+        wbt <= '0;
+      end
+      if (w_valid && w_ready) begin
+        wbt <= wbt + 1'b1;
+        if (w_last) w_act <= 1'b0;
+      end
       if (b_valid) ev_v[b_id] <= 1'b0;
     end
   end

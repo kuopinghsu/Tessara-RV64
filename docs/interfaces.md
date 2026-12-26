@@ -46,8 +46,9 @@ split across several narrow macros that share address and enable.
 read data after the next rising edge, which is exactly what the rules allow. They need no logic around them.
 
 To change the size of a cache, TLB or predictor table, edit the parameters in
-`lv_pkg`; the port widths follow. The number of I-cache ways and of BTB sets can also be
-set on the command line (`+define+LV_IC_WAYS=4`, `+define+LV_BTB_SETS=256`), as can the number of
+`lv_pkg`; the port widths follow. `make` has options for the issue width, the BTB, the store queue and the store
+buffer (`ISSUE=4 BTB=4096 SQ=32 SB=16`; `BTB=0` and `SB=0` leave them out, `ROB=` sets the size of the reorder buffer and `OOO=0` makes the core issue in order, see [benchmarks.md](benchmarks.md)). Others can be
+set on the command line, such as the number of I-cache ways (`+define+LV_IC_WAYS=4`),
 rename checkpoints, issue queue entries and load queue entries (`LV_NSNAP`, `LV_IQ_INT`, `LV_IQ_MEM`,
 `LV_LQ_N`). Checkpoints and load queue entries must be powers of two. The cache ways must stay at 4 KiB or below
 (64 sets x 64 bytes), because the caches are indexed with untranslated address bits.
@@ -97,12 +98,19 @@ Fills with different IDs may complete in any order. Memory below `0x8000_0000` i
 uncached and strongly ordered I/O; `0x8000_0000` up to the `dram_end` input is
 cacheable; anything else raises an access fault.
 
+Error responses (`SLVERR`, `DECERR`) to a read raise an access fault, but a store whose line cannot be read is lost without a report,
+and so are errors in answers to writes. See "Bus errors" in [architecture.md](architecture.md).
+
 ## Other ports
 
 | Port | Use |
 |------|-----|
 | `boot_pc` | first address fetched after reset |
 | `mtime` | time counter, sampled for `time` and the S-mode timer (Sstc) |
-| `irq_msip`, `irq_mtip`, `irq_meip`, `irq_seip` | level-sensitive interrupts from CLINT and PLIC |
-| `wfi_idle` | high while the core waits in WFI; can gate the clock outside of the core |
+| `irq_msip`, `irq_mtip`, `irq_meip`, `irq_seip` | level-sensitive interrupts from CLINT and PLIC. They may come from any clock domain: each has a synchronizer of two flip-flops |
+| `wfi_idle` | high while the core waits in WFI, to save power outside of the core. If the system stops the clock of the core meanwhile, every interrupt input has to start it again, and so has every tick of `mtime` when software uses `stimecmp`: this comparison is made in the core. The clock may only stop while no transfer is under way on the bus and `dbg_clk_req` is low |
+| `jtag_tck`, `jtag_tms`, `jtag_tdi`, `jtag_trst_n`, `jtag_tdo`, `jtag_tdo_oe` | JTAG port of `lv_top`. It is sampled with the core clock. `jtag_tdo` changes up to four core clocks after the falling edge of TCK, so the low phase of TCK has to be longer than four core clocks and the delay of pads, cable and probe together; the high phase needs four core clocks. A twentieth of the core clock, 30 MHz at 600 MHz, leaves 10 ns for the delay |
+| `dbg_clk_req` | output of `lv_top`: the debug module needs the core clock. It rises with an edge of TCK or `jtag_trst_n` even if the clock stands still, and stays high while a debugger uses the module. It is not synchronous to the clock. The clock has to be back at least three cycles before the next edge of TCK |
+| `dbg_rst_n` | reset of the debug module and the JTAG port, only for power-on: a debugger can then stay connected while `rst_n` resets the core |
+| `ndmreset` | output: the debugger asks for a reset of the system. The logic that makes `rst_n` has to follow it |
 | `trace*`, `perf` | retired instructions, traps, committed stores and event pulses, for simulation |

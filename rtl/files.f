@@ -24,4 +24,5 @@ lv_fp_fma.sv
 lv_fp_misc.sv
 lv_fp_divsqrt.sv
 lv_fpu.sv
+lv_dbg.sv
 lv_core.sv

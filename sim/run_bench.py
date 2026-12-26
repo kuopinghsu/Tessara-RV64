@@ -23,8 +23,8 @@ with ThreadPoolExecutor(int(os.environ.get("JOBS", "4"))) as ex:
         if rc or "BENCH ok" not in t:
             bad += 1
             print("%-11s FAILED (exit %d), see %s/%s.log" % (n, rc, out, n)); print("\n".join(t.splitlines()[:6])); continue
-        if n == "latency":
-            print("\n" + "\n".join(l for l in t.splitlines() if l.startswith("  ") and "(cycles)" in l or "per cycle" in l or "/cycle)" in l)); continue
+        if n in ("latency", "capacity"):
+            print("\n" + "\n".join(l for l in t.splitlines() if l.startswith("  ") and ("(cycles)" in l or "per cycle" in l or "/cycle)" in l or "cycles per" in l))); continue
         c, i = (int(x) for x in m.groups()) if m else (0, 0)
         mm = re.search(r"C0: (\d+) instructions\s+C0: (\d+) cycles", t)       # mm times itself
         if mm: i, c = (int(x) for x in mm.groups())

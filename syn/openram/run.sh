@@ -4,9 +4,10 @@
 # FORCE=1 makes it again.  OPENRAM: the OpenRAM tree, mounted read-only (~/opt/OpenRAM); JOBS: macros at a time (4);
 # RUNS: circuit simulations as period:high:load in ns and fF.  The slow clock gives the delays; the fast one with a short high phase
 # is the one of the chip: the data start with the falling edge, and the largest macros need 0.94 ns from there.
+# The last one has the clock high for longer: the clock tree makes this phase up to 0.05 ns longer, and the low one shorter.
 # PROF: options for Python, such as "-m cProfile -o prof"
 set -e -o pipefail
-ROOT=$(cd "$(dirname "$0")/../.." && pwd); OPENRAM=${OPENRAM:-$HOME/opt/OpenRAM}; OUT=${OUT:-$ROOT/syn/build/openram}; RUNS=${RUNS:-2.4:1.2:10 2.4:1.2:60 1.667:0.6:10}
+ROOT=$(cd "$(dirname "$0")/../.." && pwd); OPENRAM=${OPENRAM:-$HOME/opt/OpenRAM}; OUT=${OUT:-$ROOT/syn/build/openram}; RUNS=${RUNS:-2.4:1.2:10 2.4:1.2:60 1.667:0.6:10 1.667:0.66:10}
 docker image inspect lv64-openram > /dev/null 2>&1 || docker build -t lv64-openram "$ROOT/syn/openram"
 layout() {
   mkdir -p "$OUT/$1"; rm -f "$OUT/$1/$1.v"                                      # its last file: tells that a macro is finished

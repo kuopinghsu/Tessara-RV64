@@ -8,6 +8,11 @@
 // reported as an error.
 // ============================================================================
 
+// +define+LV_SRAM_INIT=1'b0: the same start for every build, to compare cycle counts
+`ifndef LV_SRAM_INIT
+ `define LV_SRAM_INIT 1'($urandom)
+`endif
+
 // one read/write port
 module sram_1rw #(
   parameter int unsigned DEPTH = 256,
@@ -29,7 +34,7 @@ module sram_1rw #(
         if (wmask[i]) mem[addr][i*GRAN +: GRAN] <= wdata[i*GRAN +: GRAN];
     rdata <= (en & ~we) ? mem[addr] : ~rdata;
   end
-  initial for (int i = 0; i < DEPTH; i++) for (int b = 0; b < WIDTH; b++) mem[i][b] = 1'($urandom);
+  initial for (int i = 0; i < DEPTH; i++) for (int b = 0; b < WIDTH; b++) mem[i][b] = `LV_SRAM_INIT;
 endmodule
 
 // one read port, one write port
@@ -55,5 +60,5 @@ module sram_1r1w #(
       for (int i = 0; i < WIDTH/GRAN; i++)
         if (wmask[i]) mem[waddr][i*GRAN +: GRAN] <= wdata[i*GRAN +: GRAN];
   end
-  initial for (int i = 0; i < DEPTH; i++) for (int b = 0; b < WIDTH; b++) mem[i][b] = 1'($urandom);
+  initial for (int i = 0; i < DEPTH; i++) for (int b = 0; b < WIDTH; b++) mem[i][b] = `LV_SRAM_INIT;
 endmodule

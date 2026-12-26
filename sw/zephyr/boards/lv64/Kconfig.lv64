@@ -1,0 +1,3 @@
+# The simulator (sim/tb.cpp) has the memory map of QEMU's virt machine, so Zephyr's support for that SoC fits.
+config BOARD_LV64
+	select SOC_QEMU_VIRT_RISCV64

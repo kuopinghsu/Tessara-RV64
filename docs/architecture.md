@@ -1,8 +1,10 @@
 # Architecture of the LV core
 
 RV64IMAFDC with Zicsr, Zifencei, Zicntr, Zba, Zbb, Zbs, Zicond and Sstc; M, S and U mode;
-Sv39 with 16-bit ASIDs. Two instructions per cycle are fetched, renamed, dispatched
-and committed; up to five are issued (two integer, two memory, one FP). All sizes are parameters in `rtl/lv_pkg.sv`.
+Sv39 with 16-bit ASIDs. All sizes are parameters in `rtl/lv_pkg.sv`. The issue width is one of them: `ISSUE=1`, `2` or `4`
+instructions per cycle are renamed, dispatched and committed. This document describes the default, 2; the differences are in
+[Issue width](#issue-width), and [benchmarks.md](benchmarks.md) has the measurements. With 2, up to five instructions are
+issued per cycle (two integer, two memory, one FP).
 
 ## Pipeline
 
@@ -27,24 +29,51 @@ F0 | F1 | F2 | (IB) | D | RN | DS | IS | RR | EX / M1 | M2 | M3 | M4
 
 | Structure | Size |
 |-----------|------|
-| Reorder buffer | 64 |
+| Reorder buffer | 64 (`ROB=`) |
 | Physical registers | 96 integer, 64 floating point |
 | Rename checkpoints | 16 (one per conditional branch or JALR) |
 | Issue queues | 2 integer, 1 memory, 1 FP; 12 entries each |
-| Load queue, store queue | 32, 16 |
+| Load queue, store queue | 32, 16 (`SQ=`) |
 | Load ports | 2; stores, atomics, page walks and replays use port 0 |
-| Write buffer (after commit) | 8 x 16 bytes, coalescing |
+| Store buffer (after commit, "write buffer" in the RTL) | 8 x 16 bytes, coalescing (`SB=`) |
 | Instruction buffer | 32 halfwords, 8 fetch blocks |
-| BTB | 512 sets x 2 ways |
+| BTB | 1024 entries, 512 sets x 2 ways (`BTB=`) |
 | Next-block table | 64 entries, flip-flops |
 | Direction predictor | TAGE: 8192 2-bit counters, plus 4 tagged tables of 512 entries with 8, 18, 36 and 64 bits of history |
 | Return stack | 16 |
 | I-cache | 32 KiB, 8 ways, 64-byte lines, next-line prefetch |
 | D-cache | 16 KiB, 4 ways, 64-byte lines, write-back, 4 outstanding misses, 4-stream prefetcher; tags and data stored twice, once for each load port |
 | TLBs | 16 (I) and 32 (D) entries for 4K/2M/1G pages; 512-entry shared second level |
+| Physical memory protection | 16 entries, regions from 4 KiB on; three checkers: fetch, and one for each load port |
 
 Latencies in cycles: ALU 1, load to use 3, multiply and `cpop` 3, FMA 4 (single) and 5 (double),
 FP conversion 3, FP move/compare 2. Integer divide, FP divide and square root are iterative.
+
+## Issue width
+
+One source makes all widths. `lv_pkg` derives the other sizes from `LV_ISSUE`; each can be set on its own as well.
+
+| | `ISSUE=1` | `ISSUE=2` | `ISSUE=4` |
+|---|---|---|---|
+| Fetch | 16 bytes | 16 bytes | 32 bytes: two blocks of 16 bytes from one cache line |
+| Integer queues, each with an ALU | 1 | 2 | 4 |
+| Branches resolved per cycle | 1 | 1 | 2, in queues 0 and 1 |
+| Multiplier and divider | queue 0 | queue 1 | queue 2 |
+| Load ports | 1 | 2 | 2 |
+| Rename checkpoints, new ones per cycle | 8, 1 | 16, 1 | 32, 2 |
+| Reorder buffer | 32 | 64 | 128 |
+| Integer registers | 64 | 96 | 128 |
+| Load queue | 16 | 32 | 32 |
+| Memory and FP issue queue | 8, 8 | 12, 12 | 24, 12 |
+
+* **Fetch with `ISSUE=4`.** The I-cache data, the BTB and the direction tables have two banks, chosen by bit 4 of the address,
+  so that any two neighbouring blocks can be read together. A fetch ends at the end of the cache line. The first taken
+  branch of the two blocks ends it as well.
+* **Choice of the integer queue.** Every instruction of a group gets another queue if possible. With 4 queues the choice
+  is made during rename, from the number of waiting instructions one cycle earlier; branches go to queue 0 or 1.
+* **Two branches in one cycle.** If both were predicted wrong, the older one redirects the fetch. The direction tables
+  are trained by one branch per cycle; the others wait in a queue with four entries and are dropped when it is full.
+* **Groups.** The slots of a group leave the dispatch stage in order. If one finds its queue full, those behind it wait too.
 
 ## How the main mechanisms work
 
@@ -102,7 +131,12 @@ entries have been right more often than the alternative.
   travel with the branch. Table writes wait in two-entry buffers for a free cycle; each buffer
   writes at most every second cycle.
 * The BTB has its valid bit in the memory. The core clears it after reset through the write buffer,
-  which takes about 1000 cycles; until then nothing is predicted.
+  which takes two cycles for every row, about 1000 with the default size; until then nothing is predicted.
+* A new branch that finds no entry of its own goes into the way that was not written last, if the last write was to the same
+  row, and otherwise into a pseudo-random way; a quarter of the choices in the same row are random, too. A bit that only
+  toggles is not enough. In a block with three branches, even if one of them is only reached on the wrong path, the same
+  writes came back in every round of a loop and always threw out the branches that were needed: Dhrystone lost 6 % with 1 issue and
+  25 % with 4 issues that way, the latter with some memory timings only.
 * A wrong prediction allocates an entry in a table with longer history.
 
 `sim/bpmodel.cpp` is a fast model of the predictor for comparing sizes and history lengths.
@@ -120,14 +154,16 @@ per 1000 instructions). Use it to compare designs, not for absolute numbers.
 
 **Memory ordering.** Loads run ahead of older stores. A store that finds a younger load
 which has already read stale data marks it for replay, and a small predictor makes that
-load wait next time. Stores leave the store queue after commit into the write buffer.
-Loads see the store queue and the write buffer.
+load wait next time. Stores leave the store queue after commit into the store buffer.
+Loads see both.
 
 * The check compares the ages of two stores by the sign of the distance of their tags. The
   store that a load took its data from may have left the queue before the check.
 * A load that matches a store by its page offset but not by its page waits until that store has
   left the queue. After 15 replays in a row the memory queue gets a slot, because an instruction
   that the replayed loads wait for may still be in it.
+* A `fence` has an entry in the store queue. Younger loads wait until the older stores have reached memory or the
+  device. CSR instructions wait as well, because a fence treats them like accesses to devices: after a store to `mtime` and a `fence`, `time` shows the new value.
 
 **Cache scheduling.** The data arrays are single-ported and the array pipeline never
 stalls. Slots in which neither port loads carry fills, evictions, write-buffer writes and
@@ -136,9 +172,66 @@ prefetch probes. Writes go to both copies of the arrays; the other operations re
 **Address translation.** Page tables are walked by hardware through the data cache.
 A and D bits are not set by hardware (Svade): a clear bit raises a page fault. A first-level
 TLB only hits if the permission check passes too, so every fault is confirmed by a new walk.
+A new entry removes all entries that overlap its page, so never more than one matches. If software replaces small pages by a
+large one without `sfence.vma`, an access uses the old or the new translation, as the specification demands, and no mixture.
+
+**Addresses that do not exist.** Virtual addresses have 39 bits and physical ones 40. An address with other upper bits must fault
+and must not be cut to a valid one.
+
+* The load queue keeps all 64 bits, because a load that faults on port 1 runs again on port 0, which reports the exception.
+* A program counter has 40 bits. The target of a jump, `mepc`, `sepc`, `mtvec`, `stvec` and `dpc` keep an invalid address
+  invalid: it becomes another 40-bit address that has no translation and no memory (`pc_fit` in `lv_pkg.sv`). The fetch then faults.
+  `mepc` holds these 40 bits after that fault, not the 64 that software wrote.
+
+**Bus errors.** The specification leaves open how they are reported.
+
+| Access | Answer of the core |
+|--------|--------------------|
+| fetch, load, `lr`, uncached load, read of a page table | access fault with the address of the instruction or access |
+| atomic instruction | store access fault; the memory is not changed |
+| store to a line that cannot be read | the store is lost, without a report. It was committed before the miss |
+| write-back of a line, uncached store | the error response is ignored |
+
+No cache keeps a line that arrived with an error, so an instruction that is tried again asks the bus again.
+
+**Physical memory protection.** Every access is checked with its physical address, whether translation is on or not:
+fetches in F2, loads and stores in M3, and the reads of page tables, which count as reads of S mode.
+`lv_pmp.sv` compares all entries in parallel, and the first one that matches decides.
+
+* 16 entries can be written, set by `PMP_N` in `lv_pkg.sv` (1 to 64). The other registers of the 64 in the specification read as zero.
+* Regions are multiples of 4 KiB (TOR and NAPOT). NA4 does not exist, a write of it selects NAPOT. Only page numbers are
+  compared, because no access crosses a page; the prefetchers do not leave one either.
+* Locked entries also bind M mode and stay until reset. There is no Smepmp.
+* After reset all entries are off. S and U mode then have no access to memory at all, so firmware must open it. OpenSBI does.
+* The results are not kept in the TLBs. But a translation depends on the right to read its page table, so writing a PMP
+  register empties the TLBs. Like every CSR write it also restarts the instructions behind it.
+* A load that is refused is treated like a miss for its consumers, so data of a protected region never get into another instruction.
+* The check of a fetch is too late to stop a miss from taking a fill buffer. The buffer is given back in the next cycle,
+  before the request is on the bus (assertion `a_pmp` in `lv_frontend.sv`).
+
+**Debugging.** `lv_dbg.sv` holds the JTAG port and a debug module after the RISC-V External Debug Specification 1.0, for one hart.
+
+* The core halts between two instructions: on request (it uses the way of an interrupt through the reorder buffer), after one
+  instruction (single step), at an `ebreak` if `dcsr` says so for this privilege mode, or directly after a reset.
+* A halted core fetches from the debug module, at address 0x800. A command to read or write a register is a program of four
+  instructions there; `x8` is kept in a private CSR meanwhile. Integer, floating-point and control registers, 32 or 64 bits.
+* Memory is accessed by the four-word program buffer, with the caches and address checks of the core. With `abstractauto`
+  every read of the data register starts the next access.
+* An exception in debug mode ends the program and is reported as command error 3. It leaves `mepc`, `mcause` and `mtval` alone.
+* Counters stop in debug mode; `mtime` does not, it is outside of the core.
+* JTAG is sampled with the core clock. A system that stops this clock in WFI has to start it when `dbg_clk_req` rises, see
+  [interfaces.md](interfaces.md#other-ports).
+* In simulation Spike also follows the instructions in debug mode. Resets by the debugger and compressed instructions in the
+  program buffer are the exceptions.
 
 **FP result bus.** See [interfaces.md](interfaces.md#floating-point-unit). The result cycle
 is reserved at issue, so units with different latencies share one port without arbitration.
+
+**In-order issue (`OOO=0`).** Every issue queue offers its oldest entry, the memory queue also the next one if it is a load, and
+names the oldest entry that cannot go. `lv_core` takes an offer if nothing older has to wait and if it is among the `ISSUE`
+oldest ones. An instruction issued after a consumer of an unconfirmed load takes over that load as a dependence. If the load has no
+hit, both go back to their queues and start again in order. An assertion checks in every cycle that no instruction has been
+issued before an older one. This mode is meant for comparisons, see [benchmarks.md](benchmarks.md); no layout has been made with it.
 
 ## Rules that keep the clock fast
 
@@ -164,6 +257,8 @@ These are easy to break when changing the RTL:
   predicted branch.
 * At most one wakeup per cycle has a given tag (`a_wk1`), so matches are ORed, never prioritised.
 * The tails of the load and store queue follow a kill one cycle late. Nothing is dispatched that early (`a_lk`).
+* The load and store queues learn one cycle late how many of their entries have been committed (`lcn`, `scn`). A flush in
+  between spares these entries, and a `fence` waits for them. Performance: 0.2 % less CoreMark.
 * The choice of the integer queue uses the occupancy of the cycle before.
 * The leading-zero count of the FMA ends at a marker bit where the exponent does, so no comparison
   comes before the normalisation shift.
@@ -198,28 +293,58 @@ These are easy to break when changing the RTL:
 * Do not take bits directly from an element of an array of vectors if these do not start at bit 0
   (`mline[i][11:6]` with `logic [39:6] mline [4]`). Read the element into a wire first. Yosys 0.52 and
   0.62 connect wrong bits here, mostly without a warning. `syn/flow.py` refuses such code.
+* Do not use a signed value as an index. `WW'(1 << i)` keeps the sign, so with three bits it is negative from 4 on. Verilator
+  reads the bit that was meant, Yosys an undefined one. `syn/synth.sh` refuses such code.
 
-**Longest paths** of `lv_top` in the synthesis without wires, 1.565 ns in all:
+**Longest paths** of `lv_top` in the synthesis without wires, 1.582 ns in all:
 
 | Period needed | Path |
 |---------------|------|
-| 1.57 ns | last stage of the double-precision fused multiply-add: rounding, then forwarding to the operands of the next operation |
-| 1.56 ns | integer to floating point, first stage: absolute value, leading zeros, shift |
+| 1.56 to 1.58 ns | last stage of the double-precision fused multiply-add: rounding, then forwarding to the operands of the next operation |
+| 1.58 ns | number of committed instructions, added to `minstret` |
+| 1.58 ns | integer to floating point, first stage: absolute value, leading zeros, shift |
 | 1.53 to 1.55 ns | data of the BTB, the I-cache and the TLB into their registers. The memories start to read at the falling clock edge, 0.6 ns after the rising one (see [layout.md](layout.md)) |
-| 1.52 ns | first and third stage of the multiply-add units |
-| 1.50 to 1.52 ns | choice in the instruction queues, free list of the renaming, division |
+| 1.52 ns | physical address of a fetch through the memory protection into the instruction buffer |
+| 1.51 to 1.54 ns | first stage of the multiply-add units, choice in the instruction queues, free list of the renaming, eviction from the D-cache |
 
-About 2000 of the 82000 registers need more than 1.5 ns, spread over all units. A shorter period would need changes nearly
+The gate sizing is a random search. With five different seeds this netlist gets 1.582 to 1.617 ns; `minstret` is the slowest path in most
+of them. The version before `fence` also ordered CSR reads got 1.560 to 1.595 ns, and the one without memory protection 1.560 to 1.599 ns,
+with 1.6 % less area. Differences of this size between two versions of the RTL mean little.
+
+About 2700 of the 83000 registers need more than 1.5 ns, spread over all units. A shorter period would need changes nearly
 everywhere, and faster memories first.
 
 ## Limits
 
-* Two instructions per cycle are renamed and committed. The list search loops of CoreMark reach
-  that limit (six instructions in 3 cycles), so more load ports would not help them.
+* The issue width limits the list search loops of CoreMark: they reach two instructions per cycle (six
+  instructions in 3 cycles), so more load ports would not help them. `ISSUE=4` does.
 * One store starts per cycle, always on port 0.
 * Copies larger than the cache are limited by the four outstanding misses.
-* No PMP and no debug triggers. OpenSBI accepts this; M-mode protection is not available.
+* The debug module has no triggers (hardware breakpoints and watchpoints), no access to the bus while the core runs, and no
+  abstract command for memory.
+* Memory protection has regions of 4 KiB and more, and no Smepmp.
 * Misaligned loads and stores trap and are emulated by firmware or the kernel.
 * No second-level cache and no coherence with other bus masters: single core only,
   and DMA needs software cache maintenance, for which there are no instructions (no Zicbom).
 * A load that needs the data of the store directly before it takes about 10 cycles.
+* The counters cannot be stopped, `mcountinhibit` is always zero.
+
+## Size on an FPGA
+
+The core is not made for FPGAs, and there is no FPGA build. An estimate for `lv_core` with its memories, next to a Kintex UltraScale+ XCKU5P:
+
+| | LUTs | Registers |
+|---|---|---|
+| XCKU5P has | 216,960 | 433,920 |
+| `ISSUE=1` | 164,000 (75 %) | 55,000 (13 %) |
+| `ISSUE=2` | 245,000 (113 %) | 77,000 (18 %) |
+| `ISSUE=4` | 428,000 (197 %) | 116,000 (27 %) |
+
+The LUTs are those that the gates of the ASIC synthesis need when Yosys puts them into LUTs with six inputs (`abc -lut 6`). LUTs with
+one or two inputs are not counted, on the assumption that they fit in beside others. The core needs no DSP blocks, its multipliers
+are adder trees, and about 47 block RAMs (36 Kb) with 2 issues. The largest part is the operand and result multiplexers
+(`lv_aomux`, about a quarter).
+
+Yosys' own FPGA flow (`synth_xilinx`) needs far more: 183,000, 317,000 and more than 639,000 LUTs. It does not see that an index
+such as `bank * 36 + column * 4` into a packed array has few possible values, and builds a selector for every bit position. With 4
+issues the instruction buffer grows from 7,100 to 53,000 LUTs that way. Whether Vivado does better has not been tried.

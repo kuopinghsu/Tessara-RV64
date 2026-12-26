@@ -14,128 +14,136 @@
 // younger load that already consumed stale data marks it for replay, and a
 // one-bit predictor makes that load wait for older store addresses next time.
 // ============================================================================
-module lv_lsu import lv_pkg::*; (
-  input  logic                clk,
-  /* verilator lint_off SYNCASYNCNET */ // also read by assertions
-  input  logic                rst_n,
-  /* verilator lint_on SYNCASYNCNET */
-  input  logic [PAW-1:0]      dram_end,
-  input  kill_t               kill,
-  input  vmctx_t              dvm,
-  input  pmpe_t [PMP_N-1:0]   pmp,
-  // ---- dispatch
-  output logic                lq_rdy1, lq_rdy2, sq_rdy1, sq_rdy2,
-  output lqt_t [1:0]          dp_lq,
-  output sqt_t [1:0]          dp_sq,
-  output logic [1:0]          dp_dep,
-  input  logic [1:0]          dp_lqv, dp_sqv,      // allocate
-  input  logic                dp_ld0, dp_st0,      // slot 0 holds a load / store (early)
-  input  rob_t [1:0]          dp_rob,
-  input  fu_e  [1:0]          dp_fu,
-  input  logic [1:0][5:0]     dp_op,
-  input  logic [1:0]          dp_w,
-  input  logic [1:0]          dp_rdv, dp_rdfp,
-  input  logic [1:0][PRW-1:0] dp_pd,
-  input  ptag_t [1:0]         dp_dtag,             // store data source
-  input  logic [1:0]          dp_dwr,              // ... already in the register file
-  input  logic [1:0][8:0]     dp_hash,
-  // ---- issue slot arbitration
-  output logic                iq_stall,            // slot of port 0 used internally
-  output logic                iq_ldblock,          // no array slot for loads
-  input  logic                iq_ld,               // queue issues a load this cycle (any port)
-  // ---- operation entering M1
-  input  logic  [NLP-1:0]           ag_v,
-  input  memp_t [NLP-1:0]           ag,
-  input  rob_t  [NLP-1:0]           ag_rob,
-  input  logic  [NLP-1:0][63:0]     ag_base,
-  input  logic  [NLP-1:0][LDVW-1:0] ag_ldv,
-  // ---- store data read port
-  output ptag_t               std_tag,
-  input  logic [63:0]         std_data,
-  input  ptag_t [NWR-1:0]     wr_tag,              // registers being written
-  input  logic [NWR-1:0]      wr_v,
-  // ---- results
-  output wake_t [NLP-1:0]           wk,
-  output logic  [NLP-1:0]           cancel,
-  output logic  [NLP-1:0]           r3_v,          // M3 results for the bypass network (kills and misses ignored)
-  output logic  [NLP-1:0]           r3_ok,         // hit and not killed: may be written back
-  output logic  [NLP-1:0]           r3_fp,
-  output logic  [NLP-1:0][PRW-1:0]  r3_p,
-  output logic  [NLP-1:0][63:0]     r3_data,
-  output logic  [NLP-1:0]           cp_ld_v,
-  output rob_t  [NLP-1:0]           cp_ld_rob,
-  output logic                cp_st_v,
-  output rob_t                cp_st_rob,
-  output excrep_t             ex,
-  output logic                rp_v,
-  output rob_t                rp_rob,
-  // ---- commit
-  input  rob_t                rob_head,
-  input  logic                rob_head_v,
-  input  logic [1:0]          c_ld, c_st,
-  // ---- serialisation
-  input  logic                drain_req,
-  output logic                drained,
-  input  logic                clean_req,
-  output logic                clean_done,
-  input  logic                tlb_flush,
-  // ---- MMU
-  output logic                mm_req,
-  output logic [26:0]         mm_vpn,
-  output logic                mm_st,
-  input  logic                mm_ack,
-  input  logic                mm_done,
-  input  logic                mm_flt,
-  input  logic [4:0]          mm_cause,
-  input  logic                mm_fill,
-  input  tlbe_t               mm_ent,
-  input  logic                pt_req,
-  input  logic [PAW-1:0]      pt_pa,
-  output logic                pt_rsp,
-  output logic [63:0]         pt_data,
-  output logic                pt_err,
-  // ---- AXI: cache lines
-  output logic                ar_valid,
-  input  logic                ar_ready,
-  output logic [PAW-1:0]      ar_addr,
-  output logic [1:0]          ar_id,
-  input  logic                r_valid,
-  input  logic [1:0]          r_id,
-  input  logic [127:0]        r_data,
-  input  logic                r_err,
-  input  logic                r_last,
-  output logic                aw_valid,
-  input  logic                aw_ready,
-  output logic [PAW-1:0]      aw_addr,
-  output logic                aw_id,
-  output logic                w_valid,
-  input  logic                w_ready,
-  output logic [127:0]        w_data,
-  output logic                w_last,
-  input  logic                b_valid,
-  input  logic                b_id,
-  // ---- uncached accesses
-  output logic                uc_req,
-  output logic                uc_we,
-  output logic [PAW-1:0]      uc_addr,
-  output logic [1:0]          uc_size,
-  output logic [63:0]         uc_wdata,
-  output logic [7:0]          uc_wstrb,
-  input  logic                uc_ack,
-  input  logic                uc_rsp,
-  input  logic [63:0]         uc_rdata,
-  input  logic                uc_err,
-  output logic                ev_dcmiss,
-  // ---- committed cacheable stores (simulation)
-  output logic                tr_st_v,
-  output logic [PAW-1:0]      tr_st_pa,
-  output logic [7:0]          tr_st_mask,
-  output logic [63:0]         tr_st_data,
-  // ---- SRAM macros
-  output dc_tag_req_t [NLP-1:0] dc_tag_req,
-  input  dc_tag_rd_t  [NLP-1:0] dc_tag_rd,
-  output dc_dat_req_t [NLP-1:0] dc_dat_req,
-  input  dc_dat_rd_t  [NLP-1:0] dc_dat_rd
+module lv_lsu
+  import lv_pkg::*;
+(
+    input logic clk,
+    /* verilator lint_off SYNCASYNCNET */  // also read by assertions
+    input logic rst_n,
+    /* verilator lint_on SYNCASYNCNET */
+    input logic [PAW-1:0] dram_end,
+    input kill_t kill,
+    input vmctx_t dvm,
+    input pmpe_t [PMP_N-1:0] pmp,
+    // ---- dispatch
+    output logic [DW-1:0] lq_rdy,
+    sq_rdy,  // room for one, two ...
+    output lqt_t [DW-1:0] dp_lq,
+    output sqt_t [DW-1:0] dp_sq,
+    output logic [DW-1:0] dp_dep,
+    input logic [DW-1:0] dp_lqv,
+    dp_sqv,  // allocate
+    input logic [DW-1:0] dp_ld,
+    dp_st,  // slot holds a load / store (early)
+    input rob_t [DW-1:0] dp_rob,
+    input fu_e [DW-1:0] dp_fu,
+    input logic [DW-1:0][5:0] dp_op,
+    input logic [DW-1:0] dp_w,
+    input logic [DW-1:0] dp_rdv,
+    dp_rdfp,
+    input logic [DW-1:0][PRW-1:0] dp_pd,
+    input ptag_t [DW-1:0] dp_dtag,  // store data source
+    input logic [DW-1:0] dp_dwr,  // ... already in the register file
+    input logic [DW-1:0][8:0] dp_hash,
+    // ---- issue slot arbitration
+    output logic iq_stall,  // slot of port 0 used internally
+    output logic iq_ldblock,  // no array slot for loads
+    input logic iq_ld,  // queue issues a load this cycle (any port)
+    // ---- operation entering M1
+    input logic [NLP-1:0] ag_v,
+    input memp_t [NLP-1:0] ag,
+    input rob_t [NLP-1:0] ag_rob,
+    input logic [NLP-1:0][63:0] ag_base,
+    input logic [NLP-1:0][LDVW-1:0] ag_ldv,
+    // ---- store data read port
+    output ptag_t std_tag,
+    input logic [63:0] std_data,
+    input ptag_t [NWR-1:0] wr_tag,  // registers being written
+    input logic [NWR-1:0] wr_v,
+    // ---- results
+    output wake_t [NLP-1:0] wk,
+    output logic [NLP-1:0] cancel,
+    output logic [NLP-1:0] r3_v,  // M3 results for the bypass network (kills and misses ignored)
+    output logic [NLP-1:0] r3_ok,  // hit and not killed: may be written back
+    output logic [NLP-1:0] r3_fp,
+    output logic [NLP-1:0][PRW-1:0] r3_p,
+    output logic [NLP-1:0][63:0] r3_data,
+    output logic [NLP-1:0] cp_ld_v,
+    output rob_t [NLP-1:0] cp_ld_rob,
+    output logic cp_st_v,
+    output rob_t cp_st_rob,
+    output excrep_t ex,
+    output logic rp_v,
+    output rob_t rp_rob,
+    // ---- commit
+    input rob_t rob_head,
+    input logic rob_head_v,
+    input logic [DW-1:0] c_ld,
+    c_st,
+    // ---- serialisation
+    input logic drain_req,
+    output logic drained,
+    output logic fen_wait,  // a committed fence waits for older stores
+    input logic clean_req,
+    output logic clean_done,
+    input logic tlb_flush,
+    // ---- MMU
+    output logic mm_req,
+    output logic [26:0] mm_vpn,
+    output logic mm_st,
+    input logic mm_ack,
+    input logic mm_done,
+    input logic mm_flt,
+    input logic [4:0] mm_cause,
+    input logic mm_fill,
+    input tlbe_t mm_ent,
+    input logic pt_req,
+    input logic [PAW-1:0] pt_pa,
+    output logic pt_rsp,
+    output logic [63:0] pt_data,
+    output logic pt_err,
+    // ---- AXI: cache lines
+    output logic ar_valid,
+    input logic ar_ready,
+    output logic [PAW-1:0] ar_addr,
+    output logic [1:0] ar_id,
+    input logic r_valid,
+    input logic [1:0] r_id,
+    input logic [127:0] r_data,
+    input logic r_err,
+    input logic r_last,
+    output logic aw_valid,
+    input logic aw_ready,
+    output logic [PAW-1:0] aw_addr,
+    output logic aw_id,
+    output logic w_valid,
+    input logic w_ready,
+    output logic [127:0] w_data,
+    output logic w_last,
+    input logic b_valid,
+    input logic b_id,
+    // ---- uncached accesses
+    output logic uc_req,
+    output logic uc_we,
+    output logic [PAW-1:0] uc_addr,
+    output logic [1:0] uc_size,
+    output logic [63:0] uc_wdata,
+    output logic [7:0] uc_wstrb,
+    input logic uc_ack,
+    input logic uc_rsp,
+    input logic [63:0] uc_rdata,
+    input logic uc_err,
+    output logic ev_dcmiss,
+    // ---- committed cacheable stores (simulation)
+    output logic tr_st_v,
+    output logic [PAW-1:0] tr_st_pa,
+    output logic [7:0] tr_st_mask,
+    output logic [63:0] tr_st_data,
+    // ---- SRAM macros
+    output dc_tag_req_t [NLP-1:0] dc_tag_req,
+    input dc_tag_rd_t [NLP-1:0] dc_tag_rd,
+    output dc_dat_req_t [NLP-1:0] dc_dat_req,
+    input dc_dat_rd_t [NLP-1:0] dc_dat_rd
 );
   // ================================================================= helpers
   function automatic logic [7:0] bmask(input logic [1:0] sz, input logic [2:0] a);
@@ -161,18 +169,24 @@ module lv_lsu import lv_pkg::*; (
     for (int i = 0; i < LQ_N; i++) thml[i] = (LQ_W'(i) < x);
   endfunction
 
-  typedef enum logic [2:0] { K_LD, K_STA, K_PTW, K_AMO, K_INJ } kind_e;
+  typedef enum logic [2:0] {
+    K_LD,
+    K_STA,
+    K_PTW,
+    K_AMO,
+    K_INJ
+  } kind_e;
   typedef struct packed {
     logic            v;
     kind_e           k;
     rob_t            rob;
     logic [LQ_W-1:0] lq;
     sqt_t            sq;
-    logic [2:0]      op;          // funct3 style size/sign
-    logic            amo;         // K_STA on behalf of AMO/SC
-    logic            lr;          // K_STA on behalf of LR
-    logic            sc;          // K_INJ carrying an SC result
-    logic            rdv, rdfp;
+    logic [2:0]      op;            // funct3 style size/sign
+    logic            amo;           // K_STA on behalf of AMO/SC
+    logic            lr;            // K_STA on behalf of LR
+    logic            sc;            // K_INJ carrying an SC result
+    logic            rdv,    rdfp;
     logic [PRW-1:0]  pd;
     logic            dep;
     logic [63:0]     va;
@@ -182,98 +196,139 @@ module lv_lsu import lv_pkg::*; (
 
   // ============================================================== load queue
   typedef enum logic [3:0] {
-    LS_IDLE, LS_PIPE, LS_DONE, LS_TLB, LS_MSHR, LS_SQ, LS_STA, LS_MFULL, LS_RDY, LS_HEAD, LS_UC
+    LS_IDLE,
+    LS_PIPE,
+    LS_DONE,
+    LS_TLB,
+    LS_MSHR,
+    LS_SQ,
+    LS_STA,
+    LS_MFULL,
+    LS_RDY,
+    LS_HEAD,
+    LS_UC
   } ls_e;
-  logic [LQ_N-1:0]  lq_v, lq_exec, lq_fwv, lq_cov, lq_rdv, lq_fp, lq_dep;
-  ls_e              lq_st   [0:LQ_N-1];
-  rob_t             lq_rob  [0:LQ_N-1];
-  logic [2:0]       lq_op   [0:LQ_N-1];
-  logic [PRW-1:0]   lq_pd   [0:LQ_N-1];
-  sqt_t             lq_sq   [0:LQ_N-1];
-  sqt_t             lq_wsq  [0:LQ_N-1];           // store waited for
-  sqt_t             lq_fwt  [0:LQ_N-1];           // store forwarded from
-  logic [8:0]       lq_hash [0:LQ_N-1];
-  logic [VAW-1:0]   lq_va   [0:LQ_N-1];
-  logic [PAW-1:0]   lq_pa   [0:LQ_N-1];
-  logic [MSW-1:0]   lq_id   [0:LQ_N-1];
-  lqt_t             lhd, ltl;
+  logic [LQ_N-1:0] lq_v, lq_exec, lq_fwv, lq_cov, lq_rdv, lq_fp, lq_dep;
+  ls_e            lq_st  [0:LQ_N-1];
+  rob_t           lq_rob [0:LQ_N-1];
+  logic [    2:0] lq_op  [0:LQ_N-1];
+  logic [PRW-1:0] lq_pd  [0:LQ_N-1];
+  sqt_t           lq_sq  [0:LQ_N-1];
+  sqt_t           lq_wsq [0:LQ_N-1];  // store waited for
+  sqt_t           lq_fwt [0:LQ_N-1];  // store forwarded from
+  logic [    8:0] lq_hash[0:LQ_N-1];
+  logic [   63:0] lq_va  [0:LQ_N-1];  // all bits: a replay must see an invalid address again
+  logic [PAW-1:0] lq_pa  [0:LQ_N-1];
+  logic [MSW-1:0] lq_id  [0:LQ_N-1];
+  lqt_t lhd, ltl;
 
   // ============================================================= store queue
-  logic [SQ_N-1:0]  sq_v, sq_cm, sq_lo, sq_pok, sq_dok, sq_dwr, sq_unc, sq_amo, sq_lr, sq_fen, sq_tw, sq_tr, sq_rep, sq_perf,
-                    sq_wr;                       // wrap bit of the entry's sqt_t
-  rob_t             sq_rob  [0:SQ_N-1];
-  logic [4:0]       sq_aop  [0:SQ_N-1];
-  logic [1:0]       sq_sz   [0:SQ_N-1];
-  logic [SQ_N-1:0]  sq_rdv;
-  logic [PRW-1:0]   sq_pd   [0:SQ_N-1];
-  ptag_t            sq_dtag [0:SQ_N-1];
-  logic [VAW-1:0]   sq_va   [0:SQ_N-1];
-  logic [7:0]       sq_msk  [0:SQ_N-1];
-  logic [PAW-1:12]  sq_pa   [0:SQ_N-1];
-  logic [63:0]      sq_dat  [0:SQ_N-1];
-  sqt_t             shd, scm, stl;
-  logic [SQ_W-1:0]  sh;
+  logic [SQ_N-1:0]
+      sq_v,
+      sq_cm,
+      sq_lo,
+      sq_pok,
+      sq_dok,
+      sq_dwr,
+      sq_unc,
+      sq_amo,
+      sq_lr,
+      sq_fen,
+      sq_tw,
+      sq_tr,
+      sq_rep,
+      sq_perf,
+      sq_wr;  // wrap bit of the entry's sqt_t
+  rob_t             sq_rob [0:SQ_N-1];
+  logic  [     4:0] sq_aop [0:SQ_N-1];
+  logic  [     1:0] sq_sz  [0:SQ_N-1];
+  logic  [SQ_N-1:0] sq_rdv;
+  logic  [ PRW-1:0] sq_pd  [0:SQ_N-1];
+  ptag_t            sq_dtag[0:SQ_N-1];
+  logic  [ VAW-1:0] sq_va  [0:SQ_N-1];
+  logic  [     7:0] sq_msk [0:SQ_N-1];
+  logic  [PAW-1:12] sq_pa  [0:SQ_N-1];
+  logic  [    63:0] sq_dat [0:SQ_N-1];
+  sqt_t shd, scm, stl;
+  logic [SQ_W-1:0] sh;
   assign sh = shd[SQ_W-1:0];
 
-  logic [LQ_W:0]    lcnt;
-  logic [SQ_W:0]    scnt;
+  logic [LQ_W:0] lcnt;
+  logic [SQ_W:0] scnt;
   assign lcnt = ltl - lhd;
   assign scnt = stl - shd;
   // Registered: entries allocated in this cycle count, entries freed in it do not.
   // The late allocation strobes only select between prepared comparisons.
-  always_ff @(posedge clk or negedge rst_n)
-    if (!rst_n) begin lq_rdy1 <= 1'b1; lq_rdy2 <= 1'b1; sq_rdy1 <= 1'b1; sq_rdy2 <= 1'b1; end
-    else begin
-      case (dp_lqv)
-        2'b00:   begin lq_rdy1 <= lcnt <= (LQ_W+1)'(LQ_N-1); lq_rdy2 <= lcnt <= (LQ_W+1)'(LQ_N-2); end
-        2'b11:   begin lq_rdy1 <= lcnt <= (LQ_W+1)'(LQ_N-3); lq_rdy2 <= lcnt <= (LQ_W+1)'(LQ_N-4); end
-        default: begin lq_rdy1 <= lcnt <= (LQ_W+1)'(LQ_N-2); lq_rdy2 <= lcnt <= (LQ_W+1)'(LQ_N-3); end
-      endcase
-      case (dp_sqv)
-        2'b00:   begin sq_rdy1 <= scnt <= (SQ_W+1)'(SQ_N-1); sq_rdy2 <= scnt <= (SQ_W+1)'(SQ_N-2); end
-        2'b11:   begin sq_rdy1 <= scnt <= (SQ_W+1)'(SQ_N-3); sq_rdy2 <= scnt <= (SQ_W+1)'(SQ_N-4); end
-        default: begin sq_rdy1 <= scnt <= (SQ_W+1)'(SQ_N-2); sq_rdy2 <= scnt <= (SQ_W+1)'(SQ_N-3); end
-      endcase
+  logic [DW:0] ldn, sdn;  // allocated in this cycle, one-hot
+  always_comb
+    for (int k = 0; k <= DW; k++) begin
+      ldn[k] = $countones(dp_lqv) == k;
+      sdn[k] = $countones(dp_sqv) == k;
     end
-  // slot 1 never goes without slot 0, so the early "is a load/store" is enough
-  assign dp_lq[0] = ltl;
-  assign dp_lq[1] = ltl + (LQ_W+1)'(dp_ld0);
-  assign dp_sq[0] = stl;
-  assign dp_sq[1] = stl + (SQ_W+1)'(dp_st0);
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) begin
+      lq_rdy <= '1;
+      sq_rdy <= '1;
+    end else
+      for (int n = 0; n < DW; n++) begin
+        logic x, y;
+        x = 1'b0;
+        y = 1'b0;
+        for (int k = 0; k <= DW; k++) begin
+          x |= ldn[k] & (lcnt <= (LQ_W + 1)'(LQ_N - 1 - n - k));
+          y |= sdn[k] & (scnt <= (SQ_W + 1)'(SQ_N - 1 - n - k));
+        end
+        lq_rdy[n] <= x;
+        sq_rdy[n] <= y;
+      end
+  // a slot never goes without those before it, so the early "is a load/store" is enough
+  always_comb begin
+    lqt_t x;
+    sqt_t y;
+    x = ltl;
+    y = stl;
+    for (int s = 0; s < DW; s++) begin
+      dp_lq[s] = x;
+      dp_sq[s] = y;
+      x = x + (LQ_W + 1)'(dp_ld[s]);
+      y = y + (SQ_W + 1)'(dp_st[s]);
+    end
+  end
 
   // =========================================================== pipe registers
-  mop_t           m1b, p0;                      // internal operations on their way to M1
+  mop_t m1b, p0;  // internal operations on their way to M1
   mop_t [NLP-1:0] m1, m2, m3, m4;
   logic [NLP-1:0] m1_alive;
 
   // ------------------------------------------------ cache instance interface
-  logic               arr_gnt, arr_urgent, arr_urg_n, mq_v, mq_full, enq_v, enq_rdy, wb_empty, wb_drain;
-  logic [NLP-1:0]     dc_m3_hit, dc_m3_err;
-  logic [NLP-1:0][63:0] dc_m3_data;
-  logic [63:0]        enq_data;
-  logic [MSW-1:0]     mq_id;
-  logic [NMSHR-1:0]   ms_v;
-  logic [NMSHR-1:0][3:0] ms_beat;
-  logic [PAW-1:3]     enq_pa;
-  logic [7:0]         enq_mask;
+  logic arr_gnt, arr_urgent, arr_urg_n, mq_v, mq_full, enq_v, enq_rdy, wb_empty, wb_drain;
+  logic [NLP-1:0] dc_m3_hit, dc_m3_err;
+  logic [  NLP-1:0][63:0] dc_m3_data;
+  logic [     63:0]       enq_data;
+  logic [  MSW-1:0]       mq_id;
+  logic [NMSHR-1:0]       ms_v;
+  logic [NMSHR-1:0][ 3:0] ms_beat;
+  logic [  PAW-1:3]       enq_pa;
+  logic [      7:0]       enq_mask;
 
   // ==================================================== issue slot arbitration
   // candidates: AMO engine, page walk, TLB-missed stores, load replays, inject
-  logic  am_req, pt_go, sr_v, rp_ok, inj_req, inj_gnt, am_gnt, pt_gnt, sr_gnt, rpl_gnt;
-  mop_t  am_op, pt_op, sr_op, rpl_op, inj_op, is_op;
-  logic  rpl_v;
-  logic  arr_used;
+  logic am_req, pt_go, sr_v, rp_ok, inj_req, inj_gnt, am_gnt, pt_gnt, sr_gnt, rpl_gnt;
+  mop_t am_op, pt_op, sr_op, rpl_op, inj_op, is_op;
+  logic rpl_v;
+  logic arr_used;
   // The winner is chosen in the cycle before its slot and registered, so the
   // issue queue sees a stall and a load block that come from flip-flops.
-  mop_t  q_op;
-  logic  q_slot, q_arr;
+  mop_t q_op;
+  logic q_slot, q_arr;
   // The late arr_urg_n only decides whether the first in line may go, not who is first.
   // After 15 replays in a row the issue queue gets a slot: a store that the replayed
   // loads wait for may still be in it.
-  logic  s_am, s_pt, s_inj, s_sr, s_rpl;
+  logic s_am, s_pt, s_inj, s_sr, s_rpl;
   logic [3:0] rpl_n;
   always_ff @(posedge clk or negedge rst_n)
-    if (!rst_n) rpl_n <= '0; else rpl_n <= rpl_gnt ? rpl_n + 1'b1 : '0;
+    if (!rst_n) rpl_n <= '0;
+    else rpl_n <= rpl_gnt ? rpl_n + 1'b1 : '0;
   assign s_am    = am_req;
   assign s_pt    = pt_go   & ~am_req;
   assign s_inj   = inj_req & ~am_req & ~pt_go;
@@ -289,8 +344,9 @@ module lv_lsu import lv_pkg::*; (
   assign arr_used   = q_arr | iq_ld;
   assign arr_gnt    = ~arr_used;
   always_comb begin
-    is_op = ({$bits(mop_t){s_am}} & am_op) | ({$bits(mop_t){s_pt}} & pt_op) | ({$bits(mop_t){s_inj}} & inj_op)
-          | ({$bits(mop_t){s_sr}} & sr_op) | ({$bits(mop_t){s_rpl}} & rpl_op);
+    is_op = ({$bits(mop_t) {s_am}} & am_op) | ({$bits(mop_t) {s_pt}} & pt_op) |
+        ({$bits(mop_t) {s_inj}} & inj_op) | ({$bits(mop_t) {s_sr}} & sr_op) |
+        ({$bits(mop_t) {s_rpl}} & rpl_op);
     is_op.v = am_gnt | pt_gnt | inj_gnt | sr_gnt | rpl_gnt;
     if (is_killed(kill, is_op.rob) && (is_op.k == K_LD || is_op.k == K_STA)) is_op.v = 1'b0;
   end
@@ -301,17 +357,24 @@ module lv_lsu import lv_pkg::*; (
   endfunction
 
   always_ff @(posedge clk or negedge rst_n)
-    if (!rst_n) begin q_op <= '0; q_slot <= 1'b0; q_arr <= 1'b0; p0 <= '0; m1b <= '0; end
-    else begin
-      q_op   <= is_op;
+    if (!rst_n) begin
+      q_op <= '0;
+      q_slot <= 1'b0;
+      q_arr <= 1'b0;
+      p0 <= '0;
+      m1b <= '0;
+    end else begin
+      q_op <= is_op;
       q_slot <= am_gnt | pt_gnt | inj_gnt | sr_gnt | rpl_gnt;
-      q_arr  <= am_gnt | pt_gnt | rpl_gnt;
-      p0  <= q_op; if (dead(kill, q_op)) p0.v <= 1'b0;
-      m1b <= p0;   if (dead(kill, p0)) m1b.v <= 1'b0;
+      q_arr <= am_gnt | pt_gnt | rpl_gnt;
+      p0 <= q_op;
+      if (dead(kill, q_op)) p0.v <= 1'b0;
+      m1b <= p0;
+      if (dead(kill, p0)) m1b.v <= 1'b0;
     end
 
   // ======================================================================= M1
-  logic [NLP-1:0] m1_cn, m1_isld;               // base register is being cancelled
+  logic [NLP-1:0] m1_cn, m1_isld;  // base register is being cancelled
   always_comb
     for (int p = 0; p < NLP; p++) begin
       m1[p] = (p == 0) ? m1b : '0;
@@ -323,7 +386,9 @@ module lv_lsu import lv_pkg::*; (
         m1[p].lq   = ag[p].lq[LQ_W-1:0];
         m1[p].sq   = ag[p].sq;
         m1[p].op   = ag[p].op[2:0];
-        m1[p].rdv  = ag[p].rd_v; m1[p].rdfp = ag[p].rd_fp; m1[p].pd = ag[p].pd;
+        m1[p].rdv  = ag[p].rd_v;
+        m1[p].rdfp = ag[p].rd_fp;
+        m1[p].pd   = ag[p].pd;
         m1[p].dep  = ag[p].dep;
         m1[p].va   = ag_base[p] + {{52{ag[p].imm[11]}}, ag[p].imm};
         if (p == 0 && ag[p].fu != FU_LD) m1[p].k = K_STA;
@@ -333,30 +398,50 @@ module lv_lsu import lv_pkg::*; (
           m1[p].lr  = (ag[p].op[4:0] == AMO_LR);
         end
       end
-      m1_cn[p]    = ag_v[p] & ldv_hit(ag_ldv[p], cancel);
+      m1_cn[p] = ag_v[p] & ldv_hit(ag_ldv[p], cancel);
       m1_alive[p] = m1[p].v & ~dead(kill, m1[p]) & ~m1_cn[p];
-      m1_isld[p]  = (m1[p].k == K_LD) | (m1[p].k == K_AMO) | (m1[p].k == K_INJ);
-      wk[p]       = '{v: m1[p].v & ~m1_cn[p] & m1_isld[p] & m1[p].rdv, tag: {m1[p].rdfp, m1[p].pd}, ldv: ldv_new(p)};
+      m1_isld[p] = (m1[p].k == K_LD) | (m1[p].k == K_AMO) | (m1[p].k == K_INJ);
+      wk[p] = '{
+          v: m1[p].v & ~m1_cn[p] & m1_isld[p] & m1[p].rdv,
+          tag: {m1[p].rdfp, m1[p].pd},
+          ldv: ldv_new(p)
+      };
     end
 
   // ======================================================================= M2
   // Every change of the translation context flushes the pipeline, so one more register is not
   // visible to the instructions after it.
   vmctx_t vc;
-  always_ff @(posedge clk or negedge rst_n) if (!rst_n) vc <= '0; else vc <= dvm;
-  logic [NLP-1:0]       dt_hit, m2_xl, m2_nc, m2_mis, m2_frh, m2_wr;
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) vc <= '0;
+    else vc <= dvm;
+  logic [NLP-1:0] dt_hit, m2_xl, m2_nc, m2_mis, m2_frh, m2_wr;
   logic [NLP-1:0][27:0] dt_ppn;
   logic [NLP-1:0]       dt_v;
   logic [NLP-1:0][26:0] dt_vpn;
-  logic [NLP-1:0][1:0]  dt_acc;
-  logic        fr_v, fr_st;
+  logic [NLP-1:0][ 1:0] dt_acc;
+  logic fr_v, fr_st;
   logic [26:0] fr_vpn;
-  logic [4:0]  fr_cause;
-  lv_tlb #(.N(DTLB_N), .NP(NLP)) u_dtlb (
-    .clk, .rst_n, .flush(tlb_flush),
-    .lk_v(dt_v), .lk_vpn(dt_vpn), .lk_acc(dt_acc),
-    .lk_prv(vc.prv), .lk_sum(vc.sum), .lk_mxr(vc.mxr), .lk_asid(vc.asid),
-    .lk_hit(dt_hit), .lk_ppn(dt_ppn), .fill_v(mm_fill), .fill(mm_ent));
+  logic [ 4:0] fr_cause;
+  lv_tlb #(
+      .N (DTLB_N),
+      .NP(NLP)
+  ) u_dtlb (
+      .clk,
+      .rst_n,
+      .flush  (tlb_flush),
+      .lk_v   (dt_v),
+      .lk_vpn (dt_vpn),
+      .lk_acc (dt_acc),
+      .lk_prv (vc.prv),
+      .lk_sum (vc.sum),
+      .lk_mxr (vc.mxr),
+      .lk_asid(vc.asid),
+      .lk_hit (dt_hit),
+      .lk_ppn (dt_ppn),
+      .fill_v (mm_fill),
+      .fill   (mm_ent)
+  );
   always_comb
     for (int p = 0; p < NLP; p++) begin
       m2_wr[p]  = (m2[p].k == K_STA) & ~m2[p].lr;
@@ -370,16 +455,17 @@ module lv_lsu import lv_pkg::*; (
     end
 
   // store queue search
-  logic [NLP-1:0]            sf_v, sf_blk, sf_cov, sf_unk;
-  logic [NLP-1:0][SQ_W-1:0]  sf_ix;
-  logic [NLP-1:0][SQ_N-1:0]  sf_oh, m2_tt;     // the match, one-hot; entries below the index of this operation
+  logic [NLP-1:0] sf_v, sf_blk, sf_cov, sf_unk;
+  logic [NLP-1:0][SQ_W-1:0] sf_ix;
+  logic [NLP-1:0][SQ_N-1:0]
+      sf_oh, m2_tt;  // the match, one-hot; entries below the index of this operation
   always_ff @(posedge clk) for (int p = 0; p < NLP; p++) m2_tt[p] <= thm(m1[p].sq[SQ_W-1:0]);
   always_comb
     for (int p = 0; p < NLP; p++) begin
       logic [SQ_N-1:0] tt, c_old, c_hit, c_blk, c_unk, c_any, c_lo, c_cov, o_lo, o_hi;
-      logic [7:0]      msk;
+      logic [7:0] msk;
       msk = bmask(m2[p].op[1:0], m2[p].va[2:0]);
-      tt = m2_tt[p];
+      tt  = m2_tt[p];
       // older entries: below on the same lap, not below on the lap before (none is further away)
       for (int i = 0; i < SQ_N; i++) c_old[i] = tt[i] ^ sq_wr[i] ^ m2[p].sq[SQ_W];
       if (m2[p].k == K_PTW) c_old = sq_cm;
@@ -389,16 +475,20 @@ module lv_lsu import lv_pkg::*; (
                    (sq_va[i][11:3] == m2[p].va[11:3]) & (|(sq_msk[i] & msk));
         c_unk[i] = sq_v[i] & c_old[i] & ~sq_amo[i] & ~sq_fen[i] & ~sq_lo[i];
       end
-      c_any     = c_blk | c_hit;
-      c_lo      = c_any & tt;                 // younger part of a wrapped window
-      sf_v[p]   = |c_any;
+      c_any   = c_blk | c_hit;
+      c_lo    = c_any & tt;  // younger part of a wrapped window
+      sf_v[p] = |c_any;
       for (int i = 0; i < SQ_N; i++) begin
         c_cov[i] = ((msk & ~sq_msk[i]) == 8'd0);
-        o_lo[i]  = c_lo[i]; o_hi[i] = c_any[i];
-        for (int j = i+1; j < SQ_N; j++) begin o_lo[i] &= ~c_lo[j]; o_hi[i] &= ~c_any[j]; end
+        o_lo[i]  = c_lo[i];
+        o_hi[i]  = c_any[i];
+        for (int j = i + 1; j < SQ_N; j++) begin
+          o_lo[i] &= ~c_lo[j];
+          o_hi[i] &= ~c_any[j];
+        end
       end
-      sf_oh[p]  = (|c_lo) ? o_lo : o_hi;
-      sf_ix[p]  = '0;
+      sf_oh[p] = (|c_lo) ? o_lo : o_hi;
+      sf_ix[p] = '0;
       for (int i = 0; i < SQ_N; i++) sf_ix[p] |= {SQ_W{sf_oh[p][i]}} & SQ_W'(i);
       sf_blk[p] = |(sf_oh[p] & c_blk);
       sf_cov[p] = |(sf_oh[p] & c_cov);
@@ -406,29 +496,48 @@ module lv_lsu import lv_pkg::*; (
     end
 
   // ================================================================= M2 -> M3
-  logic [NLP-1:0]            m3_tm, m3_xc, m3_sfv, m3_sfb, m3_sfc, m3_unk;
-  logic [NLP-1:0][4:0]       m3_cause;
-  logic [NLP-1:0][PAW-1:0]   m2_pa, m3_pa;
-  logic [NLP-1:0][SQ_N-1:0]  m3_sfo;
-  logic [NLP-1:0]            m3_sfd;           // load data come from the store queue
-  sqt_t [NLP-1:0]            m3_sft;
+  logic [NLP-1:0] m3_tm, m3_xc, m3_sfv, m3_sfb, m3_sfc, m3_unk;
+  logic [NLP-1:0][4:0] m3_cause;
+  logic [NLP-1:0][PAW-1:0] m2_pa, m3_pa;
+  logic [NLP-1:0][SQ_N-1:0] m3_sfo;
+  logic [NLP-1:0]           m3_sfd;  // load data come from the store queue
+  sqt_t [NLP-1:0]           m3_sft;
   always_comb
-    for (int p = 0; p < NLP; p++) m2_pa[p] = m2_xl[p] ? {dt_ppn[p], m2[p].va[11:0]} : m2[p].va[PAW-1:0];
+    for (int p = 0; p < NLP; p++)
+      m2_pa[p] = m2_xl[p] ? {dt_ppn[p], m2[p].va[11:0]} : m2[p].va[PAW-1:0];
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      m2 <= '0; m3 <= '0; m3_tm <= '0; m3_xc <= '0; m3_sfv <= '0; m3_sfb <= '0; m3_sfc <= '0; m3_unk <= '0;
-      m3_cause <= '0; m3_pa <= '0; m3_sfo <= '0; m3_sfd <= '0; m3_sft <= '0;
+      m2 <= '0;
+      m3 <= '0;
+      m3_tm <= '0;
+      m3_xc <= '0;
+      m3_sfv <= '0;
+      m3_sfb <= '0;
+      m3_sfc <= '0;
+      m3_unk <= '0;
+      m3_cause <= '0;
+      m3_pa <= '0;
+      m3_sfo <= '0;
+      m3_sfd <= '0;
+      m3_sft <= '0;
     end else begin
-      m2 <= m1; m3 <= m2;
-      m3_pa  <= m2_pa;
-      m3_sfv <= sf_v; m3_sfb <= sf_blk; m3_sfc <= sf_cov; m3_sfo <= sf_oh; m3_unk <= sf_unk;
+      m2 <= m1;
+      m3 <= m2;
+      m3_pa <= m2_pa;
+      m3_sfv <= sf_v;
+      m3_sfb <= sf_blk;
+      m3_sfc <= sf_cov;
+      m3_sfo <= sf_oh;
+      m3_unk <= sf_unk;
       for (int p = 0; p < NLP; p++) begin
-        m2[p].v   <= m1_alive[p];
-        m3[p].v   <= m2[p].v & ~dead(kill, m2[p]);
-        m3_tm[p]  <= m2_xl[p] & ~dt_hit[p] & ~m2_nc[p] & ~m2_mis[p] & ~m2_frh[p];
+        m2[p].v <= m1_alive[p];
+        m3[p].v <= m2[p].v & ~dead(kill, m2[p]);
+        m3_tm[p] <= m2_xl[p] & ~dt_hit[p] & ~m2_nc[p] & ~m2_mis[p] & ~m2_frh[p];
         m3_xc[p]  <= (m2[p].k == K_LD || m2[p].k == K_STA) & (m2_mis[p] | m2_nc[p] | (m2_xl[p] & ~dt_hit[p] & m2_frh[p]));
-        if (m2_wr[p]) m3_cause[p] <= m2_mis[p] ? EXC_SADDR : m2_nc[p] ? (m2_xl[p] ? EXC_SPAGE : EXC_SACCESS) : fr_cause;
-        else          m3_cause[p] <= m2_mis[p] ? EXC_LADDR : m2_nc[p] ? (m2_xl[p] ? EXC_LPAGE : EXC_LACCESS) : fr_cause;
+        if (m2_wr[p])
+          m3_cause[p] <= m2_mis[p] ? EXC_SADDR : m2_nc[p] ? (m2_xl[p] ? EXC_SPAGE : EXC_SACCESS) : fr_cause;
+        else
+          m3_cause[p] <= m2_mis[p] ? EXC_LADDR : m2_nc[p] ? (m2_xl[p] ? EXC_LPAGE : EXC_LACCESS) : fr_cause;
         m3_sfd[p] <= sf_v[p] & (m2[p].k == K_LD);
         m3_sft[p] <= {|(sf_oh[p] & sq_wr), sf_ix[p]};
       end
@@ -436,28 +545,36 @@ module lv_lsu import lv_pkg::*; (
   end
 
   // ======================================================================= M3
-  logic [NLP-1:0]       m3_pgm;                // the matching store is known to go to another page
-  logic [NLP-1:0]       m3_ca, m3_io, m3_fwd, m3_cfl, m3_ok, m3_dep, m3_pmx, m3_alive;
+  logic [NLP-1:0] m3_pgm;  // the matching store is known to go to another page
+  logic [NLP-1:0] m3_ca, m3_io, m3_fwd, m3_cfl, m3_ok, m3_dep, m3_pmx, m3_alive;
   logic [NLP-1:0][63:0] m3_dw, m3_res;
   // Physical memory protection.  Page table reads count as reads of supervisor mode, whatever the mode is by now.
   // A load that is not allowed counts as a miss, so nothing ever works with its data.
-  logic [NLP-1:0]       m3_deny, m3_st;
+  logic [NLP-1:0] m3_deny, m3_st;
   for (genvar p = 0; p < NLP; p++) begin : g_pmp
     assign m3_st[p] = (m3[p].k == K_STA) & ~m3[p].lr;
-    lv_pmp u_pmp (.pmp, .ppn(m3_pa[p][PAW-1:12]), .m((vc.prv == PRV_M) & (m3[p].k != K_PTW)),
-      .x(1'b0), .r(~m3_st[p]), .w(m3_st[p]), .deny(m3_deny[p]));
+    lv_pmp u_pmp (
+        .pmp,
+        .ppn (m3_pa[p][PAW-1:12]),
+        .m   ((vc.prv == PRV_M) & (m3[p].k != K_PTW)),
+        .x   (1'b0),
+        .r   (~m3_st[p]),
+        .w   (m3_st[p]),
+        .deny(m3_deny[p])
+    );
   end
   always_comb
     for (int p = 0; p < NLP; p++) begin
-      logic [63:0]     fw_d, sh64;
+      logic [63:0] fw_d, sh64;
       logic [PAW-1:12] fw_pa;
       m3_ca[p]    = pa_cacheable(m3_pa[p], dram_end);
       m3_io[p]    = pa_io(m3_pa[p]);
       m3_alive[p] = m3[p].v & ~dead(kill, m3[p]);
-      fw_pa = '0; fw_d = '0;
+      fw_pa = '0;
+      fw_d = '0;
       for (int i = 0; i < SQ_N; i++) begin
-        fw_pa |= {(PAW-12){m3_sfo[p][i]}} & sq_pa[i];
-        fw_d  |= {64{m3_sfo[p][i]}} & sq_dat[i];
+        fw_pa |= {(PAW - 12) {m3_sfo[p][i]}} & sq_pa[i];
+        fw_d |= {64{m3_sfo[p][i]}} & sq_dat[i];
       end
       m3_fwd[p] = m3_sfd[p] & ~m3_sfb[p] & m3_sfc[p] & (|(m3_sfo[p] & sq_dok & sq_pok & ~sq_unc)) & (fw_pa == m3_pa[p][PAW-1:12]);
       m3_pgm[p] = (|(m3_sfo[p] & sq_pok)) & (fw_pa != m3_pa[p][PAW-1:12]);
@@ -465,10 +582,12 @@ module lv_lsu import lv_pkg::*; (
       m3_dep[p] = m3[p].dep & m3_unk[p];
       m3_pmx[p] = (m3[p].k == K_LD || m3[p].k == K_STA) & (m3_deny[p] | (~m3_ca[p] & (~m3_io[p] | m3[p].amo | m3[p].lr)));
       case (m3[p].k)
-        K_LD:    m3_ok[p] = ~m3_xc[p] & ~m3_tm[p] & m3_ca[p] & ~m3_deny[p] & ~m3_cfl[p] & ~m3_dep[p] & (m3_fwd[p] | (dc_m3_hit[p] & ~dc_m3_err[p]));
-        K_AMO:   m3_ok[p] = dc_m3_hit[p];
-        K_PTW:   m3_ok[p] = (dc_m3_hit[p] & ~m3_sfv[p]) | m3_deny[p];      // answered with an error (m4_err)
-        K_INJ:   m3_ok[p] = ~m3[p].injerr;
+        K_LD:
+        m3_ok[p] = ~m3_xc[p] & ~m3_tm[p] & m3_ca[p] & ~m3_deny[p] & ~m3_cfl[p] & ~m3_dep[p] & (m3_fwd[p] | (dc_m3_hit[p] & ~dc_m3_err[p]));
+        K_AMO: m3_ok[p] = dc_m3_hit[p] & ~dc_m3_err[p];
+        K_PTW:
+        m3_ok[p] = (dc_m3_hit[p] & ~m3_sfv[p]) | m3_deny[p];  // answered with an error (m4_err)
+        K_INJ: m3_ok[p] = ~m3[p].injerr;
         default: m3_ok[p] = 1'b0;
       endcase
       m3_dw[p] = (m3[p].k == K_INJ) ? m3[p].inj : m3_sfd[p] ? fw_d : dc_m3_data[p];   // no cache data if a store matches
@@ -483,53 +602,64 @@ module lv_lsu import lv_pkg::*; (
         default: m3_res[p] = sh64;
       endcase
       r3_v[p]    = m3[p].v & m3[p].rdv & (m3[p].k != K_PTW);     // hit or not: after a miss the readers are cancelled
-      r3_fp[p]   = m3[p].rdfp;
-      r3_p[p]    = m3[p].pd;
+      r3_fp[p] = m3[p].rdfp;
+      r3_p[p] = m3[p].pd;
       r3_data[p] = m3_res[p];
     end
 
   assign r3_ok = m3_alive & m3_ok;
 
   // ======================================================================= M4
-  logic [NLP-1:0]          m4_ok, m4_xc, m4_tm, m4_io, m4_cfl, m4_dep, m4_miss, m4_fwd, m4_cov, m4_alive;
-  logic [4:0]              m4_cause;            // port 0
+  logic [NLP-1:0] m4_ok, m4_xc, m4_tm, m4_io, m4_cfl, m4_dep, m4_miss, m4_fwd, m4_cov, m4_alive;
+  logic [    4:0]          m4_cause;  // port 0
   logic [NLP-1:0][PAW-1:0] m4_pa;
   sqt_t [NLP-1:0]          m4_sft;
-  logic [63:0]             m4_dw;               // port 0
+  logic [   63:0]          m4_dw;  // port 0
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      m4 <= '0; {m4_ok, m4_xc, m4_tm, m4_io, m4_cfl, m4_dep, m4_miss, m4_fwd, m4_cov} <= '0;
-      m4_cause <= '0; m4_pa <= '0; m4_sft <= '0; m4_dw <= '0; cancel <= '0;
+      m4 <= '0;
+      {m4_ok, m4_xc, m4_tm, m4_io, m4_cfl, m4_dep, m4_miss, m4_fwd, m4_cov} <= '0;
+      m4_cause <= '0;
+      m4_pa <= '0;
+      m4_sft <= '0;
+      m4_dw <= '0;
+      cancel <= '0;
     end else begin
-      m4      <= m3;
-      m4_ok   <= m3_ok;
-      m4_pa   <= m3_pa;
-      m4_dw   <= m3_dw[0];
-      m4_sft  <= m3_sft;
-      m4_fwd  <= m3_fwd;
-      m4_cov  <= m3_sfc & ~m3_sfb & ~m3_pgm;   // worth another try as soon as the store has its data
-      m4_xc   <= '0; m4_tm <= '0; m4_io <= '0; m4_cfl <= '0; m4_dep <= '0; m4_miss <= '0;
-      m4_cause <= m3_xc[0] ? m3_cause[0] : (m3_pmx[0] & m3[0].k == K_STA & ~m3[0].lr) ? EXC_SACCESS : EXC_LACCESS;
+      m4 <= m3;
+      m4_ok <= m3_ok;
+      m4_pa <= m3_pa;
+      m4_dw <= m3_dw[0];
+      m4_sft <= m3_sft;
+      m4_fwd <= m3_fwd;
+      m4_cov <= m3_sfc & ~m3_sfb & ~m3_pgm;  // worth another try as soon as the store has its data
+      m4_xc <= '0;
+      m4_tm <= '0;
+      m4_io <= '0;
+      m4_cfl <= '0;
+      m4_dep <= '0;
+      m4_miss <= '0;
+      m4_cause <= m3_xc[0] ? m3_cause[0] : ((m3_pmx[0] & m3[0].k == K_STA & ~m3[0].lr) | (m3[0].k == K_AMO & ~m3[0].lr)) ? EXC_SACCESS : EXC_LACCESS;
       for (int p = 0; p < NLP; p++) begin
-        m4[p].v   <= m3_alive[p];
+        m4[p].v <= m3_alive[p];
         cancel[p] <= m3[p].v & m3[p].rdv & ~m3_ok[p] & (m3[p].k == K_LD || m3[p].k == K_AMO || m3[p].k == K_INJ);
-        if (m3_xc[p])       m4_xc[p] <= 1'b1;
-        else if (m3_tm[p])  m4_tm[p] <= 1'b1;
+        if (m3_xc[p]) m4_xc[p] <= 1'b1;
+        else if (m3_tm[p]) m4_tm[p] <= 1'b1;
         else if (m3_pmx[p]) m4_xc[p] <= 1'b1;
         else if (m3[p].k == K_INJ) m4_xc[p] <= m3[p].injerr;
         else if (m3[p].k == K_LD && m3_io[p]) m4_io[p] <= 1'b1;
         else if ((m3[p].k == K_LD || m3[p].k == K_PTW) && m3_cfl[p]) m4_cfl[p] <= 1'b1;
         else if (m3[p].k == K_LD && m3_dep[p]) m4_dep[p] <= 1'b1;
-        else if (m3[p].k == K_LD && !m3_fwd[p] && dc_m3_hit[p] && dc_m3_err[p]) m4_xc[p] <= 1'b1;
+        else if (((m3[p].k == K_LD && !m3_fwd[p]) || m3[p].k == K_AMO) && dc_m3_hit[p] && dc_m3_err[p])
+          m4_xc[p] <= 1'b1;  // bus error
         else if (m3[p].k != K_STA && !m3_ok[p]) m4_miss[p] <= 1'b1;
       end
     end
   end
 
   // one miss per cycle, port 0 first; a miss of port 1 to the same line shares it
-  logic [NLP-1:0]          mq_a;
-  logic                    m4_lost;             // port 1 has to try again
-  logic [PAW-1:0]          mq_pa;
+  logic [NLP-1:0] mq_a;
+  logic           m4_lost;  // port 1 has to try again
+  logic [PAW-1:0] mq_pa;
   always_comb begin
     for (int p = 0; p < NLP; p++) begin
       mq_a[p]      = m4[p].v & m4_miss[p];
@@ -537,27 +667,29 @@ module lv_lsu import lv_pkg::*; (
       cp_ld_v[p]   = m4_alive[p] & m4_ok[p] & ((m4[p].k == K_LD) | (m4[p].k == K_INJ & ~m4[p].sc));
       cp_ld_rob[p] = m4[p].rob;
     end
-    mq_v    = |mq_a;
-    mq_pa   = mq_a[0] ? m4_pa[0] : m4_pa[NLP-1];
-    m4_lost = mq_a[0] & mq_a[NLP-1] & (m4_pa[0][PAW-1:6] != m4_pa[NLP-1][PAW-1:6]);
+    mq_v     = |mq_a;
+    mq_pa    = mq_a[0] ? m4_pa[0] : m4_pa[NLP-1];
+    m4_lost  = mq_a[0] & mq_a[NLP-1] & (m4_pa[0][PAW-1:6] != m4_pa[NLP-1][PAW-1:6]);
     // exceptions
-    ex.v     = m4_alive[0] & m4_xc[0] & (m4[0].k == K_LD | m4[0].k == K_STA | m4[0].k == K_INJ);
+    ex.v     = m4_alive[0] & m4_xc[0] & (m4[0].k != K_PTW);
     ex.rob   = m4[0].rob;
     ex.cause = m4_cause;
     ex.tval  = m4[0].va;
-    if (m4[0].k == K_INJ) ex.tval = {{24{lq_va[m4[0].lq][VAW-1]}}, lq_va[m4[0].lq]};
+    if (m4[0].k == K_INJ) ex.tval = lq_va[m4[0].lq];
+    if (m4[0].k == K_AMO) ex.tval = {{24{sq_va[sh][VAW-1]}}, sq_va[sh]};
   end
 
   // ---------------------------------------------------- memory order violation
   logic [LQ_N-1:0] vio, viol, vio_o, vil_o, voh, m4_yng;
-  logic            vv;
-  logic [7:0]      m4_msk;
-  logic [8:0]      v_hash;
-  rob_t            v_rob;
-  sqt_t            fw_d [0:LQ_N-1];
+  logic       vv;
+  logic [7:0] m4_msk;
+  logic [8:0] v_hash;
+  rob_t       v_rob;
+  sqt_t       fw_d   [0:LQ_N-1];
   // Age is compared in M3.  An entry that is allocated meanwhile has not executed in M4.
   always_ff @(posedge clk)
-    for (int i = 0; i < LQ_N; i++) m4_yng[i] <= rob_younger(lq_rob[i], m3[0].rob);
+    for (int i = 0; i < LQ_N; i++)
+      m4_yng[i] <= rob_younger(lq_rob[i], m3[0].rob);
   always_comb begin
     m4_msk = bmask(m4[0].op[1:0], m4[0].va[2:0]);
     // A load that took its data from a store younger than this one is right.  The two
@@ -565,52 +697,65 @@ module lv_lsu import lv_pkg::*; (
     // the forwarding store may have left the queue since.
     for (int i = 0; i < LQ_N; i++) fw_d[i] = lq_fwt[i] - m4[0].sq;
     for (int i = 0; i < LQ_N; i++)
-      vio[i] = lq_v[i] & lq_exec[i] & m4_yng[i]
-             & (lq_pa[i][PAW-1:3] == m4_pa[0][PAW-1:3]) & (|(bmask(lq_op[i][1:0], lq_pa[i][2:0]) & m4_msk))
-             & ~(lq_fwv[i] & ~fw_d[i][SQ_W]);
-    viol = vio & ~thml(lhd[LQ_W-1:0]);            // older part first
-    vv   = m4_alive[0] & (m4[0].k == K_STA) & ~m4[0].amo & ~m4[0].lr & ~m4_xc[0] & ~m4_tm[0] & (|vio);
+    vio[i] = lq_v[i] & lq_exec[i] & m4_yng[i] & (lq_pa[i][PAW-1:3] == m4_pa[0][PAW-1:3]) &
+        (|(bmask(lq_op[i][1:0], lq_pa[i][2:0]) & m4_msk)) & ~(lq_fwv[i] & ~fw_d[i][SQ_W]);
+    viol = vio & ~thml(lhd[LQ_W-1:0]);  // older part first
+    vv = m4_alive[0] & (m4[0].k == K_STA) & ~m4[0].amo & ~m4[0].lr & ~m4_xc[0] & ~m4_tm[0] & (|vio);
     for (int i = 0; i < LQ_N; i++) begin
-      vio_o[i] = vio[i]; vil_o[i] = viol[i];
-      for (int j = 0; j < i; j++) begin vio_o[i] &= ~vio[j]; vil_o[i] &= ~viol[j]; end
+      vio_o[i] = vio[i];
+      vil_o[i] = viol[i];
+      for (int j = 0; j < i; j++) begin
+        vio_o[i] &= ~vio[j];
+        vil_o[i] &= ~viol[j];
+      end
     end
     voh    = (|viol) ? vil_o : vio_o;
-    v_rob  = '0; v_hash = '0;
+    v_rob  = '0;
+    v_hash = '0;
     for (int i = 0; i < LQ_N; i++) begin
-      v_rob  |= {(ROB_W+1){voh[i]}} & lq_rob[i];
+      v_rob |= {(ROB_W + 1) {voh[i]}} & lq_rob[i];
       v_hash |= {9{voh[i]}} & lq_hash[i];
     end
   end
   logic [511:0] dtab;
-  logic [16:0]  dclr;
-  logic [8:0]   rp_hash;
+  logic [ 16:0] dclr;
+  logic [  8:0] rp_hash;
   always_ff @(posedge clk or negedge rst_n)
-    if (!rst_n) begin rp_v <= 1'b0; rp_rob <= '0; rp_hash <= '0; dtab <= '0; dclr <= '0; end
-    else begin
-      rp_v <= vv; rp_rob <= v_rob; rp_hash <= v_hash;
+    if (!rst_n) begin
+      rp_v <= 1'b0;
+      rp_rob <= '0;
+      rp_hash <= '0;
+      dtab <= '0;
+      dclr <= '0;
+    end else begin
+      rp_v <= vv;
+      rp_rob <= v_rob;
+      rp_hash <= v_hash;
       dclr <= dclr + 1'b1;
       if (dclr == '0) dtab <= '0;
       if (rp_v) dtab[rp_hash] <= 1'b1;
     end
-  assign dp_dep = {dtab[dp_hash[1]], dtab[dp_hash[0]]};
+  always_comb for (int s = 0; s < DW; s++) dp_dep[s] = dtab[dp_hash[s]];
 
   // ================================================== load queue state machine
   // Oldest store whose address is still unknown.  It is one cycle old, which is safe:
   // a store that is known stays known, and new stores are younger than waiting loads.
-  logic            uk_v;
-  sqt_t            uk_t;
+  logic uk_v;
+  sqt_t uk_t;
   always_ff @(posedge clk or negedge rst_n)
-    if (!rst_n) begin uk_v <= 1'b0; uk_t <= '0; end
-    else begin
+    if (!rst_n) begin
+      uk_v <= 1'b0;
+      uk_t <= '0;
+    end else begin
       logic [SQ_N-1:0] u, uo;
-      u    = sq_v & ~sq_lo & ~sq_amo & ~sq_fen;
-      uo   = u & ~thm(sh);
+      u  = sq_v & ~sq_lo & ~sq_amo & ~sq_fen;
+      uo = u & ~thm(sh);
       uk_v <= |u;
-      for (int i = SQ_N-1; i >= 0; i--)
-        if ((|uo) ? uo[i] : u[i]) uk_t <= {sq_wr[i], SQ_W'(i)};
+      for (int i = SQ_N - 1; i >= 0; i--) if ((|uo) ? uo[i] : u[i]) uk_t <= {sq_wr[i], SQ_W'(i)};
     end
 
-  logic [LQ_N-1:0] le, leo, le1, leo1, lpo;      // may start; the first of them; the one that starts, one-hot
+  logic [LQ_N-1:0]
+      le, leo, le1, leo1, lpo;  // may start; the first of them; the one that starts, one-hot
   logic            lp_v;
   logic [LQ_W-1:0] lp_ix;
   always_comb begin
@@ -618,22 +763,27 @@ module lv_lsu import lv_pkg::*; (
       logic [SQ_W-1:0] ws;
       sqt_t            ud;
       ws = lq_wsq[i][SQ_W-1:0];
-      ud = uk_t - lq_sq[i];                       // negative: that store is older than the load
+      ud = uk_t - lq_sq[i];  // negative: that store is older than the load
       case (lq_st[i])
-        LS_RDY:   le[i] = 1'b1;
-        LS_MSHR:  le[i] = ~ms_v[lq_id[i]] | ms_beat[lq_id[i]][lq_pa[i][5:4]];
-        LS_SQ:    le[i] = ~sq_v[ws] | (sq_wr[ws] ^ lq_wsq[i][SQ_W]) | (lq_cov[i] & sq_dok[ws] & sq_pok[ws] & ~sq_unc[ws]);
-        LS_STA:   le[i] = ~uk_v | ~ud[SQ_W];
+        LS_RDY: le[i] = 1'b1;
+        LS_MSHR: le[i] = ~ms_v[lq_id[i]] | ms_beat[lq_id[i]][lq_pa[i][5:4]];
+        LS_SQ:
+        le[i] = ~sq_v[ws] | (sq_wr[ws] ^ lq_wsq[i][SQ_W]) | (lq_cov[i] & sq_dok[ws] & sq_pok[ws] & ~sq_unc[ws]);
+        LS_STA: le[i] = ~uk_v | ~ud[SQ_W];
         LS_MFULL: le[i] = ~(&ms_v);
-        default:  le[i] = 1'b0;
+        default: le[i] = 1'b0;
       endcase
       le[i] = le[i] & lq_v[i] & ~is_killed(kill, lq_rob[i]);
     end
-    leo   = le & ~thml(lhd[LQ_W-1:0]);
-    lp_v  = |le;
+    leo  = le & ~thml(lhd[LQ_W-1:0]);
+    lp_v = |le;
     for (int i = 0; i < LQ_N; i++) begin
-      le1[i] = le[i]; leo1[i] = leo[i];
-      for (int j = 0; j < i; j++) begin le1[i] &= ~le[j]; leo1[i] &= ~leo[j]; end
+      le1[i]  = le[i];
+      leo1[i] = leo[i];
+      for (int j = 0; j < i; j++) begin
+        le1[i] &= ~le[j];
+        leo1[i] &= ~leo[j];
+      end
     end
     lpo   = (|leo) ? leo1 : le1;
     lp_ix = '0;
@@ -641,9 +791,9 @@ module lv_lsu import lv_pkg::*; (
   end
   // replay buffer: two loads, so that picking the next one does not wait for the grant.
   // A load that is killed in the cycle of its grant wastes the slot (see is_op).
-  logic            rq_v, rs_v, rq_go, rs_ok;
+  logic rq_v, rs_v, rq_go, rs_ok;
   logic [LQ_W-1:0] rq_ix, rs_ix;
-  logic            lp_take;
+  logic lp_take;
   assign lp_take = lp_v & ~rs_v;
   assign rpl_v   = rq_v;
   assign rq_go   = rpl_gnt | is_killed(kill, lq_rob[rq_ix]);
@@ -660,12 +810,15 @@ module lv_lsu import lv_pkg::*; (
     rpl_op.rdfp = lq_fp[rq_ix];
     rpl_op.pd   = lq_pd[rq_ix];
     rpl_op.dep  = lq_dep[rq_ix];
-    rpl_op.va   = {{24{lq_va[rq_ix][VAW-1]}}, lq_va[rq_ix]};
-    if (!vc.vm) rpl_op.va[63:VAW] = '0;
+    rpl_op.va   = lq_va[rq_ix];
   end
   always_ff @(posedge clk or negedge rst_n)
-    if (!rst_n) begin rq_v <= 1'b0; rs_v <= 1'b0; rq_ix <= '0; rs_ix <= '0; end
-    else begin
+    if (!rst_n) begin
+      rq_v  <= 1'b0;
+      rs_v  <= 1'b0;
+      rq_ix <= '0;
+      rs_ix <= '0;
+    end else begin
       if (rq_v & ~rq_go) begin
         rs_v <= rs_ok | lp_take;
         if (lp_take) rs_ix <= lp_ix;
@@ -678,28 +831,51 @@ module lv_lsu import lv_pkg::*; (
 
   logic [LQ_N-1:0] lkl;
   logic [SQ_N-1:0] skl;
-  logic [LQ_W:0]   lkn;
+  logic [  LQ_W:0] lkn;
   // The tails follow a kill one cycle late; nothing is dispatched for some cycles after it.
   logic            lk_v;
   logic [LQ_N-1:0] lkq;
   logic [SQ_N-1:0] skq;
   always_ff @(posedge clk or negedge rst_n)
-    if (!rst_n) begin lk_v <= 1'b0; lkq <= '0; skq <= '0; end
-    else begin lk_v <= kill.all | kill.valid; lkq <= lkl; skq <= skl; end
-  logic            uc_ldgo;
+    if (!rst_n) begin
+      lk_v <= 1'b0;
+      lkq  <= '0;
+      skq  <= '0;
+    end else begin
+      lk_v <= kill.all | kill.valid;
+      lkq  <= lkl;
+      skq  <= skl;
+    end
+  logic uc_ldgo;
   always_comb begin
     lkn = '0;
     for (int i = 0; i < LQ_N; i++) begin
-      lkl[i] = lq_v[i] & is_killed(kill, lq_rob[i]);
+      lkl[i] = lq_v[i] & ~lcm[i] & is_killed(kill, lq_rob[i]);
       lkn    = lkn + (LQ_W+1)'(lkq[i]);
     end
   end
-  logic [1:0] lcn;
-  assign lcn = {1'b0, c_ld[0]} + {1'b0, c_ld[1]};
+  // Committed loads leave the queue one cycle after their commit: only their number is registered, the choice of the
+  // instructions that commit and the search for their entries are two cycles.  In between the entries (lcm) still look
+  // valid, but a kill must not count them: they leave at the head, not at the tail.
+  logic [$clog2(DW+1)-1:0] lcn;
+  logic [        LQ_N-1:0] lcm;
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) lcn <= '0;
+    else lcn <= ($clog2(DW + 1))'($countones(c_ld));
+  always_comb
+    for (int i = 0; i < LQ_N; i++) begin
+      logic [LQ_W-1:0] d;
+      d      = LQ_W'(i) - lhd[LQ_W-1:0];
+      lcm[i] = d < LQ_W'(lcn);
+    end
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      lq_v <= '0; lq_exec <= '0; lq_fwv <= '0; lhd <= '0; ltl <= '0;
+      lq_v <= '0;
+      lq_exec <= '0;
+      lq_fwv <= '0;
+      lhd <= '0;
+      ltl <= '0;
       for (int i = 0; i < LQ_N; i++) lq_st[i] <= LS_IDLE;
     end else begin
       for (int i = 0; i < LQ_N; i++) if (lq_st[i] == LS_TLB && mm_done) lq_st[i] <= LS_RDY;
@@ -707,54 +883,58 @@ module lv_lsu import lv_pkg::*; (
       if (uc_ldgo) lq_st[lhd[LQ_W-1:0]] <= LS_UC;
       for (int p = 0; p < NLP; p++) begin
         if (m1_alive[p] && m1[p].k == K_LD) begin
-          lq_st[m1[p].lq] <= LS_PIPE; lq_va[m1[p].lq] <= m1[p].va[VAW-1:0];
+          lq_st[m1[p].lq] <= LS_PIPE;
+          lq_va[m1[p].lq] <= m1[p].va;
         end
         if (m4[p].v && m4[p].k == K_LD) begin
           lq_pa[m4[p].lq] <= m4_pa[p];
           // port 1 cannot report exceptions: the replay on port 0 does
           if (p != 0 && (m4_xc[p] | (m4_miss[p] & m4_lost))) lq_st[m4[p].lq] <= LS_RDY;
           else if (m4_ok[p] | m4_xc[p]) lq_st[m4[p].lq] <= LS_DONE;
-          else if (m4_tm[p])    lq_st[m4[p].lq] <= LS_TLB;
-          else if (m4_io[p])    lq_st[m4[p].lq] <= LS_HEAD;
-          else if (m4_cfl[p])   begin lq_st[m4[p].lq] <= LS_SQ; lq_wsq[m4[p].lq] <= m4_sft[p]; lq_cov[m4[p].lq] <= m4_cov[p]; end
-          else if (m4_dep[p])   lq_st[m4[p].lq] <= LS_STA;
-          else if (mq_full)     lq_st[m4[p].lq] <= LS_MFULL;
-          else                  begin lq_st[m4[p].lq] <= LS_MSHR; lq_id[m4[p].lq] <= mq_id; end
+          else if (m4_tm[p]) lq_st[m4[p].lq] <= LS_TLB;
+          else if (m4_io[p]) lq_st[m4[p].lq] <= LS_HEAD;
+          else if (m4_cfl[p]) begin
+            lq_st[m4[p].lq]  <= LS_SQ;
+            lq_wsq[m4[p].lq] <= m4_sft[p];
+            lq_cov[m4[p].lq] <= m4_cov[p];
+          end else if (m4_dep[p]) lq_st[m4[p].lq] <= LS_STA;
+          else if (mq_full) lq_st[m4[p].lq] <= LS_MFULL;
+          else begin
+            lq_st[m4[p].lq] <= LS_MSHR;
+            lq_id[m4[p].lq] <= mq_id;
+          end
           lq_exec[m4[p].lq] <= m4_ok[p];
           lq_fwv[m4[p].lq]  <= m4_fwd[p];
           lq_fwt[m4[p].lq]  <= m4_sft[p];
         end
       end
-      if (c_ld[0]) lq_v[lhd[LQ_W-1:0]] <= 1'b0;
-      if (c_ld[1]) lq_v[LQ_W'(lhd[LQ_W-1:0] + LQ_W'(c_ld[0]))] <= 1'b0;
-      lhd <= lhd + (LQ_W+1)'(lcn);
+      lq_v <= lq_v & ~lcm;
+      lhd  <= lhd + (LQ_W + 1)'(lcn);
       if (lk_v) ltl <= ltl - lkn;
       if (kill.all | kill.valid) begin
-        lq_v <= lq_v & ~lkl;
-        if (c_ld[0]) lq_v[lhd[LQ_W-1:0]] <= 1'b0;
-        if (c_ld[1]) lq_v[LQ_W'(lhd[LQ_W-1:0] + LQ_W'(c_ld[0]))] <= 1'b0;
+        lq_v <= lq_v & ~lkl & ~lcm;
       end else begin
-        if (!lk_v) ltl <= ltl + (LQ_W+1)'(dp_lqv[0]) + (LQ_W+1)'(dp_lqv[1]);
-        for (int s = 0; s < 2; s++)
-          if (dp_lqv[s]) begin
-            lq_v[dp_lq[s][LQ_W-1:0]]    <= 1'b1;
-            lq_exec[dp_lq[s][LQ_W-1:0]] <= 1'b0;
-            lq_fwv[dp_lq[s][LQ_W-1:0]]  <= 1'b0;
-            lq_st[dp_lq[s][LQ_W-1:0]]   <= LS_IDLE;
-          end
+        if (!lk_v) ltl <= ltl + (LQ_W + 1)'($countones(dp_lqv));
+        for (int s = 0; s < DW; s++)
+        if (dp_lqv[s]) begin
+          lq_v[dp_lq[s][LQ_W-1:0]]    <= 1'b1;
+          lq_exec[dp_lq[s][LQ_W-1:0]] <= 1'b0;
+          lq_fwv[dp_lq[s][LQ_W-1:0]]  <= 1'b0;
+          lq_st[dp_lq[s][LQ_W-1:0]]   <= LS_IDLE;
+        end
       end
     end
   end
   always_ff @(posedge clk)
-    for (int s = 0; s < 2; s++)
+    for (int s = 0; s < DW; s++)
       if (dp_lqv[s]) begin
-        lq_rob [dp_lq[s][LQ_W-1:0]] <= dp_rob[s];
-        lq_op  [dp_lq[s][LQ_W-1:0]] <= dp_op[s][2:0];
-        lq_pd  [dp_lq[s][LQ_W-1:0]] <= dp_pd[s];
-        lq_rdv [dp_lq[s][LQ_W-1:0]] <= dp_rdv[s];
-        lq_fp  [dp_lq[s][LQ_W-1:0]] <= dp_rdfp[s];
-        lq_sq  [dp_lq[s][LQ_W-1:0]] <= dp_sq[s];
-        lq_dep [dp_lq[s][LQ_W-1:0]] <= dp_dep[s];
+        lq_rob[dp_lq[s][LQ_W-1:0]]  <= dp_rob[s];
+        lq_op[dp_lq[s][LQ_W-1:0]]   <= dp_op[s][2:0];
+        lq_pd[dp_lq[s][LQ_W-1:0]]   <= dp_pd[s];
+        lq_rdv[dp_lq[s][LQ_W-1:0]]  <= dp_rdv[s];
+        lq_fp[dp_lq[s][LQ_W-1:0]]   <= dp_rdfp[s];
+        lq_sq[dp_lq[s][LQ_W-1:0]]   <= dp_sq[s];
+        lq_dep[dp_lq[s][LQ_W-1:0]]  <= dp_dep[s];
         lq_hash[dp_lq[s][LQ_W-1:0]] <= dp_hash[s];
       end
 
@@ -762,50 +942,76 @@ module lv_lsu import lv_pkg::*; (
   // ---- stores that missed the TLB are issued again after a walk
   logic [SQ_W-1:0] sr_ix;
   always_comb begin
-    sr_v = 1'b0; sr_ix = '0;
-    for (int i = SQ_N-1; i >= 0; i--)
-      if (sq_v[i] & sq_tr[i]) begin sr_v = 1'b1; sr_ix = SQ_W'(i); end
-    sr_op      = '0;
-    sr_op.v    = 1'b1;
-    sr_op.k    = K_STA;
-    sr_op.rob  = sq_rob[sr_ix];
-    sr_op.sq   = {1'b0, sr_ix};
+    sr_v  = 1'b0;
+    sr_ix = '0;
+    for (int i = SQ_N - 1; i >= 0; i--)
+    if (sq_v[i] & sq_tr[i]) begin
+      sr_v  = 1'b1;
+      sr_ix = SQ_W'(i);
+    end
+    sr_op          = '0;
+    sr_op.v        = 1'b1;
+    sr_op.k        = K_STA;
+    sr_op.rob      = sq_rob[sr_ix];
+    sr_op.sq       = {1'b0, sr_ix};
     sr_op.sq[SQ_W] = sq_wr[sr_ix];
-    sr_op.op   = {1'b0, sq_sz[sr_ix]};
-    sr_op.amo  = sq_amo[sr_ix] & ~sq_lr[sr_ix];
-    sr_op.lr   = sq_lr[sr_ix];
-    sr_op.va   = {{24{sq_va[sr_ix][VAW-1]}}, sq_va[sr_ix]};
+    sr_op.op       = {1'b0, sq_sz[sr_ix]};
+    sr_op.amo      = sq_amo[sr_ix] & ~sq_lr[sr_ix];
+    sr_op.lr       = sq_lr[sr_ix];
+    sr_op.va       = {{24{sq_va[sr_ix][VAW-1]}}, sq_va[sr_ix]};
   end
 
   // ---- store data capture
   // pick an entry and its register | read the register file | write the queue
-  logic            se_v, sd_v, sd_p;
+  logic se_v, sd_v, sd_p;
   logic [SQ_W-1:0] se_x, sd_ix, sd_px;
   logic [SQ_N-1:0] sdc, sdo, sdh;
-  ptag_t           se_tag, sd_tag;
-  logic [63:0]     sd_d;
+  ptag_t se_tag, sd_tag;
+  logic [63:0] sd_d;
   always_comb begin
     for (int i = 0; i < SQ_N; i++)
-      sdc[i] = sq_v[i] & sq_dwr[i] & ~sq_dok[i] & ~sq_fen[i] & ~sq_lr[i] & ~(se_v && se_x == SQ_W'(i)) & ~(sd_v && sd_ix == SQ_W'(i));
+    sdc[i] = sq_v[i] & sq_dwr[i] & ~sq_dok[i] & ~sq_fen[i] & ~sq_lr[i] & ~(se_v && se_x == SQ_W'(i)) & ~(sd_v && sd_ix == SQ_W'(i));
     sdo   = sdc & ~thm(sh);
     sd_p  = |sdc;
     sd_px = '0;
-    for (int i = SQ_N-1; i >= 0; i--) if ((|sdo) ? sdo[i] : sdc[i]) sd_px = SQ_W'(i);
+    for (int i = SQ_N - 1; i >= 0; i--) if ((|sdo) ? sdo[i] : sdc[i]) sd_px = SQ_W'(i);
     for (int i = 0; i < SQ_N; i++) sdh[i] = sd_px == SQ_W'(i);
   end
   logic [SQ_N-1:0][$bits(ptag_t)-1:0] dtg;
   always_comb for (int i = 0; i < SQ_N; i++) dtg[i] = sq_dtag[i];
-  lv_aomux #(.N(SQ_N), .W($bits(ptag_t))) u_sdt (.sel(sdh), .d(dtg), .y(sd_tag));
+  lv_aomux #(
+      .N(SQ_N),
+      .W($bits(ptag_t))
+  ) u_sdt (
+      .sel(sdh),
+      .d  (dtg),
+      .y  (sd_tag)
+  );
   assign std_tag = se_tag;
-  always_ff @(posedge clk) begin se_tag <= sd_tag; sd_d <= std_data; end
+  always_ff @(posedge clk) begin
+    se_tag <= sd_tag;
+    sd_d   <= std_data;
+  end
 `ifndef SYNTHESIS
-  a_lk: assert property (@(posedge clk) disable iff (!rst_n) lk_v |-> dp_lqv == 2'b00 && dp_sqv == 2'b00) else $error("dispatch right after a kill");
+  // valid bits and pointers agree, except in the cycle in which the tails still have to follow a kill
+  a_lqn :
+  assert property (@(posedge clk) disable iff (!rst_n) !lk_v |-> $countones(lq_v) == 32'(lcnt))
+  else $error("load queue: valid entries and pointers differ");
+  a_sqn :
+  assert property (@(posedge clk) disable iff (!rst_n) !lk_v |-> $countones(sq_v) == 32'(scnt))
+  else $error("store queue: valid entries and pointers differ");
+  a_lk :
+  assert property (@(posedge clk) disable iff (!rst_n) lk_v |-> dp_lqv == '0 && dp_sqv == '0)
+  else $error("dispatch right after a kill");
   // an entry cannot be allocated again while its data are on the way: after a kill nothing is
   // dispatched for several cycles
-  always_ff @(posedge clk or negedge rst_n) if (rst_n)
-    for (int s = 0; s < 2; s++)
-      if (dp_sqv[s] && !(kill.all | kill.valid))
-        a_sd: assert (!(se_v && se_x == dp_sq[s][SQ_W-1:0]) && !(sd_v && sd_ix == dp_sq[s][SQ_W-1:0])) else $error("store data for an entry that is allocated");
+  always_ff @(posedge clk or negedge rst_n)
+    if (rst_n)
+      for (int s = 0; s < DW; s++)
+        if (dp_sqv[s] && !(kill.all | kill.valid))
+          a_sd :
+          assert (!(se_v && se_x == dp_sq[s][SQ_W-1:0]) && !(sd_v && sd_ix == dp_sq[s][SQ_W-1:0]))
+          else $error("store data for an entry that is allocated");
 `endif
   logic [63:0] sd_rep;
   always_comb
@@ -822,49 +1028,99 @@ module lv_lsu import lv_pkg::*; (
   logic [SQ_N-1:0] csc;
   always_comb begin
     for (int i = 0; i < SQ_N; i++)
-      csc[i] = sq_v[i] & ~sq_rep[i] & ~sq_fen[i] & (sq_amo[i] ? sq_perf[i] : (sq_pok[i] & sq_dok[i]))
+    csc[i] = sq_v[i] & ~sq_rep[i] & ~sq_fen[i] & (sq_amo[i] ? sq_perf[i] : (sq_pok[i] & sq_dok[i]))
              & ~is_killed(kill, sq_rob[i]);
-    cs_v = |csc; cs_ix = '0;
-    for (int i = SQ_N-1; i >= 0; i--) if (csc[i]) cs_ix = SQ_W'(i);
+    cs_v  = |csc;
+    cs_ix = '0;
+    for (int i = SQ_N - 1; i >= 0; i--) if (csc[i]) cs_ix = SQ_W'(i);
   end
-  logic cpq_v; rob_t cpq_rob;
+  logic cpq_v;
+  rob_t cpq_rob;
   always_ff @(posedge clk or negedge rst_n)
-    if (!rst_n) begin cpq_v <= 1'b0; cpq_rob <= '0; end
-    else begin cpq_v <= cs_v; cpq_rob <= sq_rob[cs_ix]; end
+    if (!rst_n) begin
+      cpq_v   <= 1'b0;
+      cpq_rob <= '0;
+    end else begin
+      cpq_v   <= cs_v;
+      cpq_rob <= sq_rob[cs_ix];
+    end
   assign cp_st_v   = cpq_v & ~is_killed(kill, cpq_rob);
   assign cp_st_rob = cpq_rob;
 
   // ---- head of the queue: drain into the write buffer / uncached / fence
   logic h_v, h_cm, h_pop, uc_stgo, uc_stdone, uc_idle;
   logic [PAW-1:0] h_pa;
-  typedef enum logic [2:0] { AM_IDLE, AM_RD, AM_PIPE, AM_WAIT, AM_WR, AM_SCR, AM_SCW, AM_FIN } am_e;
-  am_e          ast;
+  typedef enum logic [2:0] {
+    AM_IDLE,
+    AM_RD,
+    AM_PIPE,
+    AM_WAIT,
+    AM_WR,
+    AM_SCR,
+    AM_SCW,
+    AM_FIN
+  } am_e;
+  am_e ast;
   // The head entry is read one cycle ahead (this entry and the next one, chosen
   // by the pop).  Its contents never change after commit; the flags of an entry
   // that is not committed yet are at most one cycle old, which only delays it.
   typedef struct packed {
-    logic               v, amo, lr, fen, unc, pok, dok, perf, rdv;
-    logic [1:0]         sz;
-    logic [4:0]         aop;
-    logic [7:0]         msk;
-    logic [PRW-1:0]     pd;
-    rob_t               rob;
-    logic [PAW-1:0]     pa;
-    logic [63:0]        dat;
+    logic           v,   amo, lr, fen, unc, pok, dok, perf, rdv;
+    logic [1:0]     sz;
+    logic [4:0]     aop;
+    logic [7:0]     msk;
+    logic [PRW-1:0] pd;
+    rob_t           rob;
+    logic [PAW-1:0] pa;
+    logic [63:0]    dat;
   } sqh_t;
   sqh_t h, h0, h1;
-  function automatic logic [SQ_W-1:0] inc(input logic [SQ_W-1:0] x); return x + 1'b1; endfunction
+  function automatic logic [SQ_W-1:0] inc(input logic [SQ_W-1:0] x);
+    return x + 1'b1;
+  endfunction
   logic [SQ_W-1:0] sh1;
   assign sh1 = inc(sh);
   always_comb begin
-    h0 = '{v: sq_v[sh], amo: sq_amo[sh], lr: sq_lr[sh], fen: sq_fen[sh], unc: sq_unc[sh], pok: sq_pok[sh],
-           dok: sq_dok[sh], perf: sq_perf[sh] | (ast == AM_FIN), rdv: sq_rdv[sh], sz: sq_sz[sh], aop: sq_aop[sh],
-           msk: sq_msk[sh], pd: sq_pd[sh], rob: sq_rob[sh], pa: {sq_pa[sh], sq_va[sh][11:0]}, dat: sq_dat[sh]};
-    h1 = '{v: sq_v[sh1], amo: sq_amo[sh1], lr: sq_lr[sh1], fen: sq_fen[sh1], unc: sq_unc[sh1], pok: sq_pok[sh1],
-           dok: sq_dok[sh1], perf: sq_perf[sh1], rdv: sq_rdv[sh1], sz: sq_sz[sh1], aop: sq_aop[sh1],
-           msk: sq_msk[sh1], pd: sq_pd[sh1], rob: sq_rob[sh1], pa: {sq_pa[sh1], sq_va[sh1][11:0]}, dat: sq_dat[sh1]};
+    h0 = '{
+        v: sq_v[sh],
+        amo: sq_amo[sh],
+        lr: sq_lr[sh],
+        fen: sq_fen[sh],
+        unc: sq_unc[sh],
+        pok: sq_pok[sh],
+        dok: sq_dok[sh],
+        perf: sq_perf[sh] | (ast == AM_FIN),
+        rdv: sq_rdv[sh],
+        sz: sq_sz[sh],
+        aop: sq_aop[sh],
+        msk: sq_msk[sh],
+        pd: sq_pd[sh],
+        rob: sq_rob[sh],
+        pa: {sq_pa[sh], sq_va[sh][11:0]},
+        dat: sq_dat[sh]
+    };
+    h1 = '{
+        v: sq_v[sh1],
+        amo: sq_amo[sh1],
+        lr: sq_lr[sh1],
+        fen: sq_fen[sh1],
+        unc: sq_unc[sh1],
+        pok: sq_pok[sh1],
+        dok: sq_dok[sh1],
+        perf: sq_perf[sh1],
+        rdv: sq_rdv[sh1],
+        sz: sq_sz[sh1],
+        aop: sq_aop[sh1],
+        msk: sq_msk[sh1],
+        pd: sq_pd[sh1],
+        rob: sq_rob[sh1],
+        pa: {sq_pa[sh1], sq_va[sh1][11:0]},
+        dat: sq_dat[sh1]
+    };
   end
-  always_ff @(posedge clk or negedge rst_n) if (!rst_n) h <= '0; else h <= h_pop ? h1 : h0;
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) h <= '0;
+    else h <= h_pop ? h1 : h0;
   assign h_v  = (scnt != 0) & h.v;
   assign h_cm = h_v & (shd != scm);
   assign h_pa = h.pa;
@@ -872,21 +1128,21 @@ module lv_lsu import lv_pkg::*; (
   assign h_st = h_cm & ~h.amo & ~h.fen;
 
   // ---- atomics, executed by the oldest instruction only
-  logic [63:0]  aold, anew, awd;
+  logic [63:0] aold, anew;
   logic [MSW-1:0] amid;
-  logic         amfull;
-  logic         rsv_v;
+  logic           amfull;
+  logic           rsv_v;
   logic [PAW-1:3] rsv_a;
-  logic         a_go, a_enq, sc_ok;
+  logic a_go, a_enq, sc_ok;
   assign a_go  = h_v & ~h_cm & h.amo & h.pok & (h.lr | h.dok) & ~h.perf
                & rob_head_v & (h.rob == rob_head) & ~kill.all;
   assign sc_ok = rsv_v & (rsv_a == h_pa[PAW-1:3]);
   always_comb begin
     logic [63:0] a, b, r;
     logic lt, ltu, w;
-    w = (h.sz == 2'd2);
-    a = w ? {{32{aold[31]}}, aold[31:0]} : aold;
-    b = w ? {{32{h.dat[31]}}, h.dat[31:0]} : h.dat;
+    w   = (h.sz == 2'd2);
+    a   = w ? {{32{aold[31]}}, aold[31:0]} : aold;
+    b   = w ? {{32{h.dat[31]}}, h.dat[31:0]} : h.dat;
     lt  = ($signed(a) < $signed(b));
     ltu = w ? (a[31:0] < b[31:0]) : (a < b);
     case (h.aop)
@@ -894,105 +1150,155 @@ module lv_lsu import lv_pkg::*; (
       AMO_XOR:  r = a ^ b;
       AMO_OR:   r = a | b;
       AMO_AND:  r = a & b;
-      AMO_MIN:  r = lt  ? a : b;
-      AMO_MAX:  r = lt  ? b : a;
+      AMO_MIN:  r = lt ? a : b;
+      AMO_MAX:  r = lt ? b : a;
       AMO_MINU: r = ltu ? a : b;
       AMO_MAXU: r = ltu ? b : a;
-      default:  r = b;                   // SWAP, SC
+      default:  r = b;  // SWAP, SC
     endcase
     anew = w ? {2{r[31:0]}} : r;
   end
   assign am_req = (ast == AM_RD);
   always_comb begin
-    am_op      = '0;
-    am_op.v    = 1'b1; am_op.k = K_AMO; am_op.rob = h.rob; am_op.sq = shd;
-    am_op.op   = {1'b0, h.sz};
-    am_op.rdv  = h.rdv; am_op.pd = h.pd;
-    am_op.va   = {24'd0, h_pa};
+    am_op     = '0;
+    am_op.v   = 1'b1;
+    am_op.k   = K_AMO;
+    am_op.rob = h.rob;
+    am_op.sq  = shd;
+    am_op.op  = {1'b0, h.sz};
+    am_op.lr  = h.lr;
+    am_op.rdv = h.rdv;
+    am_op.pd  = h.pd;
+    am_op.va  = {24'd0, h_pa};
   end
   // the result is registered: one extra cycle after a memory read
   logic [63:0] anew_q;
   logic        a_rdy;
   always_ff @(posedge clk) anew_q <= anew;
-  always_ff @(posedge clk or negedge rst_n) if (!rst_n) a_rdy <= 1'b0; else a_rdy <= (ast == AM_WR) | (ast == AM_IDLE);
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) a_rdy <= 1'b0;
+    else a_rdy <= (ast == AM_WR) | (ast == AM_IDLE);
   assign a_enq = (ast == AM_WR) & a_rdy;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      ast <= AM_IDLE; aold <= '0; awd <= '0; amid <= '0; amfull <= 1'b0; rsv_v <= 1'b0; rsv_a <= '0;
+      ast <= AM_IDLE;
+      aold <= '0;
+      amid <= '0;
+      amfull <= 1'b0;
+      rsv_v <= 1'b0;
+      rsv_a <= '0;
     end else begin
       case (ast)
-        AM_IDLE: if (a_go) begin
-          awd <= h.dat;
-          if (h.aop == AMO_SC) begin
-            aold  <= '0;
-            ast   <= sc_ok ? AM_WR : AM_SCR;
-          end else ast <= AM_RD;
+        AM_IDLE: begin
+          aold <= '0;  // in every idle cycle: a_go is late
+          if (a_go) ast <= (h.aop != AMO_SC) ? AM_RD : sc_ok ? AM_WR : AM_SCR;
         end
         AM_RD:   if (am_gnt) ast <= AM_PIPE;
-        AM_PIPE: if (m4[0].v && m4[0].k == K_AMO) begin
+        AM_PIPE:
+        if (kill.all) ast <= AM_IDLE;  // after a bus error, by its trap
+        else if (m4[0].v && m4[0].k == K_AMO && !m4_xc[0]) begin
           aold <= m4_dw >> {h_pa[2:0], 3'b0};
           if (m4_ok[0]) begin
-            if (h.lr) begin ast <= AM_FIN; rsv_v <= 1'b1; rsv_a <= h_pa[PAW-1:3]; end
-            else ast <= AM_WR;
-          end else begin ast <= AM_WAIT; amid <= mq_id; amfull <= mq_full; end
+            if (h.lr) begin
+              ast   <= AM_FIN;
+              rsv_v <= 1'b1;
+              rsv_a <= h_pa[PAW-1:3];
+            end else ast <= AM_WR;
+          end else begin
+            ast <= AM_WAIT;
+            amid <= mq_id;
+            amfull <= mq_full;
+          end
         end
         AM_WAIT: if (amfull ? ~(&ms_v) : (~ms_v[amid] | ms_beat[amid][h_pa[5:4]])) ast <= AM_RD;
         AM_WR:   if (a_rdy & enq_rdy) ast <= (h.aop == AMO_SC) ? AM_SCR : AM_FIN;
-        AM_SCR:  if (inj_gnt) begin ast <= AM_SCW; rsv_v <= 1'b0; end
-        AM_SCW:  if (m4[0].v && m4[0].k == K_INJ && m4[0].sc) ast <= AM_FIN;   // result is written
-        default: ast <= AM_IDLE;         // AM_FIN: mark as performed
+        AM_SCR:
+        if (inj_gnt) begin
+          ast   <= AM_SCW;
+          rsv_v <= 1'b0;
+        end
+        AM_SCW:  if (m4[0].v && m4[0].k == K_INJ && m4[0].sc) ast <= AM_FIN;  // result is written
+        default: ast <= AM_IDLE;  // AM_FIN: mark as performed
       endcase
     end
   end
 
   // ---- uncached accesses
-  typedef enum logic [2:0] { U_IDLE, U_REQ, U_RSP, U_INJ } uc_e;
-  uc_e         ust;
-  logic        ucw, ucerr;
+  typedef enum logic [2:0] {
+    U_IDLE,
+    U_REQ,
+    U_RSP,
+    U_INJ
+  } uc_e;
+  uc_e ust;
+  logic ucw, ucerr;
   logic [63:0] ucd;
   logic [LQ_W-1:0] lh;
   assign lh = lhd[LQ_W-1:0];
-  assign uc_idle  = (ust == U_IDLE);
-  assign uc_stgo  = uc_idle & h_st & h.unc & wb_empty;
+  assign uc_idle = (ust == U_IDLE);
+  assign uc_stgo = uc_idle & h_st & h.unc & wb_empty;
   assign uc_ldgo  = uc_idle & ~uc_stgo & lq_v[lh] & (lq_st[lh] == LS_HEAD) & rob_head_v & (lq_rob[lh] == rob_head)
                   & (shd == lq_sq[lh]) & wb_empty & ~kill.all;
   assign uc_stdone = (ust == U_RSP) & uc_rsp & ucw;
-  assign uc_req   = (ust == U_REQ);
-  assign uc_we    = ucw;
-  assign uc_addr  = ucw ? h_pa : lq_pa[lh];
-  assign uc_size  = ucw ? h.sz : lq_op[lh][1:0];
+  assign uc_req = (ust == U_REQ);
+  assign uc_we = ucw;
+  assign uc_addr = ucw ? h_pa : lq_pa[lh];
+  assign uc_size = ucw ? h.sz : lq_op[lh][1:0];
   assign uc_wdata = h.dat;
   assign uc_wstrb = h.msk;
   always_ff @(posedge clk or negedge rst_n)
-    if (!rst_n) begin ust <= U_IDLE; ucw <= 1'b0; ucd <= '0; ucerr <= 1'b0; end
-    else case (ust)
-      U_IDLE: if (uc_stgo | uc_ldgo) begin ust <= U_REQ; ucw <= uc_stgo; end
-      U_REQ:  if (uc_ack) ust <= U_RSP;
-      U_RSP:  if (uc_rsp) begin ucd <= uc_rdata; ucerr <= uc_err; ust <= ucw ? U_IDLE : U_INJ; end
-      default: if (inj_gnt) ust <= U_IDLE;
-    endcase
+    if (!rst_n) begin
+      ust   <= U_IDLE;
+      ucw   <= 1'b0;
+      ucd   <= '0;
+      ucerr <= 1'b0;
+    end else
+      case (ust)
+        U_IDLE:
+        if (uc_stgo | uc_ldgo) begin
+          ust <= U_REQ;
+          ucw <= uc_stgo;
+        end
+        U_REQ:   if (uc_ack) ust <= U_RSP;
+        U_RSP:
+        if (uc_rsp) begin
+          ucd   <= uc_rdata;
+          ucerr <= uc_err;
+          ust   <= ucw ? U_IDLE : U_INJ;
+        end
+        default: if (inj_gnt) ust <= U_IDLE;
+      endcase
 
   assign inj_req = (ust == U_INJ) | (ast == AM_SCR);
   always_comb begin
     inj_op   = '0;
-    inj_op.v = 1'b1; inj_op.k = K_INJ;
+    inj_op.v = 1'b1;
+    inj_op.k = K_INJ;
     if (ast == AM_SCR) begin
-      inj_op.rob = h.rob; inj_op.op = 3'd3; inj_op.sc = 1'b1;
-      inj_op.rdv = h.rdv; inj_op.pd = h.pd;
+      inj_op.rob = h.rob;
+      inj_op.op  = 3'd3;
+      inj_op.sc  = 1'b1;
+      inj_op.rdv = h.rdv;
+      inj_op.pd  = h.pd;
       inj_op.inj = {63'd0, ~sc_ok};
     end else begin
-      inj_op.rob = lq_rob[lh]; inj_op.lq = lh; inj_op.op = lq_op[lh];
-      inj_op.rdv = lq_rdv[lh]; inj_op.rdfp = lq_fp[lh]; inj_op.pd = lq_pd[lh];
-      inj_op.va  = {61'd0, lq_pa[lh][2:0]};
-      inj_op.inj = ucd; inj_op.injerr = ucerr;
+      inj_op.rob = lq_rob[lh];
+      inj_op.lq = lh;
+      inj_op.op = lq_op[lh];
+      inj_op.rdv = lq_rdv[lh];
+      inj_op.rdfp = lq_fp[lh];
+      inj_op.pd = lq_pd[lh];
+      inj_op.va = {61'd0, lq_pa[lh][2:0]};
+      inj_op.inj = ucd;
+      inj_op.injerr = ucerr;
     end
   end
 
   // ---- write buffer port and pops
   logic enq_blk, wb_drain_n;
-  assign enq_v    = a_enq | (h_st & ~h.unc);
-  assign enq_pa   = h_pa[PAW-1:3];
+  assign enq_v = a_enq | (h_st & ~h.unc);
+  assign enq_pa = h_pa[PAW-1:3];
   assign enq_mask = h.msk;
   assign enq_data = h.amo ? anew_q : h.dat;
   assign h_pop    = (h_st & ~h.unc & enq_rdy) | uc_stdone
@@ -1000,38 +1306,80 @@ module lv_lsu import lv_pkg::*; (
   assign wb_drain_n = drain_req | (h_cm & (h.fen | h.unc)) | enq_blk
                   | (lq_v[lh] & (lq_st[lh] == LS_HEAD) & (lq_rob[lh] == rob_head));
   // registered: the write buffer schedule depends on the array grant
-  always_ff @(posedge clk or negedge rst_n) if (!rst_n) begin enq_blk <= 1'b0; wb_drain <= 1'b0; end
-    else begin enq_blk <= enq_v & ~enq_rdy; wb_drain <= wb_drain_n; end
-  assign drained  = (shd == scm) & wb_empty & uc_idle;
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) begin
+      enq_blk  <= 1'b0;
+      wb_drain <= 1'b0;
+    end else begin
+      enq_blk  <= enq_v & ~enq_rdy;
+      wb_drain <= wb_drain_n;
+    end
+  // Committed stores are marked one cycle after their commit, like the loads: scs has those that are marked in this cycle.
+  // Whoever asks whether a store has committed has to look at both.
+  logic [$clog2(DW+1)-1:0] scn;
+  logic [        SQ_N-1:0] scs;
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) scn <= '0;
+    else scn <= ($clog2(DW + 1))'($countones(c_st));
+  always_comb
+    for (int i = 0; i < SQ_N; i++) begin
+      logic [SQ_W-1:0] d;
+      d      = SQ_W'(i) - scm[SQ_W-1:0];
+      scs[i] = d < SQ_W'(scn);
+    end
+  assign drained  = (shd == scm) & (scn == '0) & wb_empty & uc_idle;
+  assign fen_wait = |(sq_v & (sq_cm | scs) & sq_fen);
 
-  logic [SQ_W:0]   skn;
+  logic [SQ_W:0] skn;
   always_comb begin
     skn = '0;
     for (int i = 0; i < SQ_N; i++) begin
-      skl[i] = sq_v[i] & ~sq_cm[i] & is_killed(kill, sq_rob[i]);
+      skl[i] = sq_v[i] & ~sq_cm[i] & ~scs[i] & is_killed(kill, sq_rob[i]);
       skn    = skn + (SQ_W+1)'(skq[i]);
     end
   end
-  logic [1:0] scn;
-  assign scn = {1'b0, c_st[0]} + {1'b0, c_st[1]};
-
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      sq_v <= '0; sq_cm <= '0; sq_lo <= '0; sq_pok <= '0; sq_dok <= '0; sq_dwr <= '0; sq_unc <= '0; sq_tw <= '0; sq_tr <= '0;
+      sq_v <= '0;
+      sq_cm <= '0;
+      sq_lo <= '0;
+      sq_pok <= '0;
+      sq_dok <= '0;
+      sq_dwr <= '0;
+      sq_unc <= '0;
+      sq_tw <= '0;
+      sq_tr <= '0;
       sq_wr <= '0;
-      sq_rep <= '0; sq_perf <= '0; sq_amo <= '0; sq_lr <= '0; sq_fen <= '0;
-      shd <= '0; scm <= '0; stl <= '0; sd_v <= 1'b0; sd_ix <= '0; se_v <= 1'b0; se_x <= '0;
+      sq_rep <= '0;
+      sq_perf <= '0;
+      sq_amo <= '0;
+      sq_lr <= '0;
+      sq_fen <= '0;
+      shd <= '0;
+      scm <= '0;
+      stl <= '0;
+      sd_v <= 1'b0;
+      sd_ix <= '0;
+      se_v <= 1'b0;
+      se_x <= '0;
     end else begin
       // data
-      se_v <= sd_p; se_x <= sd_px; sd_v <= se_v; sd_ix <= se_x;
+      se_v  <= sd_p;
+      se_x  <= sd_px;
+      sd_v  <= se_v;
+      sd_ix <= se_x;
       if (sd_v) sq_dok[sd_ix] <= 1'b1;
       for (int i = 0; i < SQ_N; i++)
-        for (int k = 0; k < NWR; k++) if (wr_v[k] && wr_tag[k] == sq_dtag[i]) sq_dwr[i] <= 1'b1;
+      for (int k = 0; k < NWR; k++) if (wr_v[k] && wr_tag[k] == sq_dtag[i]) sq_dwr[i] <= 1'b1;
       // address
       if (m1_alive[0] && m1[0].k == K_STA) begin
         sq_lo[m1[0].sq[SQ_W-1:0]] <= 1'b1;
       end
-      for (int i = 0; i < SQ_N; i++) if (sq_tw[i] && mm_done) begin sq_tw[i] <= 1'b0; sq_tr[i] <= 1'b1; end
+      for (int i = 0; i < SQ_N; i++)
+      if (sq_tw[i] && mm_done) begin
+        sq_tw[i] <= 1'b0;
+        sq_tr[i] <= 1'b1;
+      end
       if (sr_gnt) sq_tr[sr_ix] <= 1'b0;
       if (m3_alive[0] && m3[0].k == K_STA) begin
         if (m3_tm[0]) sq_tw[m3[0].sq[SQ_W-1:0]] <= 1'b1;
@@ -1043,105 +1391,187 @@ module lv_lsu import lv_pkg::*; (
       if (cs_v) sq_rep[cs_ix] <= 1'b1;
       if (ast == AM_FIN) sq_perf[sh] <= 1'b1;
       // commit and pop
-      scm <= scm + (SQ_W+1)'(scn);
-      if (c_st[0]) sq_cm[scm[SQ_W-1:0]] <= 1'b1;
-      if (c_st[1]) sq_cm[SQ_W'(scm[SQ_W-1:0] + SQ_W'(c_st[0]))] <= 1'b1;
-      if (h_pop) begin sq_v[sh] <= 1'b0; sq_cm[sh] <= 1'b0; shd <= shd + 1'b1; end
+      scm   <= scm + (SQ_W + 1)'(scn);
+      sq_cm <= sq_cm | scs;
+      if (h_pop) begin
+        sq_v[sh] <= 1'b0;
+        sq_cm[sh] <= 1'b0;
+        shd <= shd + 1'b1;
+      end
       // kill / allocate
       if (lk_v) stl <= stl - skn;
       if (kill.all | kill.valid) begin
-        for (int i = 0; i < SQ_N; i++) if (skl[i]) begin sq_v[i] <= 1'b0; sq_tw[i] <= 1'b0; sq_tr[i] <= 1'b0; end
+        for (int i = 0; i < SQ_N; i++)
+        if (skl[i]) begin
+          sq_v[i]  <= 1'b0;
+          sq_tw[i] <= 1'b0;
+          sq_tr[i] <= 1'b0;
+        end
       end else begin
-        if (!lk_v) stl <= stl + (SQ_W+1)'(dp_sqv[0]) + (SQ_W+1)'(dp_sqv[1]);
-        for (int s = 0; s < 2; s++)
-          if (dp_sqv[s]) begin
-            logic [SQ_W-1:0] x;
-            x = dp_sq[s][SQ_W-1:0];
-            sq_v[x] <= 1'b1; sq_cm[x] <= 1'b0; sq_lo[x] <= 1'b0; sq_pok[x] <= 1'b0; sq_dok[x] <= 1'b0;
-            sq_wr[x] <= dp_sq[s][SQ_W];
-            sq_dwr[x] <= dp_dwr[s]; sq_unc[x] <= 1'b0; sq_tw[x] <= 1'b0; sq_tr[x] <= 1'b0; sq_rep[x] <= 1'b0; sq_perf[x] <= 1'b0;
-            sq_amo[x] <= (dp_fu[s] == FU_AMO); sq_fen[x] <= (dp_fu[s] == FU_FENCE);
-            sq_lr[x]  <= (dp_fu[s] == FU_AMO) & (dp_op[s][4:0] == AMO_LR);
-          end
+        if (!lk_v) stl <= stl + (SQ_W + 1)'($countones(dp_sqv));
+        for (int s = 0; s < DW; s++)
+        if (dp_sqv[s]) begin
+          logic [SQ_W-1:0] x;
+          x = dp_sq[s][SQ_W-1:0];
+          sq_v[x] <= 1'b1;
+          sq_cm[x] <= 1'b0;
+          sq_lo[x] <= 1'b0;
+          sq_pok[x] <= 1'b0;
+          sq_dok[x] <= 1'b0;
+          sq_wr[x] <= dp_sq[s][SQ_W];
+          sq_dwr[x] <= dp_dwr[s];
+          sq_unc[x] <= 1'b0;
+          sq_tw[x] <= 1'b0;
+          sq_tr[x] <= 1'b0;
+          sq_rep[x] <= 1'b0;
+          sq_perf[x] <= 1'b0;
+          sq_amo[x] <= (dp_fu[s] == FU_AMO);
+          sq_fen[x] <= (dp_fu[s] == FU_FENCE);
+          sq_lr[x] <= (dp_fu[s] == FU_AMO) & (dp_op[s][4:0] == AMO_LR);
+        end
       end
     end
   end
   always_ff @(posedge clk) begin
     if (sd_v) sq_dat[sd_ix] <= sd_rep;
     if (m1_alive[0] && m1[0].k == K_STA) begin
-      sq_va [m1[0].sq[SQ_W-1:0]] <= m1[0].va[VAW-1:0];
+      sq_va[m1[0].sq[SQ_W-1:0]]  <= m1[0].va[VAW-1:0];
       sq_msk[m1[0].sq[SQ_W-1:0]] <= bmask(m1[0].op[1:0], m1[0].va[2:0]);
     end
     if (m3_alive[0] && m3[0].k == K_STA) sq_pa[m3[0].sq[SQ_W-1:0]] <= m3_pa[0][PAW-1:12];
-    for (int s = 0; s < 2; s++)
-      if (dp_sqv[s]) begin
-        logic [SQ_W-1:0] x;
-        x = dp_sq[s][SQ_W-1:0];
-        sq_rob [x] <= dp_rob[s];
-        sq_aop [x] <= dp_op[s][4:0];
-        sq_sz  [x] <= (dp_fu[s] == FU_AMO) ? {1'b1, ~dp_w[s]} : dp_op[s][1:0];
-        sq_rdv [x] <= dp_rdv[s];
-        sq_pd  [x] <= dp_pd[s];
-        sq_dtag[x] <= dp_dtag[s];
-      end
+    for (int s = 0; s < DW; s++)
+    if (dp_sqv[s]) begin
+      logic [SQ_W-1:0] x;
+      x = dp_sq[s][SQ_W-1:0];
+      sq_rob[x]  <= dp_rob[s];
+      sq_aop[x]  <= dp_op[s][4:0];
+      sq_sz[x]   <= (dp_fu[s] == FU_AMO) ? {1'b1, ~dp_w[s]} : dp_op[s][1:0];
+      sq_rdv[x]  <= dp_rdv[s];
+      sq_pd[x]   <= dp_pd[s];
+      sq_dtag[x] <= dp_dtag[s];
+    end
   end
 
   // =============================================================== page walks
-  typedef enum logic [1:0] { PT_IDLE, PT_PIPE, PT_WAIT } pt_e;
+  typedef enum logic [1:0] {
+    PT_IDLE,
+    PT_PIPE,
+    PT_WAIT
+  } pt_e;
   pt_e            pst;
   logic [MSW-1:0] pmid;
-  logic           pmfull, pcfl;
+  logic pmfull, pcfl;
   assign pt_go = pt_req & (pst == PT_IDLE) & ~pt_rsp;
   always_comb begin
     pt_op = '0;
-    pt_op.v = 1'b1; pt_op.k = K_PTW; pt_op.op = 3'd3; pt_op.va = {24'd0, pt_pa};
+    pt_op.v = 1'b1;
+    pt_op.k = K_PTW;
+    pt_op.op = 3'd3;
+    pt_op.va = {24'd0, pt_pa};
   end
   always_ff @(posedge clk or negedge rst_n)
-    if (!rst_n) begin pst <= PT_IDLE; pmid <= '0; pmfull <= 1'b0; pcfl <= 1'b0; pt_rsp <= 1'b0; pt_data <= '0; pt_err <= 1'b0; end
-    else begin
+    if (!rst_n) begin
+      pst <= PT_IDLE;
+      pmid <= '0;
+      pmfull <= 1'b0;
+      pcfl <= 1'b0;
+      pt_rsp <= 1'b0;
+      pt_data <= '0;
+      pt_err <= 1'b0;
+    end else begin
       pt_rsp <= 1'b0;
       case (pst)
         PT_IDLE: if (pt_gnt) pst <= PT_PIPE;
-        PT_PIPE: if (m4[0].v && m4[0].k == K_PTW) begin
-          if (m4_ok[0]) begin pt_rsp <= 1'b1; pt_data <= m4_dw; pt_err <= m4_err; pst <= PT_IDLE; end
-          else begin pst <= PT_WAIT; pmid <= mq_id; pmfull <= mq_full; pcfl <= m4_cfl[0]; end
+        PT_PIPE:
+        if (m4[0].v && m4[0].k == K_PTW) begin
+          if (m4_ok[0]) begin
+            pt_rsp <= 1'b1;
+            pt_data <= m4_dw;
+            pt_err <= m4_err;
+            pst <= PT_IDLE;
+          end else begin
+            pst <= PT_WAIT;
+            pmid <= mq_id;
+            pmfull <= mq_full;
+            pcfl <= m4_cfl[0];
+          end
         end
-        default: if (pcfl | (pmfull ? ~(&ms_v) : (~ms_v[pmid] | ms_beat[pmid][pt_pa[5:4]]))) pst <= PT_IDLE;
+        default:
+        if (pcfl | (pmfull ? ~(&ms_v) : (~ms_v[pmid] | ms_beat[pmid][pt_pa[5:4]]))) pst <= PT_IDLE;
       endcase
     end
   logic m4_err;
-  always_ff @(posedge clk or negedge rst_n) if (!rst_n) m4_err <= 1'b0; else m4_err <= dc_m3_err[0] | m3_deny[0];
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) m4_err <= 1'b0;
+    else m4_err <= dc_m3_err[0] | m3_deny[0];
 
   // DTLB misses: stores first, then loads (any order, all waiters retry)
-  logic            tq_v, tq_st, trq_v, trq_b, trq_st, trq_old;
-  logic [26:0]     tq_vpn, trq_vpn;
+  logic tq_v, tq_st, trq_v, trq_b, trq_st, trq_old;
+  logic [26:0] tq_vpn, trq_vpn;
   always_comb begin
     // binary trees in heap order: node k selects between 2k+1 and 2k, node 1 is the result
     logic [2*LQ_N-1:0]       lv;
     logic [2*LQ_N-1:0][26:0] lp;
     logic [2*SQ_N-1:0]       sv;
     logic [2*SQ_N-1:0][27:0] sp;
-    lv = '0; lp = '0; sv = '0; sp = '0;
-    for (int i = 0; i < LQ_N; i++) begin lv[LQ_N+i] = lq_v[i] & (lq_st[i] == LS_TLB); lp[LQ_N+i] = lq_va[i][38:12]; end
-    for (int i = 0; i < SQ_N; i++) begin sv[SQ_N+i] = sq_v[i] & sq_tw[i]; sp[SQ_N+i] = {~sq_lr[i], sq_va[i][38:12]}; end
-    for (int k = LQ_N-1; k > 0; k--) begin lv[k] = lv[2*k+1] | lv[2*k]; lp[k] = lv[2*k+1] ? lp[2*k+1] : lp[2*k]; end
-    for (int k = SQ_N-1; k > 0; k--) begin sv[k] = sv[2*k+1] | sv[2*k]; sp[k] = sv[2*k+1] ? sp[2*k+1] : sp[2*k]; end
+    lv = '0;
+    lp = '0;
+    sv = '0;
+    sp = '0;
+    for (int i = 0; i < LQ_N; i++) begin
+      lv[LQ_N+i] = lq_v[i] & (lq_st[i] == LS_TLB);
+      lp[LQ_N+i] = lq_va[i][38:12];
+    end
+    for (int i = 0; i < SQ_N; i++) begin
+      sv[SQ_N+i] = sq_v[i] & sq_tw[i];
+      sp[SQ_N+i] = {~sq_lr[i], sq_va[i][38:12]};
+    end
+    for (int k = LQ_N - 1; k > 0; k--) begin
+      lv[k] = lv[2*k+1] | lv[2*k];
+      lp[k] = lv[2*k+1] ? lp[2*k+1] : lp[2*k];
+    end
+    for (int k = SQ_N - 1; k > 0; k--) begin
+      sv[k] = sv[2*k+1] | sv[2*k];
+      sp[k] = sv[2*k+1] ? sp[2*k+1] : sp[2*k];
+    end
     tq_v = lv[1] | sv[1];
     {tq_st, tq_vpn} = sv[1] ? sp[1] : {1'b0, lp[1]};
   end
-  assign mm_req = trq_v; assign mm_vpn = trq_vpn; assign mm_st = trq_st;
+  assign mm_req = trq_v;
+  assign mm_vpn = trq_vpn;
+  assign mm_st  = trq_st;
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
-      trq_v <= 1'b0; trq_b <= 1'b0; trq_old <= 1'b0; trq_vpn <= '0; trq_st <= 1'b0;
-      fr_v <= 1'b0; fr_vpn <= '0; fr_st <= 1'b0; fr_cause <= '0;
+      trq_v <= 1'b0;
+      trq_b <= 1'b0;
+      trq_old <= 1'b0;
+      trq_vpn <= '0;
+      trq_st <= 1'b0;
+      fr_v <= 1'b0;
+      fr_vpn <= '0;
+      fr_st <= 1'b0;
+      fr_cause <= '0;
     end else begin
-      if (mm_ack) begin trq_v <= 1'b0; trq_b <= 1'b1; end
+      if (mm_ack) begin
+        trq_v <= 1'b0;
+        trq_b <= 1'b1;
+      end
       if (mm_done) trq_b <= 1'b0;
-      if (!trq_v && !trq_b && !mm_done && tq_v) begin trq_v <= 1'b1; trq_old <= 1'b0; trq_vpn <= tq_vpn; trq_st <= tq_st; end
+      if (!trq_v && !trq_b && !mm_done && tq_v) begin
+        trq_v   <= 1'b1;
+        trq_old <= 1'b0;
+        trq_vpn <= tq_vpn;
+        trq_st  <= tq_st;
+      end
       // a walk that began before a flush saw the old context: its fault is void
       if (kill.all | tlb_flush) trq_old <= 1'b1;
       if (kill.all | tlb_flush) fr_v <= 1'b0;
-      else if (mm_done && mm_flt && !trq_old) begin fr_v <= 1'b1; fr_vpn <= trq_vpn; fr_st <= trq_st; fr_cause <= mm_cause; end
+      else if (mm_done && mm_flt && !trq_old) begin
+        fr_v <= 1'b1;
+        fr_vpn <= trq_vpn;
+        fr_st <= trq_st;
+        fr_cause <= mm_cause;
+      end
     end
 
   assign tr_st_v    = enq_v & enq_rdy;
@@ -1150,10 +1580,10 @@ module lv_lsu import lv_pkg::*; (
   assign tr_st_data = enq_data;
 
   // ==================================================================== cache
-  logic [NLP-1:0]           dc_m1_rd, dc_m3_v;
-  logic [NLP-1:0][11:3]     dc_m1_idx;
-  logic [NLP-1:0][PAW-1:3]  dc_m2_pa;
-  logic [NLP-1:0][PAW-1:3]  dc_m3_pa;
+  logic [NLP-1:0] dc_m1_rd, dc_m3_v;
+  logic [NLP-1:0][   11:3] dc_m1_idx;
+  logic [NLP-1:0][PAW-1:3] dc_m2_pa;
+  logic [NLP-1:0][PAW-1:3] dc_m3_pa;
   always_comb
     for (int p = 0; p < NLP; p++) begin
       dc_m1_rd[p]  = m1[p].v & (m1[p].k == K_LD | m1[p].k == K_PTW | m1[p].k == K_AMO);
@@ -1163,14 +1593,57 @@ module lv_lsu import lv_pkg::*; (
       dc_m3_pa[p]  = m3_pa[p][PAW-1:3];
     end
   lv_dcache u_dc (
-    .clk, .rst_n, .arr_gnt, .arr_urgent, .arr_urg_n,
-    .m1_rd(dc_m1_rd), .m1_idx(dc_m1_idx), .m3_v(dc_m3_v), .m2_pa(dc_m2_pa), .m3_pa(dc_m3_pa),
-    .m3_hit(dc_m3_hit), .m3_err(dc_m3_err), .m3_data(dc_m3_data),
-    .mq_v, .mq_pa(mq_pa[PAW-1:4]), .mq_full, .mq_id, .ms_v, .ms_beat,
-    .enq_v, .enq_pa, .enq_mask, .enq_data, .enq_rdy, .wb_empty, .wb_drain,
-    .clean_req, .clean_done,
-    .ar_valid, .ar_ready, .ar_addr, .ar_id, .r_valid, .r_id, .r_data, .r_err, .r_last,
-    .aw_valid, .aw_ready, .aw_addr, .aw_id, .w_valid, .w_ready, .w_data, .w_last, .b_valid, .b_id,
-    .ev_miss(ev_dcmiss),
-    .tag_req(dc_tag_req), .tag_rd(dc_tag_rd), .dat_req(dc_dat_req), .dat_rd(dc_dat_rd));
+      .clk,
+      .rst_n,
+      .arr_gnt,
+      .arr_urgent,
+      .arr_urg_n,
+      .m1_rd  (dc_m1_rd),
+      .m1_idx (dc_m1_idx),
+      .m3_v   (dc_m3_v),
+      .m2_pa  (dc_m2_pa),
+      .m3_pa  (dc_m3_pa),
+      .m3_hit (dc_m3_hit),
+      .m3_err (dc_m3_err),
+      .m3_data(dc_m3_data),
+      .mq_v,
+      .mq_pa  (mq_pa[PAW-1:4]),
+      .mq_full,
+      .mq_id,
+      .ms_v,
+      .ms_beat,
+      .enq_v,
+      .enq_pa,
+      .enq_mask,
+      .enq_data,
+      .enq_rdy,
+      .wb_empty,
+      .wb_drain,
+      .clean_req,
+      .clean_done,
+      .ar_valid,
+      .ar_ready,
+      .ar_addr,
+      .ar_id,
+      .r_valid,
+      .r_id,
+      .r_data,
+      .r_err,
+      .r_last,
+      .aw_valid,
+      .aw_ready,
+      .aw_addr,
+      .aw_id,
+      .w_valid,
+      .w_ready,
+      .w_data,
+      .w_last,
+      .b_valid,
+      .b_id,
+      .ev_miss(ev_dcmiss),
+      .tag_req(dc_tag_req),
+      .tag_rd (dc_tag_rd),
+      .dat_req(dc_dat_req),
+      .dat_rd (dc_dat_rd)
+  );
 endmodule

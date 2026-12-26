@@ -35,6 +35,8 @@ longer. If Docker still runs out of memory, it stops the layout before any other
 | `place` | placement; the flip-flops of the two register files as arrays (`array.tcl`); reset tree |
 | `opt` | clock tree, buffers for long wires, setup repair with an ideal clock |
 | `cts` | clock balanced for the memories (`balance.tcl`), setup and hold repair with the real clock |
+| `pull` | moves the late gates closer together (`pull.py`), then repairs again; two rounds, the better one counts |
+| `limits` | moves late registers towards the memory they read, repairs outputs with too much load; checks all limits (`limits.log`) |
 | `groute` | global routing |
 | `route` | detailed routing, filler cells |
 | `finish` | extraction of the wires, final timing (`finish.log`), DEF, SPEF, netlist |
@@ -42,7 +44,8 @@ longer. If Docker still runs out of memory, it stops the layout before any other
 | `drc` | design rule check with the FreePDK45 rules: devices, wires, antennas; `drc.txt` |
 
 `syn/pnr/compare.sh` then compares the netlist of the layout with the one of the synthesis: both start from
-the same random states, and all flip-flops, outputs and memory inputs must agree after one cycle.
+the same random states, and all flip-flops, outputs and memory inputs must agree after one cycle. It takes about 7 GB for
+the default core. The step `limits` already writes a netlist for it, `finish` the final one.
 
 ## Memories from OpenRAM
 
@@ -73,15 +76,46 @@ The slowest one, `lvram_btb`, needs 0.95 ns from there. With equal halves the me
 macros have to forget the previous cycle while the clock is high. With 0.5 ns `lvram_bht` started its sense amplifiers too early and
 read wrong data. `char.py` prints this margin for every macro. It is smallest, 0.02 ns, in `lvram_btb` and `lvram_bht` for the first read
 after power-up, and at least 0.13 ns after that. All macros were simulated with a period of 1.667 ns, 0.6 ns high and a load
-of 10 fF; a faster clock needs a new simulation (`RUNS` in `run.sh`). With 60 fF the outputs of the three slowest macros settle about 0.05 ns
+of 10 fF; a faster clock needs a new simulation (`RUNS` in `run.sh`). The clock tree makes the high phase up to 0.05 ns longer and the low
+phase shorter, so they were also simulated with 0.66 ns high. All of them work, and this margin is at least 0.08 ns. With 60 fF the outputs of the three slowest macros settle about 0.05 ns
 too late for this period, so the registers have to stand close to the memories.
 
 Synthesis starts from `rtl/lv_top.sv` and keeps the macros as black boxes with the timing of `syn/lib`. If `syn/lib` has no
 OpenRAM macros, for example after a change of their ports, it uses a provisional model: macros without a finished circuit simulation then
 get the times of `lvram_tage`, the smallest one. The first line of the report names them.
 
-The layout of `lv_top` with these macros has not been run to the end yet. `syn/pnr/macros.py` and `syn/pnr/lv_chip.sv` belong to older
-models of the memories, which no longer fit the ports of the core.
+The layout of `lv_top` with these macros has been run up to the step `limits`, not through the routing. Worst slack and sum of all negative
+slacks for a clock of 1.667 ns, with wires estimated from the placement, 2 issues:
+
+| After | first version, without memory protection | with memory protection (16 entries) | revised core |
+|-------|---------------------------|-------------------------------------|---|
+| placement | -1.182 ns | -1.838 ns / -19194 ns | -1.215 ns / -11348 ns |
+| `opt` | -0.069 ns / -2.5 ns | -0.130 ns / -153 ns | -0.021 ns / -1.0 ns |
+| `cts` | -0.009 ns / -0.1 ns | -0.152 ns / -308 ns | -0.010 ns / 0.0 ns |
+| `pull` | +0.038 ns (614 MHz) | -0.084 ns / -8.8 ns (571 MHz) | -0.003 ns (599 MHz) |
+| `limits` | not run | not run | **+0.003 ns (601 MHz)** |
+| hold, at the end | +0.031 ns | +0.030 ns | +0.034 ns |
+| area with memories, use of the die | 3.808 mm², 78 % | 3.823 mm², 78 % | 3.844 mm², 78 % |
+
+The revised core has the corrected load queue and all fixes of the ISA review. It meets 600 MHz with 3 ps to spare, which is no reserve:
+the routing can cost more than that. The step `limits` was added with this version. Before it, 79 outputs drove more than the library
+allows, the worst one 1.5 times as much; the older layouts have not been checked for this. The options `ROB=` and `OOO=` came
+later and do not change the default core. The other issue widths have no layout.
+
+Four small changes came after this layout, which was not repeated: the choice of the way for a new BTB entry (`lv_bpu.sv`), a condition
+for lines that arrive with a bus error (`lv_icache.sv`), a second flip-flop behind each interrupt input (`lv_csr.sv`), and in the debug module
+the output `dbg_clk_req` and the width of its data register (`lv_dbg.sv`). Synthesis of the present code: see the README.
+
+![Floorplan and placement of the 2-issue core](floorplan.png)
+
+The picture shows this layout: left the memories and pins, right every standard cell in the colour of its unit.
+
+The netlist of this layout agrees with the one of the synthesis: 84,644 flip-flops and 3,787 outputs in 320,000 random states.
+
+Global routing of the first version did not find room for all wires, and then ran out of memory. The estimate
+after placement is about the same for both versions, so a layout that can be routed needs a larger die or fewer wires.
+
+`syn/pnr/macros.py` and `syn/pnr/lv_chip.sv` belong to older models of the memories, which no longer fit the ports of the core.
 
 ## Limits of the result
 

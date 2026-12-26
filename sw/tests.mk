@@ -2,7 +2,7 @@
 DIR_PADS := 0 1 2 3 4 5 6
 PMP_SEEDS ?= 1 2 3 4 5 6 7 8
 DIR_BIN  := $(foreach p,$(DIR_PADS),$(BUILD)/tests/bogus_fault_$(p).elf) $(BUILD)/tests/late_store.elf $(BUILD)/tests/page_alias.elf \
-            $(BUILD)/tests/pmp.elf $(foreach s,$(PMP_SEEDS),$(BUILD)/tests/pmp_rand_$(s).elf)
+            $(BUILD)/tests/pmp.elf $(BUILD)/tests/fs_off.elf $(BUILD)/tests/fp_x0.elf $(BUILD)/tests/fence_csr.elf $(BUILD)/tests/instret.elf $(BUILD)/tests/bad_addr.elf $(foreach s,$(PMP_SEEDS),$(BUILD)/tests/pmp_rand_$(s).elf)
 $(BUILD)/tests/bogus_fault_%.elf: sw/tests/bogus_fault.S sw/stress/link.ld
 	@mkdir -p $(@D)
 	@$(CROSS)gcc -march=rv64gc_zicsr_zifencei -mabi=lp64d -nostdlib -static -DPAD=$* -Tsw/stress/link.ld $< -o $@
@@ -12,6 +12,32 @@ $(BUILD)/tests/pmp_rand_%.elf: sw/tests/pmp_rand.S sw/stress/link.ld
 $(BUILD)/tests/%.elf: sw/tests/%.S sw/stress/link.ld
 	@mkdir -p $(@D)
 	@$(CROSS)gcc -march=rv64gc_zba_zbb_zicsr_zifencei -mabi=lp64d -nostdlib -static -Tsw/stress/link.ld $< -o $@
-directed: $(SIM) $(DIR_BIN)
+# these are not compared with Spike: it knows no bus errors, and it may choose another one of two allowed translations
+DIR_OWN  := $(BUILD)/tests/bus_err.elf $(BUILD)/tests/superpage.elf
+directed: $(SIM) $(DIR_BIN) $(DIR_OWN) $(BUILD)/tests/bus_retry.elf
 	@python3 sim/run_tests.py $(SIM) $(BUILD)/tests/results "--cosim" $(DIR_BIN)
+	@python3 sim/run_tests.py $(SIM) $(BUILD)/tests/results "--errline 0x80100000" $(DIR_OWN)
+	@python3 sim/run_tests.py $(SIM) $(BUILD)/tests/results "--errline 0x80100000 --errn 5" $(BUILD)/tests/bus_retry.elf
 .PHONY: directed
+
+# every CSR address in M, S and U mode, with counters, floating point and traps of satp on and off: read, write patterns, read back
+CSR_SEED ?= 1
+CSR_BIN  := $(foreach k,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,$(BUILD)/tests/csr_$(k).elf)
+$(CSR_BIN): $(BUILD)/tests/csr_%.elf: sw/stress/gen_csr.py sw/stress/link.ld
+	@mkdir -p $(@D)
+	@python3 sw/stress/gen_csr.py $$(($* * 256)) $$(($* * 256 + 255)) $$(($(CSR_SEED) + $*)) > $(@:.elf=.S)
+	@$(CROSS)gcc -march=rv64gc_zicsr_zifencei -mabi=lp64d -nostdlib -static -Wl,--no-warn-rwx-segments -Tsw/stress/link.ld $(@:.elf=.S) -o $@
+csr: $(SIM) $(CSR_BIN)
+	@MAXC=20000000 JOBS=$(JOBS) python3 sim/run_tests.py $(SIM) $(BUILD)/tests/results "--cosim" $(CSR_BIN)
+.PHONY: csr
+
+# debugging over JTAG: registers, memory, steps, breakpoints, reset; random programs that are stopped at any place
+JTAG_SEEDS ?= 1 2 3 4 5 6
+JTAG_RND   := $(foreach s,$(JTAG_SEEDS),$(BUILD)/tests/rnd_$(s).elf)
+$(JTAG_RND): $(BUILD)/tests/rnd_%.elf: sw/stress/gen.py sw/stress/link.ld
+	@mkdir -p $(@D)
+	@python3 sw/stress/gen.py $* > $(@:.elf=.S)
+	@$(CROSS)gcc -march=rv64gc_zba_zbb_zbs_zicond_zicsr_zifencei -mabi=lp64d -mcmodel=medany -nostdlib -static -Wl,--no-warn-rwx-segments -Tsw/stress/link.ld $(@:.elf=.S) -o $@
+jtag: $(SIM) $(BUILD)/tests/jtag.elf $(JTAG_RND)
+	@JOBS=$(JOBS) python3 sim/jtag_test.py $(SIM) $(BUILD)/tests $(JTAG_RND)
+.PHONY: jtag

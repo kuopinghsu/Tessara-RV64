@@ -1,0 +1,6 @@
+board:
+  name: lv64
+  full_name: lv64 core in its simulator
+  vendor: lv64
+  socs:
+    - name: qemu_virt_riscv64

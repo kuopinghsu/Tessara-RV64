@@ -5,11 +5,15 @@
 // instruction the core commits.  Sources of legal divergence are replayed from
 // the core: values of uncached loads, time/cycle/instret/mip reads, the moment
 // an interrupt is taken, and SC failures.
+// Beside the results of the instructions it compares mtval and stval after every
+// trap, address, size, value and order of every uncached access, and at the end
+// the memory.
 // ============================================================================
 #define private public
 #define protected public
 #include "riscv/processor.h"
 #include "riscv/mmu.h"
+#include "spike_lv64.h"
 #undef private
 #undef protected
 #include "riscv/simif.h"
@@ -26,13 +30,16 @@ struct Ref : Cosim, simif_t {
   cfg_t cfg;
   processor_t* p;
   std::map<size_t, processor_t*> harts;
-  std::deque<std::pair<uint64_t,uint64_t>> io;
-  uint64_t n = 0, nint = 0, ntrap = 0, npatch = 0, nspur = 0;
+  struct IO { uint64_t a; size_t n; uint64_t v; };
+  std::deque<IO> io, ios;                            // uncached loads made by the core, uncached stores made by Spike
+  uint64_t n = 0, nint = 0, ntrap = 0, npatch = 0, nstore = 0, niol = 0, nios = 0, nscf = 0;
   bool io_bad = false;
-  uint64_t misa0 = 0;
+  uint32_t dinst = 0; uint64_t dtmp = 0, ndbg = 0;   // debug mode: instruction to fetch, x8 of the debugged program
   struct H { uint64_t pc; uint32_t inst; uint64_t wd; int rd; } hist[32] = {};
 
-  Ref(uint64_t b, uint64_t s) : base(b), size(s) {
+  std::vector<bool> pg;                              // pages of the memory that Spike has used
+
+  Ref(uint64_t b, uint64_t s) : base(b), size(s), pg(s >> 12) {
     m = (uint8_t*)calloc(1, s);
     cfg.isa = "rv64imafdc_zicsr_zifencei_zicntr_zihpm_zba_zbb_zbs_zicond_sstc_svade";
     cfg.priv = "MSU"; cfg.pmpregions = 16; cfg.pmpgranularity = 4096; cfg.trigger_count = 0; cfg.hartids = {0};
@@ -40,21 +47,31 @@ struct Ref : Cosim, simif_t {
     harts[0] = p;
     p->set_max_vaddr_bits(39);
     p->reset();
-    misa0 = p->get_state()->misa->read();
+    lv64_choices(p);
   }
   // ---- simif_t
-  char* addr_to_mem(reg_t a) override { return (a >= base && a < base + size) ? (char*)m + (a - base) : nullptr; }
-  bool mmio_fetch(reg_t, size_t, uint8_t*) override { return false; }
+  char* addr_to_mem(reg_t a) override {
+    if (a < base || a >= base + size) return nullptr;
+    pg[(a - base) >> 12] = true; return (char*)m + (a - base);
+  }
+  bool mmio_fetch(reg_t a, size_t n, uint8_t* b) override {       // only the debug program is outside of the memory
+    if (!p->get_state()->debug_mode) return false;
+    memcpy(b, (uint8_t*)&dinst + (a & 3), n); return true;
+  }
   bool mmio_load(reg_t a, size_t len, uint8_t* b) override {
     if (a >= (1ull << 40) || a >= base) return false;
-    if (io.empty() || io.front().first != a) {
-      printf("COSIM: uncached load of %#" PRIx64 " was not made by the core (%s %#" PRIx64 ")\n", (uint64_t)a,
-             io.empty() ? "none pending" : "next is", io.empty() ? 0 : io.front().first);
+    if (io.empty() || io.front().a != a || io.front().n != len) {
+      printf("COSIM: uncached load of %zu bytes at %#" PRIx64 " was not made by the core (%s %zu bytes at %#" PRIx64 ")\n", len, (uint64_t)a,
+             io.empty() ? "none pending" : "next is", io.empty() ? 0 : io.front().n, io.empty() ? 0 : io.front().a);
       io_bad = true; memset(b, 0, len); return true;
     }
-    memcpy(b, &io.front().second, len); io.pop_front(); return true;
+    memcpy(b, &io.front().v, len); io.pop_front(); niol++; return true;
   }
-  bool mmio_store(reg_t a, size_t, const uint8_t*) override { return a < base; }
+  bool mmio_store(reg_t a, size_t len, const uint8_t* b) override {
+    if (a >= base) return false;
+    if (b) { IO x{a, len, 0}; memcpy(&x.v, b, len); ios.push_back(x); }
+    return true;
+  }
   void proc_reset(unsigned) override {}
   const cfg_t& get_cfg() const override { return cfg; }
   const std::map<size_t, processor_t*>& get_harts() const override { return harts; }
@@ -70,7 +87,20 @@ struct Ref : Cosim, simif_t {
     for (auto& e : p->get_state()->pmpaddr) { e->val = 0; e->cfg = 0; }   // Spike opens all memory at reset, the core none
     p->get_mmu()->flush_tlb();
   }
-  void mmio(uint64_t pa, uint64_t v) override { io.push_back({pa, v}); }
+  bool mmio(uint64_t pa, int sz, uint64_t v) override {
+    if (!ios.empty()) { dump("uncached load before an older uncached store"); return false; }
+    io.push_back({pa, size_t(1) << sz, v}); return true;
+  }
+  bool mmio_wr(uint64_t pa, int sz, uint64_t v) override {
+    size_t len = size_t(1) << sz; uint64_t msk = len == 8 ? ~0ull : (1ull << (8 * len)) - 1;
+    IO x = ios.empty() ? IO{0, 0, 0} : ios.front();
+    if (ios.empty() || x.a != pa || x.n != len || ((x.v ^ v) & msk)) {
+      char b[200]; snprintf(b, sizeof b, "uncached store: core %zu bytes at %#" PRIx64 " = %#" PRIx64 ", reference %zu bytes at %#" PRIx64 " = %#" PRIx64,
+                            len, pa, v & msk, x.n, x.a, x.v);
+      dump(b); return false;
+    }
+    ios.pop_front(); nios++; return true;
+  }
 
   void dump(const char* why) {
     printf("COSIM MISMATCH after %" PRIu64 " instructions: %s\n", n, why);
@@ -95,7 +125,8 @@ struct Ref : Cosim, simif_t {
     auto* s = p->get_state();
     hist[n & 31] = {c.pc, c.inst, c.wd, c.rdv ? (c.rd | (c.fp ? 32 : 0)) : -1};
     n++;
-    if (s->pc != c.pc) {
+    if (c.dbg) { if (!commit_dbg(c)) return false; }
+    else if (s->pc != c.pc) {
       char b[160]; snprintf(b, sizeof b, "pc: core %016" PRIx64 ", reference %016" PRIx64 " (prv %d mcause %" PRIx64 " scause %" PRIx64 ")", c.pc, (uint64_t)s->pc,
         (int)s->prv, (uint64_t)s->mcause->read(), (uint64_t)s->scause->read());
       dump(b); return false;
@@ -103,17 +134,19 @@ struct Ref : Cosim, simif_t {
     unsigned op = c.inst & 0x7f, f3 = (c.inst >> 12) & 7, csr = c.inst >> 20;
     bool iscsr = op == 0x73 && f3;
     bool issc = op == 0x2f && (c.inst >> 27) == 3;
-    if (issc && c.wd != 0) p->get_mmu()->yield_load_reservation();
-    step_quiet(iscsr && (csr == 0x304 || csr == 0x104));
-    if (iscsr && csr == 0x301) s->misa->write(misa0);   // misa is read-only in the core (WARL)
-    if (iscsr && csr == 0x302) s->medeleg->write(s->medeleg->read() & 0xB3FE);   // only causes the core can raise (WARL)
-    if (iscsr && csr >= 0x3b0 && csr <= 0x3ef) s->pmpaddr[csr - 0x3b0]->val &= (1ull << 38) - 1;   // 40-bit physical addresses (WARL)
+    if (issc && c.rdv && c.wd != 0) {                                         // with rd = x0 the core does not tell; assume success
+      nscf += p->get_mmu()->load_reservation_address != (reg_t)-1;
+      p->get_mmu()->yield_load_reservation();
+    }
+    nstore += op == 0x23 || op == 0x27 || (op == 0x2f && (c.inst >> 27) != 2 && !(issc && c.rdv && c.wd != 0));
+    if (!c.dbg) step_quiet(iscsr && (csr == 0x304 || csr == 0x104));
     if (io_bad) { dump("uncached load"); return false; }
+    if (!io.empty()) { dump("the core made an uncached load that is not in the program"); return false; }
     if (c.rdv) {
       uint64_t rv = c.fp ? (uint64_t)s->FPR[c.rd].v[0] : (uint64_t)s->XPR[c.rd];
       if (rv != c.wd) {
         bool ctr = iscsr && ((csr & 0xfe0) == 0xc00 || (csr & 0xfe0) == 0xb00 || csr == 0x344 || csr == 0x144
-                             || (csr >= 0xf11 && csr <= 0xf13) || csr == 0x7a4);   // implementation identity, tinfo
+                             || csr == 0x7a4);       // tinfo
         if (ctr) { s->XPR.write(c.rd, c.wd); npatch++; }
         else {
           char b[160]; snprintf(b, sizeof b, "%c%d: core %016" PRIx64 ", reference %016" PRIx64, c.fp ? 'f' : 'x', c.rd, c.wd, rv);
@@ -126,6 +159,7 @@ struct Ref : Cosim, simif_t {
   bool trap(bool intr, unsigned cause, uint64_t epc) override {
     auto* s = p->get_state();
     ntrap++;
+    s->pc = lv64_pc(s->pc);
     if (s->pc != epc) {
       char b[128]; snprintf(b, sizeof b, "trap pc: core %016" PRIx64 ", reference %016" PRIx64, epc, (uint64_t)s->pc); dump(b); return false;
     }
@@ -152,8 +186,64 @@ struct Ref : Cosim, simif_t {
     }
     return true;
   }
+  // ---- debug mode: the instructions of the debug module run on Spike, too
+  bool debug(uint64_t dpc) override {
+    auto* s = p->get_state();
+    s->pc = lv64_pc(s->pc);
+    if (s->pc != dpc) {
+      char b[128]; snprintf(b, sizeof b, "debug mode entered at: core %016" PRIx64 ", reference %016" PRIx64, dpc, (uint64_t)s->pc); dump(b); return false;
+    }
+    p->clear_waiting_for_interrupt(); p->enter_debug_mode(0, 0); ndbg++;
+    return true;
+  }
+  bool resume() override {
+    auto* s = p->get_state();
+    s->debug_mode = false; s->pc = s->dpc->read() & ~reg_t(1);
+    p->set_privilege(s->dcsr->prv, false);
+    if (s->prv != PRV_M) s->mstatus->write(s->mstatus->read() & ~reg_t(MSTATUS_MPRV));
+    return true;
+  }
+  bool commit_dbg(const Commit& c) {
+    auto* s = p->get_state();
+    unsigned csr = c.inst >> 20, rs1 = (c.inst >> 15) & 31;
+    if ((c.inst & 0x7f) == 0x73 && (csr == 0x7b4 || csr == 0x7b5)) {         // DDATA, DTMP: csrw csr, rs1 or csrr rd, csr
+      if (csr == 0x7b5 && rs1) dtmp = s->XPR[rs1];
+      if (csr == 0x7b5 && c.rdv && c.wd != dtmp) { dump("x8 is not restored"); return false; }
+      if (c.rdv) s->XPR.write(c.rd, c.wd);
+      return true;
+    }
+    if (c.inst == 0x30200073 || c.inst == 0x10200073) return true;           // mret, sret: only end the program
+    dinst = c.inst; s->pc = c.pc; p->get_mmu()->flush_icache();
+    if (c.rvc) { dump("compressed instruction in the program buffer: not supported by the checker"); return false; }
+    step_quiet(false);
+    if (io_bad) { dump("uncached load"); return false; }
+    if (!s->debug_mode || s->pc != c.pc + 4) { dump("instruction of the debug module"); return false; }
+    if (c.rdv && csr == 0x7b0 && (c.inst & 0x7f) == 0x73) {                  // the cause is checked by the test program
+      if ((s->XPR[c.rd] ^ c.wd) & 0xb007) { dump("dcsr"); return false; }
+      s->XPR.write(c.rd, c.wd);
+    }
+    return true;
+  }
+  bool xtval(uint64_t mt, uint64_t st) override {
+    auto* s = p->get_state(); uint64_t rm = s->mtval->read(), rs = s->stval->read();
+    if (rm == mt && rs == st) return true;
+    char b[200]; snprintf(b, sizeof b, "after a trap: core mtval %016" PRIx64 " stval %016" PRIx64 ", reference mtval %016" PRIx64 " stval %016" PRIx64, mt, st, rm, rs);
+    dump(b); return false;
+  }
+  bool memory(const uint8_t* cm, const std::vector<bool>& cpg, uint64_t nst) override {
+    uint64_t nd = 0, first = 0, left = nstore > nst + nios ? nstore - nst - nios : 0;   // stores that are still in the core
+    for (uint64_t k = 0; k < size; k += 4096)
+      if ((pg[k >> 12] || cpg[k >> 12]) && memcmp(cm + k, m + k, 4096))
+        for (uint64_t j = k; j < k + 4096; j += 8) if (memcmp(cm + j, m + j, 8) && !nd++) first = base + j;
+    if (nd <= left) return true;
+    printf("COSIM MISMATCH at the end: %" PRIu64 " dwords of the memory differ, the first at %#" PRIx64 ", with %" PRIu64 " stores under way\n", nd, first, left);
+    return false;
+  }
   void report() override {
     printf("cosim: %" PRIu64 " instructions matched, %" PRIu64 " traps (%" PRIu64 " interrupts), %" PRIu64 " counter/mip reads replayed\n", n, ntrap, nint, npatch);
+    if (niol || nios) printf("cosim: %" PRIu64 " uncached loads and %" PRIu64 " uncached stores matched\n", niol, nios);
+    if (nscf) printf("cosim: %" PRIu64 " times SC failed with a reservation\n", nscf);
+    if (ndbg) printf("cosim: debug mode entered %" PRIu64 " times\n", ndbg);
   }
 };
 }

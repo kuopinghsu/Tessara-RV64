@@ -45,6 +45,11 @@ def x():
     return R.choice(XR)
 
 
+def xz():
+    """Destination of an integer result of the FPU, sometimes x0: the FPU writes that nowhere."""
+    return "x0" if R.random() < 0.15 else x()
+
+
 def f():
     return "f%d" % R.randrange(32)
 
@@ -231,9 +236,9 @@ def fp():
     elif k < 0.75:
         E("%s%s %s, %s, %s" % (R.choice(["fsgnj", "fsgnjn", "fsgnjx", "fmin", "fmax"]), s, f(), f(), f()))
     elif k < 0.80:
-        E("%s%s %s, %s, %s" % (R.choice(["feq", "flt", "fle"]), s, x(), f(), f()))
+        E("%s%s %s, %s, %s" % (R.choice(["feq", "flt", "fle"]), s, xz(), f(), f()))
     elif k < 0.86:
-        E("fcvt.%s%s %s, %s, %s" % (R.choice(["w", "wu", "l", "lu"]), s, x(), f(), rm))
+        E("fcvt.%s%s %s, %s, %s" % (R.choice(["w", "wu", "l", "lu"]), s, xz(), f(), rm))
     elif k < 0.92:
         i = R.choice(["w", "wu", "l", "lu"])
         exact = s == ".d" and i[0] == "w"
@@ -244,9 +249,9 @@ def fp():
         else:
             E("fcvt.d.s %s, %s" % (f(), f()))
     elif k < 0.96:
-        E("fclass%s %s, %s" % (s, x(), f()))
+        E("fclass%s %s, %s" % (s, xz(), f()))
     elif k < 0.98:
-        E("fmv.x.%s %s, %s" % ("w" if s == ".s" else "d", x(), f()))
+        E("fmv.x.%s %s, %s" % ("w" if s == ".s" else "d", xz(), f()))
     else:
         E("fmv.%s.x %s, %s" % ("w" if s == ".s" else "d", f(), x()))
 

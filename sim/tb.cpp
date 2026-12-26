@@ -1,5 +1,5 @@
 // ============================================================================
-// SoC testbench: AXI memory with configurable latency, CLINT, PLIC, 16550
+// SoC testbench: AXI memory with a fixed latency or a DDR5 model, CLINT, PLIC, 16550
 // UART, test finisher, ELF/binary loader, optional lockstep with Spike.
 // ============================================================================
 #include "Vtb_top.h"
@@ -8,6 +8,7 @@
 #include "verilated_fst_c.h"
 #endif
 #include "cosim.h"
+#include "ddr5.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -22,6 +23,9 @@
 #include <termios.h>
 #include <signal.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 
 static const uint64_t BASE = 0x80000000ull;
 static uint8_t* mem; static uint64_t memsz = 256ull << 20;
@@ -60,6 +64,7 @@ static Elf load_elf(const std::string& f) {
 struct Uart {
   uint8_t ier = 0, lcr = 0, mcr = 0, scr = 0, dll = 0, dlm = 0, fcr = 0; bool thri = false; std::deque<uint8_t> rx; FILE* log = nullptr; bool echo = true;
   std::string line; std::string expect, last; bool seen = false; uint64_t ntx = 0;
+  void reset() { ier = lcr = mcr = scr = dll = dlm = fcr = 0; thri = false; rx.clear(); }       // the text so far stays
   uint8_t iir() { if ((ier & 1) && !rx.empty()) return 4; if ((ier & 2) && thri) return 2; return 1; }
   bool irq() { return !(iir() & 1); }
   uint8_t read(unsigned a) {
@@ -104,34 +109,70 @@ static void dev_write(uint64_t a, int sz, uint64_t d) {
   else if (a >= 0xc000000) plic.write(a - 0xc000000, d);
   else if (a >= 0x2000000) { uint64_t o = a - 0x2000000; auto w = [&](uint64_t& r) { if (sz == 3) r = d; else if (o & 4) r = (r & 0xffffffffull) | (d << 32); else r = (r & ~0xffffffffull) | (uint32_t)d; };
     if (o < 4) msip = d & 1; else if ((o & ~7ull) == 0x4000) w(mtimecmp); else if ((o & ~7ull) == 0xbff8) w(mt); }
-  else if (a == 0x100000) { uint32_t v = d; if ((v & 0xffff) == 0x5555) { exit_code = 0; exit_why = "power off"; } else if ((v & 0xffff) == 0x3333) { exit_code = v >> 16; exit_why = "test finisher: fail"; } else if ((v & 0xffff) == 0x7777) { exit_code = 0; exit_why = "reset request"; } }
+  else if (a == 0x100000) { uint32_t v = d; if ((v & 0xffff) == 0x5555) { exit_code = 0; exit_why = "power off"; } else if ((v & 0xffff) == 0x3333) { exit_code = v >> 16 ? v >> 16 : 1; exit_why = "test finisher: fail"; } else if ((v & 0xffff) == 0x7777) { exit_code = 0; exit_why = "reset request"; } }
 }
 
 // ------------------------------------------------------------------ AXI slave
-struct RReq { uint64_t addr, due; unsigned len, size, burst, id, beat; bool io; uint64_t iov; };
+struct RReq { uint64_t addr, due; unsigned len, size, burst, id, beat; bool io; uint64_t iov; uint64_t seq = 0; };
 struct WReq { uint64_t addr; unsigned len, size, id, beat; };
 static uint64_t rng = 88172645463325252ull; static uint64_t rnd() { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return rng; }
+
+// ------------------------------------------------------------------ JTAG
+// Server for the remote bitbang protocol of OpenOCD, one character every DIV cycles.  With wait the simulation stands still
+// until the next character comes, so that a run always takes the same number of cycles.
+struct Jtag {
+  static const int DIV = 5;                          // TCK = clk / 10; that is only possible without any delay outside of the core
+  int lfd = -1, fd = -1; bool wait = false; std::string in; size_t at = 0; int tck = 0, tms = 1, tdi = 0, trst_n = 1;
+  void open(int port) {
+    sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(port); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); socklen_t n = sizeof a; int one = 1;
+    lfd = socket(AF_INET, SOCK_STREAM, 0); setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    if (lfd < 0 || bind(lfd, (sockaddr*)&a, sizeof a) || listen(lfd, 1)) { perror("jtag"); exit(2); }
+    getsockname(lfd, (sockaddr*)&a, &n); printf("jtag: remote bitbang on port %d\n", ntohs(a.sin_port)); fflush(stdout);
+    if (!wait) fcntl(lfd, F_SETFL, O_NONBLOCK);
+  }
+  void step(int tdo) {
+    if (fd < 0) { if (lfd < 0) return; fd = accept(lfd, nullptr, nullptr); if (fd < 0) return; int one = 1; setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one); }
+    if (at == in.size()) {
+      char b[4096]; ssize_t n = recv(fd, b, sizeof b, wait ? 0 : MSG_DONTWAIT);
+      if (n < 0 && !wait) return;
+      if (n <= 0) { close_client(); return; }
+      in.assign(b, n); at = 0;
+    }
+    char c = in[at++];
+    if (c >= '0' && c <= '7') { tck = (c - '0') >> 2 & 1; tms = (c - '0') >> 1 & 1; tdi = (c - '0') & 1; }
+    else if (c >= 'r' && c <= 'u') trst_n = !((c - 'r') >> 1);
+    else if (c == 'R') { char r = tdo ? '1' : '0'; if (send(fd, &r, 1, 0) != 1) close_client(); }
+    else if (c == 'Q') close_client();
+  }
+  void close_client() { close(fd); fd = -1; in.clear(); at = 0; if (wait) { close(lfd); lfd = -1; } }
+} jtag;
 
 static void usage() {
   printf("tb_top [options] [file.elf]\n"
     "  --bin file@addr      load a raw image (repeatable)\n  --boot addr          first pc (default: ELF entry or 0x80000000)\n  --mem MB             memory size (256)\n"
-    "  --lat N              cycles from read request to first beat (60)\n  --rand               random AXI back pressure\n  --max N              stop after N cycles\n"
-    "  --cosim              compare every instruction with Spike\n  --tdiv N             core cycles per mtime tick (100)\n  --no-ff              do not fast-forward time during WFI\n"
+    "  --lat N              cycles from read request to first beat (60)\n  --ddr5 LIST          DDR5 memory instead of the fixed latency, such as 5600B,clk=600,ch=1; \"on\" for the defaults (see below)\n  --rand               random AXI back pressure\n  --errline addr       reads of this cache line are answered with an error\n  --errn N             ... only the first N of them\n  --max N              stop after N cycles\n"
+    "  --cosim              compare every instruction with Spike\n  --tdiv N             core cycles per mtime tick (100)\n  --no-ff              do not fast-forward time during WFI\n  --ff N               mtime ticks per cycle during WFI (1)\n"
     "  --uart-log file      copy of the console output\n  --stdin              connect the terminal to the UART\n  --send text          type text (\\n allowed) after --expect was printed\n  --expect text        see --send; without --send: stop there\n"
     "  --btrace file        committed branches and jumps, for sim/bpmodel.cpp (window: --log-from/--log-to)\n"
-    "  --log file [--log-from N --log-to N]  commit log\n  --wave file.fst [--wave-from N --wave-to N]   (TRACE build)\n  --seed N  --stats  --quiet\n");
+    "  --log file [--log-from N --log-to N]  commit log\n  --wave file.fst [--wave-from N --wave-to N]   (TRACE build)\n  --seed N  --stats  --quiet\n"
+    "  --jtag port          JTAG for OpenOCD (remote_bitbang), 0: any free port\n  --jtag-wait          ... time passes only with the traffic of the debugger, for tests\n"
+    "  --gate               stop the clock in WFI while no interrupt, bus transfer or debugger needs it (not with --stdin, --send)\n"
+    "\nDDR5 parameters (defaults; the environment variable LV_DDR5 is used without --ddr5):\n  %s\n", Ddr5::help());
 }
 int main(int argc, char** argv) {
-  std::string elf, uartlog, wave, clog, btr, send; std::vector<std::pair<std::string,uint64_t>> bins; uint64_t boot = 0, maxc = ~0ull, tdiv = 100, lat = 60, lf = 0, lt = ~0ull, wf = 0, wt = ~0ull, statn = 0;
+  std::string elf, uartlog, wave, clog, btr, send, ddrs = getenv("LV_DDR5") ? getenv("LV_DDR5") : ""; std::vector<std::pair<std::string,uint64_t>> bins; uint64_t boot = 0, maxc = ~0ull, tdiv = 100, lat = 60, lf = 0, lt = ~0ull, wf = 0, wt = ~0ull, statn = 0;
+  uint64_t ffn = 1, errline = 0, errn = ~0ull; int jport = -1; bool gate = false; int off = 0; uint64_t ngate = 0;
   bool cosim = false, randbp = false, ff = true, use_stdin = false, stats = false, quiet = false; int seed = 1;
   for (int i = 1; i < argc; i++) { std::string a = argv[i]; auto nx = [&] { if (++i >= argc) { usage(); exit(2); } return std::string(argv[i]); }; auto nn = [&] { return strtoull(nx().c_str(), 0, 0); };
     if (a == "--bin") { auto s = nx(); auto k = s.rfind('@'); bins.push_back({s.substr(0, k), strtoull(s.c_str() + k + 1, 0, 0)}); }
-    else if (a == "--boot") boot = nn(); else if (a == "--mem") memsz = nn() << 20; else if (a == "--lat") lat = nn(); else if (a == "--rand") randbp = true; else if (a == "--max") maxc = nn();
-    else if (a == "--cosim") cosim = true; else if (a == "--tdiv") tdiv = nn(); else if (a == "--no-ff") ff = false; else if (a == "--uart-log") uartlog = nx(); else if (a == "--stdin") use_stdin = true;
+    else if (a == "--boot") boot = nn(); else if (a == "--mem") memsz = nn() << 20; else if (a == "--lat") lat = nn(); else if (a == "--ddr5") ddrs = nx(); else if (a == "--rand") randbp = true; else if (a == "--max") maxc = nn();
+    else if (a == "--cosim") cosim = true; else if (a == "--tdiv") tdiv = nn(); else if (a == "--no-ff") ff = false; else if (a == "--ff") ffn = nn(); else if (a == "--uart-log") uartlog = nx(); else if (a == "--stdin") use_stdin = true;
     else if (a == "--send") { auto s = nx(); for (size_t k = 0; k < s.size(); k++) if (s[k] == '\\' && k + 1 < s.size() && s[k+1] == 'n') { send += '\n'; k++; } else send += s[k]; }
     else if (a == "--expect") uart.expect = nx(); else if (a == "--log") clog = nx(); else if (a == "--btrace") btr = nx(); else if (a == "--log-from") lf = nn(); else if (a == "--log-to") lt = nn();
     else if (a == "--wave") wave = nx(); else if (a == "--wave-from") wf = nn(); else if (a == "--wave-to") wt = nn(); else if (a == "--seed") seed = nn(); else if (a == "--stats") stats = true; else if (a == "--stat-every") statn = nn(); else if (a == "--quiet") quiet = true;
+    else if (a == "--errline") errline = nn(); else if (a == "--errn") errn = nn(); else if (a == "--jtag") jport = nn(); else if (a == "--jtag-wait") jtag.wait = true; else if (a == "--gate") gate = true;
     else if (a[0] == '+') continue; else if (a[0] == '-') { usage(); return 2; } else elf = a; }
+  if (gate && (use_stdin || !send.empty())) { fprintf(stderr, "--gate does not work with --stdin and --send\n"); return 2; }
   rng += seed * 0x9E3779B97F4A7C15ull;
   mem = (uint8_t*)mmap(0, memsz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
   Elf e; if (!elf.empty()) { e = load_elf(elf); if (!boot) boot = e.entry; }
@@ -153,22 +194,45 @@ int main(int argc, char** argv) {
   if (!wave.empty()) { fprintf(stderr, "waves need the TRACE=1 build\n"); return 2; }
 #endif
   t->clk = 0; t->rst_n = 0; t->boot_pc = boot; t->dram_end = BASE + memsz; t->mtime = 0; t->irq_msip = t->irq_mtip = t->irq_meip = t->irq_seip = 0;
+  t->dbg_rst_n = 0; t->jtag_tck = 0; t->jtag_tms = 1; t->jtag_tdi = 0; t->jtag_trst_n = 1;
   t->arready = t->rvalid = t->awready = t->wready = t->bvalid = 0; t->eval();
   for (int i = 0; i < 5; i++) { t->clk = 1; t->eval(); t->clk = 0; t->eval(); }
-  t->rst_n = 1; t->eval();
+  t->rst_n = t->dbg_rst_n = 1; t->eval();
+  if (jport >= 0) { signal(SIGPIPE, SIG_IGN); jtag.open(jport); }      // a debugger that goes away does not end the simulation
+  bool dbg_q = false, tr_q = false;
   if (cs) cs->pmp(t->pmp_n);
 
+  Ddr5* ddr = ddrs.empty() ? nullptr : Ddr5::make(ddrs); uint64_t rseq = 0;
   std::deque<RReq> rq; std::deque<WReq> wq; std::deque<unsigned> bq; std::deque<std::pair<uint64_t,unsigned>> bdue;
-  int cur = -1; uint64_t ninst = 0, lastc = 0, npf[12] = {}, wfi = 0, dual = 0, nst = 0, narI = 0, narD = 0; uint64_t cprv[4] = {}; bool fail = false; int sent = 0; bool done = false; uint64_t send_at = 0;
+  int cur = -1; uint64_t ninst = 0, lastc = 0, npf[12] = {}, wfi = 0, ncm[4] = {}, nst = 0, narI = 0, narD = 0; uint64_t cprv[4] = {}; bool fail = false; int sent = 0; bool done = false; uint64_t send_at = 0;
   uint64_t roi_c0 = 0, roi_i0 = 0; (void)roi_c0; (void)roi_i0;
   auto T0 = std::chrono::steady_clock::now();
   // riscv-tests convention: a non-zero value written to tohost ends the run
   uint8_t* cm = (uint8_t*)mmap(0, memsz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);   // architectural memory (all committed stores)
   for (auto& r : images) memcpy(cm + r.first, mem + r.first, r.second);
+  std::vector<bool> cpg(memsz >> 12);               // pages the core has written
   while (!done) {
+    if (jport >= 0 && cyc % Jtag::DIV == 0) { jtag.step(t->jtag_tdo); t->jtag_tck = jtag.tck; t->jtag_tms = jtag.tms; t->jtag_tdi = jtag.tdi; t->jtag_trst_n = jtag.trst_n; }
+    if (t->ndmreset == t->rst_n) {                    // the debugger resets the core; the bus forgets what is under way
+      if (cs) { printf("--cosim cannot follow a reset\n"); fail = true; break; }
+      t->rst_n = !t->ndmreset; rq.clear(); wq.clear(); bdue.clear(); cur = -1; msip = 0; mtimecmp = ~0ull; plic = Plic(); uart.reset();
+    }
+    if (!t->rst_n || t->dbg) lastc = cyc;
+    if (gate) {                                       // the clock control of a system; the clock is back after two cycles
+      t->eval(); plic.level(10, uart.irq());
+      if (t->wfi_idle && !t->dbg_clk_req && t->rst_n && rq.empty() && wq.empty() && bdue.empty() && !t->arvalid && !t->awvalid && !t->wvalid
+          && !(msip & 1) && mt < mtimecmp && !plic.best(0) && !plic.best(1)) off = 3;
+      if (off && --off) {
+        ngate++; wfi++; lastc = cyc++; if (ff) mt += ffn; else if (cyc % tdiv == 0) mt++;
+        if (cyc >= maxc) { exit_why = "cycle limit"; done = true; }
+        if (stop_req) { exit_why = "interrupted"; done = true; }
+        continue;
+      }
+    }
     // ------------------------------------------------ drive the AXI inputs
     bool stallr = randbp && (rnd() & 3) == 0, stalla = randbp && (rnd() & 3) == 0, stallw = randbp && (rnd() & 3) == 0;
-    t->arready = rq.size() < 16 && !stalla; t->awready = wq.size() < 8 && !(randbp && (rnd() & 3) == 0); t->wready = !wq.empty() && !stallw;
+    if (ddr) { ddr->tick(cyc); for (auto& d : ddr->done) for (auto& r : rq) if (r.seq == d.first) r.due = d.second; ddr->done.clear(); }      // a read forgotten by a reset is not found
+    t->arready = rq.size() < 16 && !stalla && (!ddr || ddr->rd_room()); t->awready = wq.size() < 8 && !(randbp && (rnd() & 3) == 0) && (!ddr || ddr->wr_room(wq.size())); t->wready = !wq.empty() && !stallw;
     if (cur < 0 && !stallr) { for (size_t i = 0; i < rq.size(); i++) if (rq[i].due <= cyc) { bool older = false; for (size_t k = 0; k < i; k++) if (rq[k].id == rq[i].id) older = true; if (older) continue; cur = i; if (!randbp || (rnd() & 1)) break; } }
     static bool rhold = false;
     t->rvalid = cur >= 0 && (rhold || !stallr);
@@ -177,7 +241,7 @@ int main(int argc, char** argv) {
       if (r.burst == 2) { uint64_t tot = (uint64_t)nb * (r.len + 1), b = r.addr & ~(tot - 1); a = b + ((r.addr + r.beat * nb) & (tot - 1)); } else a = r.addr + r.beat * nb;
       uint32_t w[4] = {0,0,0,0};
       if (r.io) { uint8_t b[16] = {}; unsigned o = r.addr & 15; for (unsigned k = 0; k < nb; k++) b[o + k] = r.iov >> (8 * k); memcpy(w, b, 16); t->rresp = dev_ok(r.addr) ? 0 : 3; }
-      else { uint64_t al = a & ~15ull; if (al >= BASE && al + 16 <= BASE + memsz) { memcpy(w, mem + (al - BASE), 16); t->rresp = 0; } else t->rresp = 3; }
+      else { uint64_t al = a & ~15ull; if (al >= BASE && al + 16 <= BASE + memsz) { memcpy(w, mem + (al - BASE), 16); t->rresp = errline && errn && (al & ~63ull) == errline ? 2 : 0; } else t->rresp = 3; }
       for (int k = 0; k < 4; k++) t->rdata[k] = w[k];
       t->rid = r.id; t->rlast = r.beat == r.len;
     }
@@ -188,28 +252,32 @@ int main(int argc, char** argv) {
     t->eval();
     // ----------------------------------------------------- sample handshakes
     rhold = t->rvalid && !t->rready;
-    if (t->rvalid && t->rready) { auto& r = rq[cur]; if (r.beat == r.len) { rq.erase(rq.begin() + cur); cur = -1; } else r.beat++; }
+    if (t->rvalid && t->rready) { auto& r = rq[cur]; if (r.beat == r.len) { if (!r.io && (r.addr & ~63ull) == errline && errn) errn--; rq.erase(rq.begin() + cur); cur = -1; } else r.beat++; }
     if (t->bvalid && t->bready) bdue.pop_front();
     if (t->wvalid && t->wready) {
       auto& w = wq.front(); uint64_t a = (w.addr + w.beat * (1u << w.size)); uint8_t b[16]; memcpy(b, &t->wdata[0], 16);
       if (a >= BASE) { uint64_t al = a & ~15ull; for (int k = 0; k < 16; k++) if (t->wstrb >> k & 1) if (al + k < BASE + memsz) mem[al + k - BASE] = b[k]; }
-      else { unsigned o = a & 15, nb = 1u << w.size; uint64_t d = 0; for (unsigned k = 0; k < nb; k++) d |= (uint64_t)b[o + k] << (8 * k); if (t->wstrb >> o & 1) dev_write(a, w.size, d); }
+      else { unsigned o = a & 15, nb = 1u << w.size; uint64_t d = 0; for (unsigned k = 0; k < nb; k++) d |= (uint64_t)b[o + k] << (8 * k); if (t->wstrb >> o & 1) { if (cs && !fail && !cs->mmio_wr(a, w.size, d)) fail = true; dev_write(a, w.size, d); } }
       if (t->wlast != (w.beat == w.len)) { printf("AXI: wlast does not match awlen\n"); fail = true; done = true; }
-      if (w.beat == w.len) { bdue.push_back({cyc + 4, w.id}); wq.pop_front(); } else w.beat++;
+      if (w.beat == w.len) {
+        uint64_t ack = randbp ? 1 + rnd() % 60 : 4; if (ddr && w.addr >= BASE) { ddr->write(cyc, w.addr - BASE); ack = randbp ? ack + ddr->wack() : ddr->wack(); }
+        bdue.push_back({std::max(bdue.empty() ? 0 : bdue.back().first, cyc + ack), w.id}); wq.pop_front(); } else w.beat++;
     }
     if (t->awvalid && t->awready) wq.push_back({t->awaddr, t->awlen, t->awsize, t->awid, 0});
     if (t->arvalid && t->arready) {
       RReq r{t->araddr, cyc + lat, t->arlen, t->arsize, t->arburst, t->arid, 0, t->araddr < BASE, 0};
       if (randbp) r.due = cyc + 1 + rnd() % (2 * lat + 1);
-      if (r.io) { r.due = cyc + 8; r.iov = dev_ok(r.addr) ? dev_read(r.addr, r.size) : 0; if (r.size < 3) r.iov &= (1ull << (8 << r.size)) - 1; if (cs && dev_ok(r.addr)) cs->mmio(r.addr, r.iov); }
+      if (r.io) { r.due = cyc + 8; r.iov = dev_ok(r.addr) ? dev_read(r.addr, r.size) : 0; if (r.size < 3) r.iov &= (1ull << (8 << r.size)) - 1; if (cs && !fail && dev_ok(r.addr) && !cs->mmio(r.addr, r.size, r.iov)) fail = true; if (randbp) r.due = cyc + 1 + rnd() % 40; }
       else if (r.id >> 2 == 1) narI++; else narD++;
+      if (ddr && !r.io && r.addr < BASE + memsz) { r.due = ~0ull; r.seq = ++rseq; ddr->read(cyc, r.addr - BASE, r.seq); }
       rq.push_back(r);
     }
     // --------------------------------------------------------------- commits
-    for (int k = 0; k < 2 && !fail; k++) {
-      if (!(k ? t->c1_v : t->c0_v)) continue;
-      Commit c = k ? Commit{t->c1_pc, t->c1_wd, t->c1_inst, (bool)t->c1_rdv, (bool)t->c1_fp, (bool)t->c1_rvc, t->c1_rd} : Commit{t->c0_pc, t->c0_wd, t->c0_inst, (bool)t->c0_rdv, (bool)t->c0_fp, (bool)t->c0_rvc, t->c0_rd};
-      ninst++; lastc = cyc; if (k) dual++;
+    for (int k = 0; k < 4 && !fail; k++) {
+      if (!(t->c_v >> k & 1)) break;
+      auto b = [k](unsigned x) { return bool(x >> k & 1); };
+      Commit c{t->c_pc[k], t->c_wd[k], t->c_inst[k], b(t->c_rdv), b(t->c_fp), b(t->c_rvc), t->c_rd[k], (bool)t->dbg};
+      ninst++; lastc = cyc; ncm[k]++;
       if (bt && cyc >= lf && cyc < lt) {      // one record for every control transfer
         if (brv) { br.next = c.pc; fwrite(&br, sizeof br, 1, bt); }
         // info: 0 conditional, 1 jump, 2 call, 3 return; +4 indirect; +8 compressed
@@ -222,9 +290,14 @@ int main(int argc, char** argv) {
       if (cl && cyc >= lf && cyc < lt) { fprintf(cl, "%" PRIu64 " %d %016" PRIx64 " %08x", cyc, t->prv, c.pc, c.inst); if (c.rdv) fprintf(cl, " %c%d %016" PRIx64, c.fp ? 'f' : 'x', c.rd, c.wd); fputc('\n', cl); }
       if (cs && !cs->commit(c)) fail = true;
     }
+    if (cs && !fail && tr_q && t->xtval_v && !cs->xtval(t->mtval, t->stval)) fail = true;     // one cycle after the trap
+    tr_q = t->tr_v;
     if (t->tr_v && !fail) { lastc = cyc; brv = false; if (cl && cyc >= lf && cyc < lt) fprintf(cl, "%" PRIu64 " trap %s %d epc %016" PRIx64 "\n", cyc, t->tr_int ? "int" : "exc", t->tr_cause, t->tr_epc); if (cs && !cs->trap(t->tr_int, t->tr_cause, t->tr_epc)) fail = true; }
+    if (cs && !fail && dbg_q && !t->dbg && !cs->resume()) fail = true;
+    if (cs && !fail && t->dbg_in && !cs->debug(t->tr_epc)) fail = true;
+    dbg_q = t->dbg;
     if (t->st_v) {
-      nst++; uint64_t a = t->st_pa; for (int k = 0; k < 8; k++) if (t->st_mask >> k & 1) cm[a + k - BASE] = t->st_data >> (8 * k);
+      nst++; uint64_t a = t->st_pa; cpg[(a - BASE) >> 12] = true; for (int k = 0; k < 8; k++) if (t->st_mask >> k & 1) cm[a + k - BASE] = t->st_data >> (8 * k);
       if (e.tohost && a == (e.tohost & ~7ull)) { uint64_t v; memcpy(&v, cm + (e.tohost - BASE), 8);
         if (v) { exit_code = v >> 1; exit_why = "tohost"; } } }
     if (t->wfi_idle) { wfi++; lastc = cyc; }
@@ -240,15 +313,15 @@ int main(int argc, char** argv) {
 #endif
     t->clk = 0;
     cyc++;
-    if ((ff && t->wfi_idle) || cyc % tdiv == 0) mt++;
+    if (ff && t->wfi_idle) mt += ffn; else if (cyc % tdiv == 0) mt++;
     if (exit_code >= 0) done = true;
     if (fail) { done = true; }
     if (cyc >= maxc) { exit_why = "cycle limit"; done = true; }
-    if (cyc - lastc > 20000 + 200 * lat) { printf("no commit for %" PRIu64 " cycles, last pc %016" PRIx64 "\n", cyc - lastc, (uint64_t)t->c0_pc); fail = true; done = true; }
+    if (cyc - lastc > 20000 + 200 * lat) { printf("no commit for %" PRIu64 " cycles, last pc %016" PRIx64 "\n", cyc - lastc, (uint64_t)t->c_pc[0]); fail = true; done = true; }
     if (stop_req) { exit_why = "interrupted"; done = true; }
     if (uart.seen) { if (send.empty()) { exit_code = 0; exit_why = "expected text"; done = true; } else if ((size_t)sent < send.size() && cyc >= send_at && uart.rx.size() < 8) { uart.rx.push_back(send[sent++]); send_at = cyc + 20000; } }
     if (use_stdin && (cyc & 0xfff) == 0) { uint8_t b[16]; int n = read(0, b, 16); for (int k = 0; k < n; k++) { if (b[k] == 0x1d) stop_req = 1; else uart.rx.push_back(b[k]); } }
-    if (statn && cyc % statn == 0) { double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - T0).count(); fprintf(stderr, "[%" PRIu64 "M cycles, %" PRIu64 "M inst, %.0f kHz, pc %016" PRIx64 "]\n", cyc / 1000000, ninst / 1000000, cyc / s / 1000, (uint64_t)t->c0_pc); }
+    if (statn && cyc % statn == 0) { double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - T0).count(); fprintf(stderr, "[%" PRIu64 "M cycles, %" PRIu64 "M inst, %.0f kHz, pc %016" PRIx64 "]\n", cyc / 1000000, ninst / 1000000, cyc / s / 1000, (uint64_t)t->c_pc[0]); }
   }
   double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - T0).count();
   t->final();
@@ -257,13 +330,17 @@ int main(int argc, char** argv) {
 #endif
   if (cl) fclose(cl);
   if (uart.log) fclose(uart.log);
+  if (cs && !fail && exit_code == 0 && !cs->memory(cm, cpg, nst)) fail = true;
   int rc = fail ? 1 : exit_code > 0 ? 1 : (exit_code == 0 ? 0 : (exit_why == "cycle limit" ? 3 : 4));
   printf("%s%s%s (code %d) cycles %" PRIu64 " instructions %" PRIu64 " IPC %.3f\n", uart.ntx && uart.echo ? "\n" : "", rc ? "FAIL: " : "PASS: ", exit_why.empty() ? "stopped" : exit_why.c_str(), exit_code, cyc, ninst, (double)ninst / (cyc - wfi ? cyc - wfi : 1));
+  if (gate) printf("clock stopped for %" PRIu64 " cycles\n", ngate);
   if (cs) cs->report();
+  if (ddr && (stats || !quiet)) ddr->report(cyc);
   if (stats) {
     static const char* nm[12] = {"I$ misses", "D$ misses", "page walks", "branches/indirect jumps resolved", "mispredicts", "decode redirects", "memory order replays", "load speculation cancels", "decode empty", "rename stalled", "dispatch stalled", "loads started on port 1"};
     for (int k = 0; k < 12; k++) printf("  %-34s %12" PRIu64 "  %.2f/kinst\n", nm[k], npf[k], 1000.0 * npf[k] / (ninst ? ninst : 1));
-    printf("  %-34s %12" PRIu64 "\n  %-34s %12" PRIu64 "\n  %-34s %12" PRIu64 "\n", "dual commits", dual, "cacheable stores", nst, "WFI cycles", wfi);
+    printf("  %-34s %12" PRIu64 "\n  %-34s %12" PRIu64 "\n  %-34s %12" PRIu64 "\n", "cycles with 2 or more commits", ncm[1], "cacheable stores", nst, "WFI cycles", wfi);
+    printf("  cycles with 1/2/3/4 commits: %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 "\n", ncm[0] - ncm[1], ncm[1] - ncm[2], ncm[2] - ncm[3], ncm[3]);
     printf("  cycles in U/S/M: %" PRIu64 " %" PRIu64 " %" PRIu64 "\n  AXI line reads I/D: %" PRIu64 " %" PRIu64 "\n  %.1f s, %.0f kHz\n", cprv[0], cprv[1], cprv[3], narI, narD, s, cyc / s / 1000);
   }
   return rc;

@@ -1,0 +1,72 @@
+// Decoder against Spike.  sweep 32 MODE | sweep 16 : legality of every encoding; for compressed ones also the effect of the expansion
+#define private public
+#define protected public
+#include "riscv/processor.h"
+#include "riscv/mmu.h"
+#include "../spike_lv64.h"
+#undef private
+#undef protected
+#include "riscv/simif.h"
+#include "riscv/disasm.h"
+#include "Vdecode_tb.h"
+#include <iostream>
+#include <map>
+#include <random>
+using namespace std;
+static const uint64_t B = 0x80000000, N = 1 << 20;
+struct S : simif_t { cfg_t cfg; processor_t* p; map<size_t, processor_t*> h; vector<char> m = vector<char>(N);
+  S() { cfg.isa = "rv64imafdc_zicsr_zifencei_zicntr_zihpm_zba_zbb_zbs_zicond_sstc_svade"; cfg.priv = "MSU"; cfg.pmpregions = 16; cfg.pmpgranularity = 4096; cfg.trigger_count = 0; cfg.hartids = {0};
+    p = new processor_t(cfg.isa, cfg.priv, &cfg, this, 0, false, stderr, cerr); h[0] = p; p->set_max_vaddr_bits(39); p->reset(); lv64_choices(p); }
+  char* addr_to_mem(reg_t a) override { return a >= B && a < B + N ? &m[a - B] : nullptr; }
+  bool mmio_fetch(reg_t, size_t, uint8_t*) override { return false; } bool mmio_load(reg_t, size_t, uint8_t*) override { return false; } bool mmio_store(reg_t, size_t, const uint8_t*) override { return false; }
+  void proc_reset(unsigned) override {} const cfg_t& get_cfg() const override { return cfg; } const map<size_t, processor_t*>& get_harts() const override { return h; } const char* get_symbol(uint64_t) override { return nullptr; } };
+enum { OK = -1, WFI = -2 };
+struct M { int prv; bool fs; int frm; bool tvm, tw, tsr; const char* n; };
+static const M md[] = { {3,1,0,0,0,0,"M"}, {0,0,0,0,0,0,"U, FS off"}, {1,1,5,1,1,1,"S, frm 5, TVM TW TSR"}, {1,1,7,0,0,0,"S, frm 7"}, {0,1,4,0,0,0,"U, frm 4"}, {3,0,0,1,1,1,"M, FS off, TVM TW TSR"} };
+static void mode(S& s, const M& m) { auto* t = s.p->get_state(); s.p->set_privilege(3, false); t->mstatus->write((m.fs ? MSTATUS_FS : 0)); if (m.fs) t->frm->write(m.frm);
+  t->mstatus->write((m.fs ? MSTATUS_FS : 0) | (m.tvm ? MSTATUS_TVM : 0) | (m.tw ? MSTATUS_TW : 0) | (m.tsr ? MSTATUS_TSR : 0)); s.p->set_privilege(m.prv, false); }
+static int run(S& s, insn_t i, uint64_t pc, uint64_t& npc) { try { npc = s.p->decode_insn(i)(s.p, i, pc); return OK; } catch (trap_t& t) { return t.cause(); } catch (...) { return WFI; } }
+int main(int c, char** a) {
+  S s; Vdecode_tb d; auto* t = s.p->get_state(); uint64_t n = 0, bad = 0, ni = 0; auto* dis = s.p->get_disassembler();
+  auto dut = [&](uint32_t w, const M& m) { d.raw = w; d.prv = m.prv; d.fs_off = !m.fs; d.frm = m.frm; d.tvm = m.tvm; d.tw = m.tw; d.tsr = m.tsr; d.eval(); };
+  auto say = [&](uint32_t w, const M& m, const char* what, int r) { if (++bad <= 40) printf("%08x %-34s mode %s: %s (core exc %d cause %d, Spike %d)\n", w, dis->disassemble(insn_t(w)).c_str(), m.n, what, d.exc, d.cause, r); };
+  if (atoi(a[1]) == 32) {
+    const M& m = md[atoi(a[2])]; mode(s, m); auto ms = t->mstatus->read();
+    static const int rs[] = {0, 1, 10}, rd[] = {0, 1, 9};
+    for (int o = 0; o < 32; o++) for (int f = 0; f < 8; f++) { if (o == 0x1c && f != 0 && f != 4) continue;       // CSR instructions: checked on the whole core
+      for (int k = 0; k < 4096; k++) for (int r : rs) for (int q : rd) {
+        uint32_t w = (k << 20) | (r << 15) | (f << 12) | (q << 7) | (o << 2) | 3; dut(w, m);
+        if ((o & 7) == 7) { if (!d.exc || d.cause != 2) say(w, m, "longer than 32 bits, not illegal", 0); n++; continue; }
+        for (int x = 1; x < 32; x++) t->XPR.write(x, B + 0x8000);
+        uint64_t np; int e = run(s, insn_t(w), B, np); n++; ni += e == 2;
+        bool sys = o == 0x1c; if (sys) { if (t->prv != m.prv || t->mstatus->read() != ms) mode(s, m); }
+        bool ci = d.exc && d.cause == 2; if (ci != (e == 2)) say(w, m, "legality differs", e);
+        else if (sys && (e == 8 || e == 9 || e == 11 || e == 3) && (!d.exc || d.cause != e)) say(w, m, "cause differs", e);
+        else if (d.exc && !ci && e != d.cause) say(w, m, "exception of the core only", e); } }
+  } else {
+    mt19937_64 R(1); for (const M& m : { md[0], md[1] }) { mode(s, m);
+      for (uint32_t w = 0; w < 65536; w++) { if ((w & 3) == 3) continue;
+        for (int k = 0; k < 24; k++) { dut(w, m);
+          uint64_t x0[32]; freg_t f0[32]; vector<char> mem0;
+          for (int x = 1; x < 32; x++) x0[x] = k % 3 == 0 ? B + 0x8000 + (R() % 4096) * 8 : k % 3 == 1 ? R() : (uint64_t)(int64_t)(int32_t)R() >> (R() % 40);
+          x0[2] = B + 0x40000 + 16 * (R() % 64); if (k % 4 == 1) for (int x = 8; x < 16; x++) if (R() & 1) x0[x] = 0;
+          for (int x = 0; x < 32; x++) { f0[x].v[0] = R(); f0[x].v[1] = ~0ull; }
+          auto set = [&] { for (int x = 1; x < 32; x++) t->XPR.write(x, x0[x]); for (int x = 0; x < 32; x++) t->FPR.write(x, f0[x]); };
+          for (int j = 0; j < 8; j++) { ((uint64_t*)&s.m[0x8000])[R() % 8192] = R(); ((uint64_t*)&s.m[0x40000])[R() % 256] = R(); }
+          struct St { uint64_t x[32]; uint64_t f[32]; uint64_t np; int e; vector<char> lo, sp; } q[2];
+          for (int v = 0; v < 2; v++) { if (v && q[0].e == 2) break;
+            vector<char> keep; if (k < 6) keep = s.m; else keep.clear();
+            static vector<char> cp(N); if (k < 6) cp = s.m;
+            set(); insn_t i(v ? d.x : w); q[v].np = 0; q[v].e = run(s, i, B + 0x100, q[v].np);
+            for (int x = 0; x < 32; x++) { q[v].x[x] = t->XPR[x]; q[v].f[x] = t->FPR[x].v[0]; }
+            if (k < 6) { q[v].lo.assign(s.m.begin(), s.m.end()); s.m = cp; } }
+          n++; ni += q[0].e == 2; bool ci = d.exc && d.cause == 2;
+          if (ci != (q[0].e == 2)) { say(w, m, "legality differs", q[0].e); break; }
+          if (ci) { if (d.inst != w) say(w, m, "mtval value", 2); break; }
+          uint64_t pc = B + 0x100; bool same = q[0].e == q[1].e; if (same && q[0].e == OK) { same = q[0].np == q[1].np || (q[1].np == pc + 4 && q[0].np == pc + 2); }
+          for (int x = 0; x < 32; x++) { bool link = x == 1 && q[1].x[1] == pc + 4 && q[0].x[1] == pc + 2; if (!link && q[0].x[x] != q[1].x[x]) same = false; if (q[0].f[x] != q[1].f[x]) same = false; }
+          if (q[0].lo != q[1].lo) same = false;
+          if (!same) { char b[80]; snprintf(b, sizeof b, "effect differs from %s", dis->disassemble(insn_t(d.x)).c_str()); say(w, m, b, q[1].e); break; } } } }
+  }
+  printf("%s %s: %llu cases, %llu illegal, %llu differences\n", a[1], c > 2 ? md[atoi(a[2])].n : "", (unsigned long long)n, (unsigned long long)ni, (unsigned long long)bad); return bad != 0;
+}

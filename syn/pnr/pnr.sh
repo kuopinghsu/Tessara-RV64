@@ -1,6 +1,6 @@
 #!/bin/bash
 # usage: syn/pnr/pnr.sh [first step] [last step]
-# steps: netlist floorplan place opt cts pull groute route finish gds drc      results and logs in syn/build/pnr (or $OUT)
+# steps: netlist floorplan place opt cts pull limits groute route finish gds drc      results and logs in syn/build/pnr (or $OUT)
 # PERIOD_PS: clock (1667), THREADS (8), SYN: directory of the synthesis (syn/build/synth), OPTS: options of a single step
 # SRAM: models of the memories (syn/lib), made only if they are missing
 set -e -o pipefail
@@ -11,7 +11,7 @@ kl() { docker run --rm --network none --name "lvpnr_kl_$$_$RANDOM" -v "$ROOT/syn
 kl_sh() { docker run --rm --network none --name "lvpnr_sh_$$_$RANDOM" --memory "${MEM:-10g}" --memory-swap 20g --oom-score-adj 1000 -v "$ROOT/syn/pnr":/syn:ro -v "$OUT":/o "$IMAGE" sh "$@"; }
 trap 'c=$?; [ $c = 0 ] || { echo "step $s FAILED (exit status $c), log: $OUT/$s.log"; grep -hE "ERROR|^Error" "$OUT/$s.log" | tail -5; }' EXIT
 main() {                                           # a function, so that bash has read all of it before the first step starts
-for s in netlist floorplan place opt cts pull groute route finish gds drc; do
+for s in netlist floorplan place opt cts pull limits groute route finish gds drc; do
   [ $s = "$FIRST" ] && on=1; [ $on = 1 ] || continue
   echo "== $s  $(date +%H:%M:%S)"
   case $s in
@@ -25,10 +25,13 @@ for s in netlist floorplan place opt cts pull groute route finish gds drc; do
              python3 "$ROOT/syn/pnr/drc_count.py" "$OUT/drc/antenna.lyrdb" >> "$OUT/drc.txt"
              if grep -q _ANTENNA "$OUT/drc.txt"; then echo "antenna rule:" >> "$OUT/drc.txt"; kl -r /syn/antenna.py | grep -v UNITS >> "$OUT/drc.txt"; fi
              cat "$OUT/drc.txt" ;;
-    pull)    src=cts; for k in $(seq "${ROUNDS:-2}"); do                    # closer together what is late
+    pull)    src=cts; best=-999; for k in $(seq "${ROUNDS:-2}"); do        # closer together what is late; the best round counts
                OPTS="pull $src" "$ROOT/syn/pnr/or.sh" pull_dump.tcl "$OUT"; python3 "$ROOT/syn/pnr/pull.py" "$OUT"
                OPTS="pull $src" "$ROOT/syn/pnr/or.sh" pull.tcl "$OUT"; src=pull
-             done > "$OUT/$s.log" 2>&1 ;;
+               ws=$(awk '/step finished: worst slack/ { w = $6 } END { print w }' "$OUT/$s.log")
+               if awk -v a="$ws" -v b="$best" 'BEGIN { exit !(a > b) }'; then best=$ws; ln -f "$OUT/pull.odb" "$OUT/pull_best.odb"; fi
+               rm -f "$OUT/pull.odb"; cp "$OUT/pull_best.odb" "$OUT/pull.odb"; echo "round $k: $ws ns, best so far $best ns"
+             done > "$OUT/$s.log" 2>&1; rm -f "$OUT/pull_best.odb" ;;
     groute)  OPTS="$OPTS only pins" "$ROOT/syn/pnr/or.sh" groute.tcl "$OUT" > "$OUT/$s.log" 2>&1
              OPTS="$OPTS from pins" "$ROOT/syn/pnr/or.sh" groute.tcl "$OUT" >> "$OUT/$s.log" 2>&1
              "$ROOT/syn/pnr/or.sh" gtime.tcl "$OUT" >> "$OUT/$s.log" 2>&1 ;;

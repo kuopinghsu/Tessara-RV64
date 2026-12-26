@@ -4,7 +4,8 @@
 usage: run_tests.py SIM RESULT_DIR "SIM OPTIONS" ELF...
 
 Each program writes RESULT_DIR/<suite>-<name>.log (an existing log is
-overwritten).  The exit status is 1 when any program fails.
+overwritten).  For a simulator in build/obj_X the directory is RESULT_DIR_X, so
+that several cores can be tested at the same time.  The exit status is 1 when any program fails.
 """
 import concurrent.futures
 import os
@@ -19,6 +20,7 @@ def label(path):
 
 def main():
     sim, out, opts, elfs = sys.argv[1], sys.argv[2], sys.argv[3].split(), sys.argv[4:]
+    out += re.sub("^obj", "", os.path.basename(os.path.dirname(os.path.abspath(sim))))
     os.makedirs(out, exist_ok=True)
     limit = os.environ.get("MAXC", "3000000")
 

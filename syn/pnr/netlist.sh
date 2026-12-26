@@ -19,5 +19,5 @@ check -assert
 tee -o /o/netlist.stat stat -liberty /lib45/$LIB -liberty /sram/lvram.lib
 write_verilog -noattr -noexpr -nohex -nodec /o/netlist.v
 Y
-docker run --rm --network none -v "$OUT":/o -v "$PDK/lib":/lib45:ro -v "$SRAM":/sram:ro lv64-tools yosys -q -l /o/netlist.log /o/netlist.ys
+docker run --rm --network none --memory "${MEM:-6g}" --memory-swap 20g --oom-score-adj 1000 -v "$OUT":/o -v "$PDK/lib":/lib45:ro -v "$SRAM":/sram:ro lv64-tools yosys -q -l /o/netlist.log /o/netlist.ys
 tail -4 "$OUT/netlist.stat"; ls -la "$OUT/netlist.v"

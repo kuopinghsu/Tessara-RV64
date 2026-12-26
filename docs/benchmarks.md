@@ -1,0 +1,599 @@
+# Benchmarks
+
+Performance of the core for 1, 2 and 4 instructions per cycle, in order and out of order, and for different sizes of the
+branch target buffer (BTB), the store queue, the store buffer and the reorder buffer.
+
+[performance_matrix.png](performance_matrix.png) shows the main tables on one page.
+
+In short:
+
+- **CoreMark/MHz**, `-O2` / `-O3`: 3.28 / 3.47 with 1 issue, 5.84 / 6.07 with 2 and 8.23 / 8.46 with 4.
+- **Over all 12 programs** 2 issues are 61 % faster than one, and 4 issues 27 % faster than two.
+- **Issue order**: out of order is worth 6 %, 30 % and 48 % over all programs at 1, 2 and 4 issues, for CoreMark more.
+- **BTB and store buffer** are needed: without the BTB the core loses 37 to 56 % of its speed, without the store buffer 25 to 49 %.
+- **Sizes**: the defaults are large enough for these programs. Doubling any of them adds 0.6 % at most over all programs or, for
+  the reorder buffer, to CoreMark. Only Dhrystone gains clearly from a store queue of 32 entries.
+
+## Configurations
+
+| Option of `make` | Macro | Values | Default |
+|---|---|---|---|
+| `ISSUE=` | `LV_ISSUE` | 1, 2, 4 | 2 |
+| `BTB=` | `LV_BTB_N` | 0, or 64 to 16384 entries, power of two | 1024, with `ISSUE=4` 2048 |
+| `SQ=` | `LV_SQ_N` | 4 to 64 entries, power of two, at least twice `ISSUE` | 16 |
+| `SB=` | `LV_SB_N` | 0, or 2 to 64 entries, power of two | 8 |
+| `ROB=` | `LV_ROB_N` | 4 to 256 entries, power of two, at least twice `ISSUE` | 64, with `ISSUE=1` 32, with `ISSUE=4` 128 |
+| `OOO=` | `LV_OOO` | 1: out of order, 0: in order | 1 |
+
+The options can be combined, for example `make coremark ISSUE=4 BTB=4096 SB=16`. Every combination is
+built in its own directory. Other values stop the build with a message.
+
+* **BTB**: remembers where taken branches and jumps go. Two ways; the entries are the total of all ways and banks.
+* **Store queue**: holds a store from dispatch until it has left for the store buffer, which is after its commit.
+* **Store buffer**: holds committed stores until the D-cache has taken them, also while a missing line is loaded. An entry
+  has 16 bytes, and stores to the same 16 bytes share it. The RTL calls it write buffer.
+* **Reorder buffer**: holds every instruction from dispatch to commit, so it limits how far the core looks ahead.
+
+**`OOO=0`** makes the core issue strictly in program order. An instruction starts only if every older one has started or
+starts in the same cycle, and at most `ISSUE` instructions start in a cycle. One that has to wait holds up all younger ones.
+If a load turns out to miss the D-cache, everything issued after the first instruction that needs its result starts again.
+Everything else is the same in both modes: caches, branch prediction, pipeline length, register renaming, and loads that
+miss without stopping the core until their result is needed. The comparison therefore shows what the order of issue alone is
+worth. A core designed for in-order issue would be smaller, and it could have a shorter pipeline.
+
+The value 0 leaves a structure out:
+
+* **`BTB=0`** removes the BTB and its memories. The core then predicts no taken branch at the fetch. Decode finds direct
+  jumps; taken conditional branches and indirect jumps cost a full misprediction every time. The direction tables stay in the
+  design but have no effect, because only a branch that is in the BTB is predicted.
+* **`SB=0`** removes the store buffer. One register is left, through which a store goes to the D-cache. The next store
+  leaves the store queue only when it has been written, and stores are not merged.
+
+The issue width also sets the other sizes. They have macros of their own in `rtl/lv_pkg.sv`.
+
+| | 1 issue | 2 issues | 4 issues |
+|---|--:|--:|--:|
+| Instructions fetched per cycle, bytes | 16 | 16 | 32 |
+| Decoded, renamed, committed per cycle | 1 | 2 | 4 |
+| Integer ALUs | 1 | 2 | 4 |
+| Branches resolved per cycle | 1 | 1 | 2 |
+| Loads per cycle | 1 | 2 | 2 |
+| Reorder buffer | 32 | 64 | 128 |
+| Integer physical registers | 64 | 96 | 128 |
+| Load queue | 16 | 32 | 32 |
+| Memory issue queue | 8 | 12 | 24 |
+
+Caches are the same everywhere: 32 KiB for instructions, 16 KiB for data, no second level.
+
+## Method
+
+* RTL simulation with Verilator. The numbers are clock cycles of the RTL, not of a model.
+* Memory answers 60 cycles after a read request, then delivers 16 bytes per cycle. [DDR5 memory](#ddr5-memory) has its own section.
+* GCC 15.2, `-march=rv64gc_zba_zbb_zbs_zicond`, `-O2`. The flags of the second CoreMark line are in `sw/coremark.mk`.
+* CoreMark is the 2K performance run with 10 iterations, and its check values are compared. The rules ask for
+  at least 10 seconds, so these are not official scores.
+  With 100 iterations the branch predictor has learned more: 3.29, 5.89 and 8.37 CoreMark/MHz with 1, 2 and 4 issues and `-O2`,
+  3.49, 6.16 and 8.66 with the second line of flags.
+* The programs are the same files for all configurations. All memories start with zeros, so a run can be repeated exactly.
+* One structure is changed at a time. The others keep their defaults, which are **bold** in the tables.
+* "Speed" is the geometric mean over the 12 programs (both CoreMark builds and ten kernels), relative to the default of
+  the same issue width.
+* Results per cycle say nothing about the clock. A wider core or a larger buffer can cost clock frequency; see
+  [Clock and area](#clock-and-area).
+
+## Issue width
+
+<!-- table scores -->
+|  | 1 issue | 2 issues | 4 issues |
+|---|--:|--:|--:|
+| CoreMark/MHz, `-O2` | 3.28 | 5.84 | 8.23 |
+| CoreMark/MHz, `-O3` and unrolling | 3.47 | 6.07 | 8.46 |
+| Dhrystone, DMIPS/MHz | 1.96 | 3.55 | 5.05 |
+| Speed over all 12 programs, 2 issues = 1.00 | 0.62 | 1.00 | 1.27 |
+<!-- end -->
+
+<!-- table ipc -->
+| Program | Instructions | IPC, 1 issue | 2 issues | 4 issues | Mispredicts per 1000, 2 issues | 4 issues |
+|---|--:|--:|--:|--:|--:|--:|
+| coremark -O2 | 2,980,778 | 0.98 | 1.74 | 2.45 | 2.3 | 2.4 |
+| coremark -O3 | 2,814,539 | 0.98 | 1.71 | 2.38 | 2.4 | 2.5 |
+| dhrystone | 144,519 | 0.99 | 1.80 | 2.56 | 0.5 | 0.6 |
+| median | 3,995 | 0.74 | 1.07 | 1.43 | 43.3 | 40.8 |
+| multiply | 23,611 | 1.00 | 1.99 | 3.44 | 2.2 | 2.6 |
+| qsort | 122,911 | 0.54 | 0.67 | 0.74 | 48.3 | 49.1 |
+| rsort | 146,578 | 0.94 | 1.68 | 1.94 | 0.5 | 0.6 |
+| towers | 3,246 | 0.89 | 1.28 | 1.19 | 18.4 | 19.0 |
+| vvadd | 2,411 | 0.99 | 1.96 | 3.77 | 14.5 | 17.6 |
+| memcpy | 5,515 | 0.40 | 0.49 | 0.48 | 2.8 | 3.3 |
+| mm | 24,480 | 1.00 | 1.52 | 1.55 | 0.7 | 0.7 |
+| spmv | 28,797 | 0.82 | 1.38 | 1.67 | 18.6 | 20.1 |
+<!-- end -->
+
+- CoreMark uses the width well: 78 % more with the second issue, another 41 % with four (`-O2`).
+- `multiply` and `vvadd` come close to the limit: 3.44 and 3.77 instructions per cycle with 4 issues.
+- `memcpy`, `mm` and `towers` gain at most 2 % from 4 issues or get up to 7 % slower. `memcpy` waits for the memory: the
+  copy loop in the table below moves 1.2 to 1.3 bytes per cycle at every width. The number of loads per cycle is two for both.
+- `qsort` and `median` have 37 to 49 mispredictions for every 1000 instructions. More issues do not shorten these waits.
+
+Latencies and rates from `sw/bench/latency.c`:
+
+<!-- table micro -->
+|  | 1 issue | 2 issues | 4 issues |
+|---|--:|--:|--:|
+| load to use, L1 hit (cycles) | 3.00 | 3.00 | 3.00 |
+| load to use, memory (cycles) | 74.00 | 74.00 | 74.00 |
+| integer ALU instructions per cycle | 0.87 | 1.74 | 2.33 |
+| loads per cycle, L1 hits | 0.88 | 1.77 | 1.99 |
+| list search (cycles per element) | 6.26 | 3.24 | 3.55 |
+| store to load forwarding (cycles) | 10.99 | 10.97 | 10.97 |
+| fmadd.d latency (cycles) | 5.00 | 5.00 | 5.00 |
+| mul latency (cycles) | 3.00 | 2.98 | 2.97 |
+| memory read (bytes/cycle) | 1.78 | 3.16 | 3.16 |
+| memory write (bytes/cycle) | 1.72 | 1.72 | 1.72 |
+| memcpy (bytes/cycle) | 1.30 | 1.20 | 1.31 |
+<!-- end -->
+
+## Clock and area
+
+Synthesis of `lv_top` with `syn/synth.sh 500 4` for the open Nangate 45 nm library, default sizes. This is an estimate to compare the
+cores: typical corner, a fixed 3 fF of wire for each connection, no placement. A layout is slower in most cases; for 2 issues it reaches
+600 MHz, see [layout.md](layout.md).
+
+| | 1 issue | 2 issues | 4 issues | 2 issues, in order |
+|---|--:|--:|--:|--:|
+| Clock, MHz | 526 | 638 | 510 | 409 |
+| Area without the memories, kGE | 1,060 | 1,570 | 2,611 | 1,522 |
+| CoreMark, `-O2`, at this clock | 1,730 | 3,720 | 4,200 | 1,440 |
+
+- The present code gives 633 MHz with 2 issues. The sizing of the gates alone changes the result by 2 to 3 %.
+- Only the core with 2 issues has been tuned for its clock. The others are what the same source gives without any work on their paths.
+- 4 issues lose 20 % of the clock. Of the 41 % more CoreMark/MHz about 13 % are left, for 66 % more area. The longest paths go from the
+  decoder into the issue queues.
+- With 1 issue the longest path is the write-back of the floating-point unit. The unit is the same as with 2 issues, so a faster
+  1-issue core looks possible.
+- `OOO=0` is for comparisons, not for a product: it keeps everything the out-of-order core needs, and finding the oldest instruction
+  of all queues in one cycle has become its longest path.
+- Each core was sized six times with different starting points; the clocks of one core differ by 1 to 3.5 %.
+- The table is from before the present replacement rule of the BTB. The rule makes no measurable difference: with 4 issues the mean clock of 12
+  starting points is 528 MHz without and 527 MHz with it, with 1 issue that of 23 starting points 520 and 517 MHz. The area changes by less than 0.2 %.
+  The core with 4 issues is about 3 % faster here than in the table, which shows an earlier state of the RTL. The core with 2 issues has not been
+  synthesized again.
+
+## In order and out of order
+
+<!-- table order -->
+|  | 1 issue, in order | out of order | gain | 2 issues, in order | out of order | gain | 4 issues, in order | out of order | gain |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| CoreMark/MHz, `-O2` | 2.68 | 3.28 | +22 % | 3.53 | 5.84 | +66 % | 3.90 | 8.23 | +111 % |
+| CoreMark/MHz, `-O3` and unrolling | 2.93 | 3.47 | +18 % | 3.91 | 6.07 | +55 % | 4.42 | 8.46 | +91 % |
+| Dhrystone, DMIPS/MHz | 1.75 | 1.96 | +12 % | 2.47 | 3.55 | +44 % | 2.81 | 5.05 | +80 % |
+| Speed over all 12 programs, 2 issues out of order = 1.00 | 0.58 | 0.62 | +6 % | 0.77 | 1.00 | +30 % | 0.86 | 1.27 | +48 % |
+<!-- end -->
+
+Each program on its own, instructions per cycle:
+
+<!-- table order_prog -->
+| Program | IPC, 1 issue in order | out of order | gain | IPC, 2 issues in order | out of order | gain | IPC, 4 issues in order | out of order | gain |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| coremark -O2 | 0.80 | 0.98 | +22 % | 1.05 | 1.74 | +66 % | 1.16 | 2.45 | +111 % |
+| coremark -O3 | 0.82 | 0.98 | +18 % | 1.10 | 1.71 | +55 % | 1.24 | 2.38 | +91 % |
+| dhrystone | 0.89 | 0.99 | +12 % | 1.25 | 1.80 | +44 % | 1.43 | 2.56 | +80 % |
+| median | 0.71 | 0.74 | +5 % | 0.97 | 1.07 | +10 % | 1.15 | 1.43 | +25 % |
+| multiply | 1.00 | 1.00 | +0 % | 1.71 | 1.99 | +17 % | 2.32 | 3.44 | +48 % |
+| qsort | 0.50 | 0.54 | +8 % | 0.57 | 0.67 | +16 % | 0.63 | 0.74 | +16 % |
+| rsort | 0.90 | 0.94 | +5 % | 1.12 | 1.68 | +49 % | 1.27 | 1.94 | +53 % |
+| towers | 0.86 | 0.89 | +3 % | 1.09 | 1.28 | +17 % | 1.14 | 1.19 | +4 % |
+| vvadd | 0.97 | 0.99 | +2 % | 1.54 | 1.96 | +28 % | 1.90 | 3.77 | +98 % |
+| memcpy | 0.44 | 0.40 | -7 % | 0.48 | 0.49 | +1 % | 0.48 | 0.48 | +1 % |
+| mm | 0.99 | 1.00 | +0 % | 1.23 | 1.52 | +23 % | 1.28 | 1.55 | +21 % |
+| spmv | 0.73 | 0.82 | +13 % | 0.87 | 1.38 | +58 % | 0.94 | 1.67 | +77 % |
+<!-- end -->
+
+Both cores are built from the same source and differ only in the order of issue (`OOO=0` or `1`). Caches, branch prediction,
+pipeline length, renaming and loads that do not block are the same. The tables therefore show what the free order of issue is
+worth, not how a core designed for in-order issue would compare: that one could leave out the renaming and might need fewer
+pipeline stages. For its clock and area see [above](#clock-and-area).
+
+- The wider the core, the more the order matters: CoreMark gains 22 % at 1 issue, 66 % at 2 and 111 % at 4 (`-O2`).
+- In order, more issues hardly pay: from 2 to 4 issues CoreMark `-O2` gains 11 %, out of order 41 %.
+- CoreMark gains more than most programs. The geometric mean over the 12 programs is 6 %, 30 % and 48 %.
+- `memcpy` and `towers` gain at most 5 % at 4 issues. At 1 issue `memcpy` is 7 % slower out of order than in order.
+
+CoreMark/MHz with `-O2` / `-O3` for different sizes of the reorder buffer (bold: default):
+
+<!-- table rob_order -->
+| Entries | 1 issue, in order | out of order | 2 issues, in order | out of order | 4 issues, in order | out of order |
+|---|--:|--:|--:|--:|--:|--:|
+| 8 | 2.58 / 2.79 | 2.81 / 2.95 | 2.83 / 3.06 | 2.97 / 3.11 | 2.87 / 3.10 | 2.99 / 3.15 |
+| 16 | 2.68 / 2.93 | 3.27 / 3.45 | 3.49 / 3.82 | 4.52 / 4.75 | 3.79 / 4.20 | 4.73 / 5.04 |
+| 32 | **2.68 / 2.93** | **3.28 / 3.47** | 3.51 / 3.85 | 5.63 / 5.85 | 3.90 / 4.42 | 6.54 / 6.90 |
+| 64 | 2.68 / 2.93 | 3.28 / 3.47 | **3.53 / 3.91** | **5.84 / 6.07** | 3.89 / 4.43 | 7.99 / 8.22 |
+| 128 | 2.68 / 2.93 | 3.28 / 3.47 | 3.52 / 3.91 | 5.84 / 6.07 | **3.90 / 4.42** | **8.23 / 8.46** |
+| 256 | 2.68 / 2.93 | 3.28 / 3.47 | 3.52 / 3.91 | 5.84 / 6.07 | 3.90 / 4.42 | 8.23 / 8.46 |
+<!-- end -->
+
+- The defaults (32, 64 and 128 entries for 1, 2 and 4 issues) are large enough: twice the size changes nothing.
+- Half of the default costs less than 1 % at 1 issue, 4 % at 2 and 3 % at 4 issues.
+- In order, 16 entries are enough at 1 issue, and 32 at 4 issues; at 2 issues 64 entries still add up to 2 % over 32.
+- A small buffer takes away most of what the free order of issue is worth: with 8 entries it gains only 9 %, 5 % and
+  4 % at 1, 2 and 4 issues (`-O2`), and four issues are hardly faster than two.
+
+## With and without BTB and store buffer
+
+CoreMark/MHz with `-O2`, all other sizes as usual. In brackets: change against the core with both.
+
+<!-- table onoff_o2 -->
+|  | 1 issue | 2 issues | 4 issues |
+|---|--:|--:|--:|
+| BTB and store buffer | 3.28 | 5.84 | 8.23 |
+| no BTB | 1.56 (-53 %) | 1.84 (-68 %) | 2.02 (-75 %) |
+| no store buffer | 3.23 (-1 %) | 4.75 (-19 %) | 5.54 (-33 %) |
+| neither | 1.56 (-53 %) | 1.84 (-68 %) | 2.02 (-75 %) |
+<!-- end -->
+
+The same with `-O3` and unrolling:
+
+<!-- table onoff_o3 -->
+|  | 1 issue | 2 issues | 4 issues |
+|---|--:|--:|--:|
+| BTB and store buffer | 3.47 | 6.07 | 8.46 |
+| no BTB | 1.68 (-51 %) | 2.00 (-67 %) | 2.20 (-74 %) |
+| no store buffer | 3.12 (-10 %) | 4.39 (-28 %) | 5.46 (-35 %) |
+| neither | 1.68 (-52 %) | 1.98 (-67 %) | 2.17 (-74 %) |
+<!-- end -->
+
+The BTB decides whether a wide core is worth its area. Without it the `-O2` program has 100 to 123 mispredictions for every
+1000 instructions instead of 2.4, and 69 to 106 more fetches are corrected by the decoder. The core then waits for the next
+instructions most of the time: four issues are only 30 % faster than one, against 151 % with a BTB.
+
+The store buffer matters more the wider the core is. Without it a store holds its store queue entry until the stores
+before it are in the cache. The queue fills up and instructions have to wait at dispatch: at 2 issues in 177 instead of
+43 cycles for every 1000 instructions, at 4 issues in 331 instead of 119 cycles. `-O3` suffers more than
+`-O2` and is then the slower of the two at every width.
+
+Without a BTB the store buffer changes the result by about 1 % at most. The core fetches so slowly that stores have time to leave
+one after the other.
+
+## Branch target buffer
+
+CoreMark/MHz, `-O2` / `-O3`:
+
+<!-- table btb_score -->
+| Entries | 1 issue | 2 issues | 4 issues |
+|---|--:|--:|--:|
+| 0 | 1.56 / 1.68 | 1.84 / 2.00 | 2.02 / 2.20 |
+| 128 | 3.26 / 3.43 | 5.75 / 5.99 | 8.12 / 8.22 |
+| 256 | 3.28 / 3.46 | 5.79 / 6.04 | 8.20 / 8.34 |
+| 512 | 3.28 / 3.46 | 5.84 / 6.07 | 8.26 / 8.41 |
+| 1024 | **3.28 / 3.47** | **5.84 / 6.07** | 8.24 / 8.45 |
+| 2048 | 3.28 / 3.47 | 5.84 / 6.07 | **8.23 / 8.46** |
+| 4096 | 3.28 / 3.47 | 5.84 / 6.08 | 8.23 / 8.47 |
+<!-- end -->
+
+Speed over all 12 programs:
+
+<!-- table btb_speed -->
+| Entries | 1 issue | 2 issues | 4 issues |
+|---|--:|--:|--:|
+| 0 | 0.635 | 0.504 | 0.445 |
+| 128 | 0.981 | 0.971 | 0.952 |
+| 256 | 0.997 | 0.998 | 0.994 |
+| 512 | 0.997 | 0.999 | 0.988 |
+| 1024 | **1.000** | **1.000** | 0.997 |
+| 2048 | 1.002 | 1.001 | **1.000** |
+| 4096 | 0.999 | 0.996 | 0.997 |
+<!-- end -->
+
+These programs have few branches. `sw/bench/capacity.c` shows the limit itself: loops through 128 to 4096
+taken branches, in cycles per branch.
+
+2 issues:
+
+<!-- table btb_cap2 -->
+| Entries | 128 branches | 256 branches | 512 branches | 1024 branches | 2048 branches | 4096 branches |
+|---|--:|--:|--:|--:|--:|--:|
+| 0 | 10.1 | 10.0 | 10.0 | 10.0 | 10.0 | 10.1 |
+| 128 | 1.7 | 8.4 | 9.9 | 10.0 | 10.0 | 10.0 |
+| 256 | 1.6 | 2.1 | 8.6 | 10.0 | 10.0 | 10.0 |
+| 512 | 1.7 | 2.1 | 2.0 | 8.5 | 10.0 | 10.0 |
+| **1024** | 1.7 | 2.0 | 2.0 | 2.0 | 8.6 | 10.0 |
+| 2048 | 1.7 | 2.0 | 2.0 | 2.0 | 2.0 | 8.5 |
+| 4096 | 1.8 | 2.0 | 2.0 | 2.0 | 2.0 | 2.3 |
+<!-- end -->
+
+4 issues:
+
+<!-- table btb_cap4 -->
+| Entries | 128 branches | 256 branches | 512 branches | 1024 branches | 2048 branches | 4096 branches |
+|---|--:|--:|--:|--:|--:|--:|
+| 0 | 10.1 | 10.0 | 10.0 | 10.0 | 10.0 | 10.1 |
+| 128 | 1.7 | 8.5 | 9.9 | 10.0 | 10.0 | 10.1 |
+| 256 | 1.7 | 2.1 | 8.7 | 10.0 | 10.0 | 10.1 |
+| 512 | 1.7 | 2.0 | 2.0 | 8.6 | 10.0 | 10.1 |
+| 1024 | 1.7 | 2.0 | 2.0 | 2.0 | 8.5 | 10.0 |
+| **2048** | 1.7 | 2.0 | 2.0 | 2.0 | 2.0 | 8.6 |
+| 4096 | 1.7 | 2.0 | 2.0 | 2.0 | 2.0 | 2.3 |
+<!-- end -->
+
+- 256 entries are enough for these programs: all 12 together are within 1 % of the default. With 128 entries they lose 2 to 5 %.
+- The larger defaults are for programs with more branches. A taken branch costs 2 cycles while all of them fit into the BTB, and
+  10 cycles without a hit. The change is abrupt, because a loop that is too long replaces most entries before they are used again. The way of a new
+  entry is partly random, so a loop with twice as many branches as entries still finds some of them: 8.5 cycles.
+
+## Store queue
+
+CoreMark/MHz, `-O2` / `-O3`:
+
+<!-- table sq_score -->
+| Entries | 1 issue | 2 issues | 4 issues |
+|---|--:|--:|--:|
+| 4 | 3.28 / 3.46 | 5.73 / 5.81 | – |
+| 8 | 3.28 / 3.47 | 5.84 / 6.04 | 8.22 / 8.36 |
+| 16 | **3.28 / 3.47** | **5.84 / 6.07** | **8.23 / 8.46** |
+| 32 | 3.28 / 3.47 | 5.83 / 6.08 | 8.24 / 8.48 |
+<!-- end -->
+
+Speed over all 12 programs:
+
+<!-- table sq_speed -->
+| Entries | 1 issue | 2 issues | 4 issues |
+|---|--:|--:|--:|
+| 4 | 0.944 | 0.866 | – |
+| 8 | 0.992 | 0.952 | 0.940 |
+| 16 | **1.000** | **1.000** | **1.000** |
+| 32 | 1.000 | 0.997 | 1.004 |
+<!-- end -->
+
+Bursts of 4 to 64 stores that all miss the D-cache, each followed by eight other instructions. Cycles per store until
+the last one has committed, 2 issues:
+
+<!-- table sq_cap2 -->
+| Entries | 4 stores | 8 stores | 16 stores | 32 stores | 64 stores |
+|---|--:|--:|--:|--:|--:|
+| 4 | 8.5 | 7.3 | 13.0 | 17.9 | 20.3 |
+| 8 | 8.5 | 7.0 | 6.7 | 15.2 | 18.9 |
+| **16** | 8.5 | 7.0 | 6.6 | 9.4 | 16.0 |
+| 32 | 8.5 | 7.0 | 6.6 | 7.3 | 10.2 |
+<!-- end -->
+
+4 issues:
+
+<!-- table sq_cap4 -->
+| Entries | 4 stores | 8 stores | 16 stores | 32 stores | 64 stores |
+|---|--:|--:|--:|--:|--:|
+| 8 | 5.0 | 3.9 | 5.2 | 15.4 | 18.8 |
+| **16** | 5.0 | 3.9 | 4.3 | 9.3 | 15.9 |
+| 32 | 5.0 | 3.9 | 4.3 | 6.1 | 10.1 |
+<!-- end -->
+
+- 8 entries lose 5 to 6 % over all programs at 2 and 4 issues, 4 entries 13 % at 2 issues. With 1 issue 8 entries lose less than 1 %.
+- 32 entries change the mean by less than 1 %. Dhrystone is the exception: 3.55 to 3.84 DMIPS/MHz at 2 issues and 5.05 to 5.71 at 4.
+- Long bursts of stores that miss the cache profit as well: 64 stores take 10 instead of 16 cycles each.
+
+## Store buffer
+
+CoreMark/MHz, `-O2` / `-O3`:
+
+<!-- table sb_score -->
+| Entries | 1 issue | 2 issues | 4 issues |
+|---|--:|--:|--:|
+| 0 | 3.23 / 3.12 | 4.75 / 4.39 | 5.54 / 5.46 |
+| 2 | 3.28 / 3.47 | 5.67 / 5.90 | 7.95 / 8.04 |
+| 4 | 3.28 / 3.47 | 5.83 / 6.05 | 8.24 / 8.48 |
+| 8 | **3.28 / 3.47** | **5.84 / 6.07** | **8.23 / 8.46** |
+| 16 | 3.28 / 3.47 | 5.84 / 6.07 | 8.24 / 8.45 |
+<!-- end -->
+
+Speed over all 12 programs:
+
+<!-- table sb_speed -->
+| Entries | 1 issue | 2 issues | 4 issues |
+|---|--:|--:|--:|
+| 0 | 0.747 | 0.588 | 0.512 |
+| 2 | 0.970 | 0.880 | 0.843 |
+| 4 | 0.999 | 0.973 | 0.973 |
+| 8 | **1.000** | **1.000** | **1.000** |
+| 16 | 1.006 | 0.997 | 0.994 |
+<!-- end -->
+
+The same bursts of stores, 2 issues:
+
+<!-- table sb_cap2 -->
+| Entries | 4 stores | 8 stores | 16 stores | 32 stores | 64 stores |
+|---|--:|--:|--:|--:|--:|
+| 0 | 8.5 | 7.0 | 6.6 | 19.3 | 23.7 |
+| 2 | 8.5 | 7.0 | 6.6 | 16.7 | 24.3 |
+| 4 | 8.5 | 7.0 | 6.6 | 13.1 | 19.1 |
+| **8** | 8.5 | 7.0 | 6.6 | 9.4 | 16.0 |
+| 16 | 8.5 | 7.0 | 6.6 | 7.3 | 12.8 |
+<!-- end -->
+
+4 issues:
+
+<!-- table sb_cap4 -->
+| Entries | 4 stores | 8 stores | 16 stores | 32 stores | 64 stores |
+|---|--:|--:|--:|--:|--:|
+| 0 | 5.0 | 3.9 | 4.2 | 19.2 | 23.6 |
+| 2 | 5.0 | 3.9 | 4.2 | 16.5 | 24.2 |
+| 4 | 5.0 | 3.9 | 4.2 | 13.2 | 19.0 |
+| **8** | 5.0 | 3.9 | 4.3 | 9.3 | 15.9 |
+| 16 | 5.0 | 3.9 | 4.2 | 6.1 | 12.9 |
+<!-- end -->
+
+- 4 entries lose 3 % over all programs at 2 and 4 issues, 2 entries 12 and 16 %. With 1 issue 4 entries are enough.
+- 16 entries bring nothing for the programs. They only help bursts of 32 and more stores that miss the cache.
+
+## DDR5 memory
+
+`DDR5=` puts a DDR5 memory with its controller behind the AXI port instead of the fixed delay, for every target that runs programs:
+
+```
+make bench DDR5=4800B                         # the defaults
+make bench DDR5=5600B,clk=1000,ch=1           # more parameters after commas
+make bench DDR5=4800B,model=ramulator         # the memory controller of Ramulator 2, see below
+make ddr5-test                                # the model against the rules of the standard
+make ramulator-test                           # both models against each other
+```
+
+![Performance matrix with DDR5 memory](performance_ddr5.png)
+
+The model (`sim/ddr5.h`) gives the commands ACT, RD, WR, PRE and REF with the spacing that the standard demands, and answers when the data
+would be there. A faster core clock makes the same memory slower in cycles. The default core with 2 issues and DDR5-4800B:
+
+<!-- table ddr5_mem -->
+|  | fixed, 60 cycles | DDR5, 600 MHz | DDR5, 1 GHz | DDR5, 2 GHz | DDR5, 3 GHz |
+|---|--:|--:|--:|--:|--:|
+| Load to use, memory, cycles | 74 | 50 | 72 | 126 | 180 |
+| Reading, bytes per cycle | 3.16 | 4.04 | 3.42 | 2.04 | 1.46 |
+| Writing, bytes per cycle | 1.72 | 2.21 | 1.95 | 1.19 | 0.85 |
+| `memcpy`, bytes per cycle | 1.20 | 1.32 | 1.00 | 0.61 | 0.43 |
+<!-- end -->
+
+<!-- table ddr5_speed -->
+|  | fixed, 60 cycles | DDR5, 600 MHz | DDR5, 1 GHz | DDR5, 2 GHz | DDR5, 3 GHz |
+|---|--:|--:|--:|--:|--:|
+| CoreMark/MHz `-O2`, 1 issue | 3.28 | 3.28 | 3.28 | 3.28 | 3.27 |
+| CoreMark/MHz `-O2`, 2 issues | 5.84 | 5.84 | 5.84 | 5.81 | 5.81 |
+| CoreMark/MHz `-O2`, 4 issues | 8.23 | 8.25 | 8.26 | 8.20 | 8.22 |
+| Speed over all 12 programs, 1 issue | 1.000 | 1.025 | 1.002 | 0.955 | 0.924 |
+| Speed over all 12 programs, 2 issues | 1.000 | 1.018 | 0.988 | 0.935 | 0.880 |
+| Speed over all 12 programs, 4 issues | 1.000 | 1.016 | 0.987 | 0.913 | 0.863 |
+<!-- end -->
+
+Speed is the geometric mean over 12 programs, for each cycle, against the fixed delay. Instructions per cycle:
+
+<!-- table ddr5_prog -->
+| Program, 2 issues | fixed, 60 cycles | DDR5, 600 MHz | DDR5, 1 GHz | DDR5, 2 GHz | DDR5, 3 GHz |
+|---|--:|--:|--:|--:|--:|
+| coremark -O2 | 1.74 | 1.74 | 1.74 | 1.73 | 1.73 |
+| coremark -O3 | 1.71 | 1.71 | 1.71 | 1.70 | 1.70 |
+| dhrystone | 1.80 | 1.80 | 1.80 | 1.80 | 1.79 |
+| median | 1.07 | 1.06 | 1.05 | 1.11 | 1.09 |
+| multiply | 1.99 | 1.99 | 1.99 | 1.98 | 1.98 |
+| qsort | 0.67 | 0.66 | 0.67 | 0.66 | 0.67 |
+| rsort | 1.68 | 1.74 | 1.65 | 1.47 | 1.29 |
+| towers | 1.28 | 1.24 | 1.24 | 1.28 | 1.25 |
+| vvadd | 1.96 | 1.96 | 1.96 | 1.96 | 1.97 |
+| memcpy | 0.49 | 0.58 | 0.45 | 0.30 | 0.22 |
+| mm | 1.52 | 1.52 | 1.52 | 1.52 | 1.52 |
+| spmv | 1.38 | 1.42 | 1.35 | 1.12 | 0.86 |
+<!-- end -->
+
+* At 600 MHz the fixed delay of 60 cycles is longer than that of a DDR5 memory. It fits a core clock of about 1 GHz.
+* **Dhrystone hardly depends on the memory timing any more.** With an earlier replacement rule of the BTB some timings made it 25 % slower with 4 issues,
+  depending on how the first cycles went, and with 1 issue it was always 6 % slower than now. With the present rule 13 other memory timings give 56,171 to 56,662 cycles
+  with 4 issues. The rule is described in [architecture.md](architecture.md).
+* CoreMark stays in the caches and shows nothing of the memory. `memcpy`, `spmv` and `rsort` do.
+* Clocks above 600 MHz are not reachable with the 45 nm library of the synthesis. They show what a faster process would bring.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| first value | `4800B` | 3200, 4800, 5600 or 6400 MT/s with speed bin A, B or C |
+| `clk` | 600 | clock of the core, MHz |
+| `ch`, `ranks` | 2, 1 | channels of 32 bits: 1 to 16; ranks: 1, 2, 4 |
+| `gb`, `width` | 16, 8 | Gbit of a device: 8, 16, 24, 32; its data pins: 8 or 16 |
+| `cl`, `rcd`, `rp` | of the speed | latencies in clocks of the memory |
+| `page` | `open` | `closed`: a page closes when no waiting request needs it |
+| `map` | `bg` | address map: `bg` neighbouring lines in other bank groups, `row` a page in one piece, `bank` neighbouring lines in other banks |
+| `hash`, `chhash` | 1, 0 | bank, channel also from the upper address bits |
+| `refresh` | `on` | `off` for tests |
+| `rq`, `wq`, `whi`, `wlo` | 32, 32, 24, 8 | queues of a channel; writes start at `whi` and stop at `wlo` when reads wait |
+| `front`, `back` | 10, 15 | ns for a request to the memory and for the data back: controller, PHY and bus |
+| `idle`, `starve` | 50, 500 | ns without reads until writes start; ns after which a read is not overtaken any more in its bank |
+| `model` | `own` | `ramulator`: the controller of Ramulator 2, without `cl`, `rcd`, `rp`, `idle` and `starve` |
+
+`front`, `back`, `idle` and `starve` are assumptions, not published values. The timing values are those of
+[Ramulator 2.1](https://github.com/CMU-SAFARI/ramulator2/blob/main/python/ramulator/dram/ddr5.py), compared with
+[gem5](https://github.com/gem5/gem5/blob/stable/src/python/gem5/components/memory/dram_interfaces/ddr5.py); the standard itself was not at hand.
+Not modelled: refresh of single banks, postponed refreshes, refresh management, power-down, CRC and error correction.
+
+### Ramulator 2 as the memory
+
+`model=ramulator` replaces the controller of `sim/ddr5.h` by the one of [Ramulator 2](https://github.com/CMU-SAFARI/ramulator2) (`sim/ramulator.cpp`), one for
+each channel. Devices, address map, queue sizes, `front` and `back` stay the same, so a difference comes from the controller.
+
+<!-- table ddr5_ram -->
+| 2 issues | 600 MHz, `ddr5.h` | 600 MHz, Ramulator | 2 GHz, `ddr5.h` | 2 GHz, Ramulator |
+|---|--:|--:|--:|--:|
+| Load to use, memory, cycles | 49.5 | 49.5 | 125.6 | 125.9 |
+| Reading, bytes per cycle | 4.04 | 4.06 | 2.04 | 2.05 |
+| Writing, bytes per cycle | 2.21 | 2.20 | 1.19 | 1.37 |
+| `memcpy`, bytes per cycle | 1.32 | 1.31 | 0.61 | 0.58 |
+| CoreMark/MHz `-O2` | 5.84 | 5.84 | 5.81 | 5.81 |
+| Speed over all 12 programs | 1.018 | 1.018 | 0.935 | 0.937 |
+| `rsort`, instructions per cycle | 1.74 | 1.74 | 1.47 | 1.47 |
+| `memcpy`, instructions per cycle | 0.58 | 0.58 | 0.30 | 0.30 |
+| `spmv`, instructions per cycle | 1.42 | 1.43 | 1.12 | 1.15 |
+<!-- end -->
+
+The programs hardly see which controller is behind the port: 9 of 12 take the same number of cycles within 0.1 % at both clocks, and none differs by more than
+2.4 % (`spmv` at 2 GHz). Only long streams of writes do: 15 % faster with Ramulator at 2 GHz, and `memcpy` of 512 KiB 5 % slower.
+
+`make ramulator-test` lets both check each other:
+
+* All 2592 timing values of 96 combinations of speed and device are equal. This is no independent proof of the values: both have them from the same table.
+* 228 setups with random traffic: Ramulator's 3.6 million commands keep the rules written down in `sim/ddr5_check.h`, and the 3.3 million commands of
+  `sim/ddr5.h` are all allowed by the DRAM of Ramulator. It also finds each of 15 models with one value too short by one clock.
+* A single read takes the same time in both: 88 clocks of the memory with a closed bank, 49 with an open row, 126 with another row open.
+* Streams differ by less than 1 %. With two ranks Ramulator reads 3 % faster, because it refreshes both ranks at the same time and `ddr5.h` one after the other.
+* Random lines run 1 to 14 % faster with Ramulator. It starts to write as soon as no read waits (`idle=0` here) and finishes accesses to
+  rows that are open already after it has changed between reading and writing.
+
+The first comparison found three errors in `sim/ddr5.h`, which are corrected: the standard counts from the second cycle of ACT, RD and WR, so data came one
+clock (0.4 ns) too early; with `page=closed` a refresh could close the banks before a write had been stored, and a read that closes its row could follow a write too soon.
+
+## Pictures in tiles
+
+A picture can lie in memory row after row, or in tiles, so that pixels above each other are close in memory too. The tile here has
+256 bytes x 8 rows (64 x 8 pixels), the format of the vector graphics core vg.dev. `make ddr5-tile` sends the traffic of six kinds of picture work
+to the memory model, without a core. `make tile DDR5=...` runs `sw/bench/tile.c` on the core with both layouts.
+
+![Tiles against rows](tiled_memory.png)
+
+Speed against rows with interleaved bank groups, geometric means:
+
+| | Memory alone, 32 reads open | 4 reads open | lv64, 600 MHz | lv64, 2 GHz |
+|---|---|---|---|---|
+| Rows, `map=bg` | 1.00 | 1.00 | 1.00 | 1.00 |
+| Tiles, `map=bg` | 1.00 | 0.93 | 0.95 | 1.00 |
+| Rows, `map=row` | 0.92 | 0.84 | 0.95 | 0.92 |
+| Tiles, `map=row` | 0.88 | 0.98 | 0.98 | 1.07 |
+
+* **The address map decides whether tiles help.** With `map=bg` 64 KB of addresses share the open pages, which are 8 rows of a picture with 1920 pixels in
+  a row already. A tile of 8 rows has nothing to add and finds fewer pages open. With `map=row` a page is one piece of 8 KB: tiles raise the hits
+  from 6 to 87 % when a picture is read in columns.
+* **More hits are not more bandwidth.** With `map=row` a tile keeps its accesses in one bank group, where DDR5 needs a longer distance between them.
+  Filling rectangles gets 23 % slower. With 32 reads open the controller hides most closed pages anyway.
+* **Few open reads profit most.** The data cache of lv64 has 4 misses open, so the latency of each counts.
+* **Steps of an even number of lines use only one of two channels**, because the lowest address bit above the line selects it. Reading columns stops at
+  17.7 GB/s in both layouts. `chhash=1` brings 23.3 GB/s with rows and 24.0 GB/s with tiles.
+* **Software pays for the address.** Turning a picture by 30 degrees calculates an address for each pixel: 55 % more instructions with tiles and
+  26 to 33 % less speed. Hardware does not have this cost.
+* Reading in blocks of 64 x 8 pixels is 1.2 to 1.7 times as fast with tiles, also with the fixed delay: the addresses then follow each other, as the
+  prefetcher of the data cache expects.
+
+## Limits
+
+* **Clock and area are not part of the results per MHz.** The four cores under [Clock and area](#clock-and-area) are estimates from the synthesis,
+  and only the default core has a layout. Other sizes of the BTB, the queues and the reorder buffer have not been synthesized.
+* **The programs are small.** Code and data mostly fit into the caches, and there is no operating system. Larger programs have more
+  branches and more misses, so they need a larger BTB and wait longer for the memory.
+* **All tables but those under [DDR5 memory](#ddr5-memory) and [Pictures in tiles](#pictures-in-tiles) use a simple memory** with a fixed delay of 60 cycles.
+  A faster clock makes a real memory slower in cycles.
+* **Small differences mean nothing.** The kernels are short, and a size also changes when things happen. The mean over all programs
+  moves by about 1 % between sizes that are all large enough, Dhrystone alone by up to 3 %.
+* **One structure was changed at a time.** Small sizes together can lose more, or less, than the sum.
+
+## Repeat the measurement
+
+```
+python3 sim/bench_matrix.py list                    # the configurations
+BUILDS=2 JOBS=4 python3 sim/bench_matrix.py run     # build and measure all of them
+python3 sim/bench_matrix.py run i4_b2048_q16_s8     # only one
+JOBS=4 python3 sim/bench_matrix.py ddr5             # the default cores with DDR5 memory
+JOBS=4 python3 sim/bench_matrix.py ramulator        # 2 issues with the memory controller of Ramulator 2
+python3 sim/bench_matrix.py doc                     # write the tables of this file
+```
+
+`run` skips what is newer than its simulator and its programs. Results and logs are in `build/matrix`. The
+CoreMark sources and riscv-tests have to be in `build/dl`, see the [README](../README.md).

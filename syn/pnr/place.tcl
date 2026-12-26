@@ -18,7 +18,7 @@ load_db $O/$opt(from).odb
 set_dont_touch [get_nets rst_n]
 if {$opt(rb)} { remove_buffers; report_design_area }
 if {$opt(arr)} { place_array u_core.u_irf. {*}$opt(irf) 95; place_array u_core.u_frf. {*}$opt(frf) 64 }
-if {$opt(cap)} { place_behind {^g_icw\[\d\]\.u_ic_dat$} 4.2 1024 }
+if {$opt(cap)} { place_behind {^g_icw\[\d\]\.g_b\[0\]\.u_ic_dat$} 4.2 1024 }
 set args [list -density $opt(density) -pad_left [lindex $opt(pad) 0] -pad_right [lindex $opt(pad) 1]]
 if {$opt(rt)} { lappend args -routability_driven; wiring $opt(a2) $opt(a3) $opt(a4); if {$opt(rt) == 2} { lappend args -routability_use_grt } }
 if {$opt(td) == 1} { lappend args -timing_driven -keep_resize_below_overflow 0 }
