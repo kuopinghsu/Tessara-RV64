@@ -20,6 +20,8 @@ else box $M -e DEF="$DEF" --platform linux/amd64 -v "$RTL":/rtl:ro -v "$OUT/lib"
   'cd /rtl && sv2v -DSYNTHESIS $DEF --top=lv_top $(cat files.f) lv_top.sv /sram/lvram.v' > "$OUT/lv_top.v"; fi
 # a cast like W'(1 << i) keeps the sign: as an index it is negative for Yosys, which then connects anything, and not for Verilator
 if grep -nE '\[[ (]*sv2v_cast_[0-9A-Za-z]+_signed\(' "$OUT/lv_top.v"; then echo 'signed index, see the choice of the way in rtl/lv_icache.sv'; exit 1; fi
+# x[p + 2'(a)] of an array of vectors becomes x[(p + a) * W +: W]: the sum has 32 bits there and does not wrap as in SystemVerilog
+if grep -nE '\[\([a-z]\w*(\[[^]]*\])? [+-] sv2v_cast_[0-9A-Za-z_]+\([^()]*\)\) \* ' "$OUT/lv_top.v" | cut -c1-160; then echo 'index that does not wrap, see the training queue in rtl/lv_bpu.sv'; exit 1; fi
 printf 'set_driving_cell BUF_X2\nset_load 5.0 [all_outputs]\n' > "$OUT/abc.constr"
 # elaboration with a newer Yosys: opt_hier takes constants and unused outputs across the module boundaries
 # (it does not accept the empty connections of open ports: sed drops them)

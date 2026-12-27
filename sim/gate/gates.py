@@ -99,9 +99,11 @@ def main():
         lc = cells(lib); num = {k: i for i, k in enumerate(combs(lib))}; pinsof = combs(lib)
         m = json.load(open(js))["modules"][top]; ids = {"0": 0, "x": 0, "z": 0, "1": 1}
         net = lambda b: ids.setdefault(b, len(ids) - 2)
-        inp, outp, G, F = [], [], [], []
+        inp, outp, G, F, who = [], [], [], [], {}                     # who: instance and pin that drive a net
         for c, p, i, bits in cuts(m):
-            for k, b in enumerate(bits): (inp if i else outp).append(("%s%s[%d]" % (c + "." if c else "", p, k), net(b)))
+            for k, b in enumerate(bits):
+                (inp if i else outp).append(("%s%s[%d]" % (c + "." if c else "", p, k), net(b)))
+                if i and c: who[net(b)] = "%s %s[%d]" % (c, p, k)
         for cn, c in m["cells"].items():
             t, C = c["type"], c["connections"]
             if t.startswith("lvram_"): continue
@@ -111,10 +113,11 @@ def main():
             pins, fn, ff = lc[t]; g = lambda p, d: net(C[p][0]) if C.get(p) else d
             if ff:
                 assert set(pins) <= {"D", "CK", "RN", "SN"}, t
+                who.update({net(C[o][0]): cn + " " + o for o in ("Q", "QN") if C.get(o)})
                 F.append((cn.lstrip("\\\\"), g("D", 0), g("RN", 1), g("SN", 1), g("Q", -1), g("QN", -1)))
             else:
                 for o in fn:
-                    if C.get(o): key = (re.sub(r"_X\d+$", "", t), o); G.append((num[key], net(C[o][0]), [g(p, 0) for p in pinsof[key][0]]))
+                    if C.get(o): who[net(C[o][0])] = cn + " " + o; key = (re.sub(r"_X\d+$", "", t), o); G.append((num[key], net(C[o][0]), [g(p, 0) for p in pinsof[key][0]]))
         n = max(ids.values()) + 1; drv = [-1] * n                      # levels
         for i, (_, o, _) in enumerate(G):
             assert drv[o] < 0, "two drivers"; drv[o] = i
@@ -140,5 +143,8 @@ def main():
             for s, b in inp + outp: f.write("%s %d\n" % (s, z(b)))
             for r in F: f.write("%s %d %d %d %d %d\n" % ((r[0],) + tuple(map(z, r[1:]))))
             for t, o, a in G: f.write("%d %d %s\n" % (t, z(o), " ".join(str(z(x)) for x in (a + [0] * 6)[:6])))
+        name = {new[x]: s for x, s in who.items() if x in new}
+        with open(out + ".names", "w") as f: f.write("".join(name.get(i, "") + "\n" for i in range(len(new)))
+                    + "".join("%d %s\n" % (z(b), " ".join(s.rsplit(".", 1))) for s, b in outp if "." in s))
         print("%s: %d gates in %d levels, %d flip-flops, %d inputs, %d outputs" % (js.split("/")[-1], len(G), max(lev), len(F), len(inp), len(outp)))
 main()

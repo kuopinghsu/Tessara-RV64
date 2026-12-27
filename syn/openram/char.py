@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""usage: char.py macro dir [period ns] [high time ns] [load fF]          runs in the container tessara-rv64-openram
+"""usage: char.py macro dir [period ns] [high time ns] [load fF] [energy]          runs in the container tessara-rv64-openram
 Circuit simulation of a macro with ngspice: typical corner, 1.1 V, 25 C, like the cell library.
 
 The netlist of OpenRAM has no wires.  The bit cell array gets them here: 0.2 fF and 3.6 Ohm per um along word and bit lines
@@ -10,7 +10,9 @@ Writes a pattern to the first row and its inverse to the last one, then reads bo
 and last data bit: value correct at the end of the cycle; time from the rising clock edge until the data stay valid; how
 long they remain after the next rising edge; slew of the output between 30 and 70 %, as in the cell library.
 Margin: the sense amplifiers may start when the clock is low and the replica bit line, seen through its delay chain, has fallen.  The
-chain has to forget the cycle before while the clock is still high, otherwise they start at once, on equal bit lines."""
+chain has to forget the cycle before while the clock is still high, otherwise they start at once, on equal bit lines.
+energy: the bit lines of all columns get their load, and two idle cycles follow.  Reported: energy per write, read and idle cycle, each
+the second of two, where all data bits change."""
 import sys, re, os, subprocess, json, math, hashlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from macros import MACROS
@@ -36,7 +38,7 @@ def gds_size(cell):
         i += n
     return (xy[0][0] * un, xy[0][1] * un) if xy else CELL[cell]
 
-def prepare(name, path):
+def prepare(name, path, full=False):
     words, bits, ws, ports, wpr = MACROS[name]; rows = words // wpr; cols = bits * wpr
     cell = "cell_1rw" if ports == "1rw" else "cell_2rw"; w, h = gds_size(cell)
     keep_c = {0, (bits - 1) * wpr}; keep_r = {0, rows - 1}
@@ -70,6 +72,11 @@ def prepare(name, path):
         m = re.match(r"Xbit_r(\d+)_c(\d+)$", p[0]) if re.match(name + r"_dummy_array(_\d+)?$", cur or "") else None
         if m and dummy_row.get(cur) and int(m[2]) not in keep_c: continue
         if p[0].lower() == ".ends" and cur == name + "_bitcell_array":
+            for net in header if full else []:                           # the bit lines without cells: wire and the closed transistors of all rows
+                q = re.match(r"(bl|br)_(\d+)_(\d+)$", net)
+                if q and int(q[3]) not in keep_c:
+                    n = rows - len(keep_r); out.append("Cb_%s %s gnd %.2ff" % (net, net, CW * h * n))
+                    out.append("Mb_%s %s gnd gnd gnd NMOS_VTG W=%dn L=50n M=%d" % (net, net, 270 if cell == "cell_1rw" or q[2] == "0" else 360, n))
             for net, (k, um) in res.items():
                 for s in range(k): out.append("R%s_%d %s %s %.1f" % (net, s, net if s == 0 else "%s_s%d" % (net, s), "%s_s%d" % (net, s + 1), RW * um * SEG))
         if p[0].lower() == ".ends" and cur in (cell, "replica_" + cell, "dummy_" + cell):
@@ -88,12 +95,12 @@ def prepare(name, path):
     i = txt.index(".SUBCKT %s " % name); j = txt.index(".ENDS", i); txt = txt[:j] + extra + txt[j:]
     return txt, pins, dict(rows=rows, cols=cols, w=w, h=h)
 
-def run(name, path, T, H, load, tag=""):
-    words, bits, ws, ports, wpr = MACROS[name]; ab = int(math.log2(words)); txt, pins, g = prepare(name, path)
-    d = "%s/char" % path; os.makedirs(d, exist_ok=True); f = "%s/%s_%g_%g_%g%s" % (d, name, T, H, load, tag)
+def run(name, path, T, H, load, tag="", energy=False):
+    words, bits, ws, ports, wpr = MACROS[name]; ab = int(math.log2(words)); txt, pins, g = prepare(name, path, energy)
+    d = "%s/char" % path; os.makedirs(d, exist_ok=True); f = "%s/%s%s_%g_%g_%g%s" % (d, "energy_" * energy, name, T, H, load, tag)      # export.py takes the timing from name_*.json
     open(f + ".net", "w").write(txt)
     A, B = 0, words - wpr; pat = lambda inv: [(i & 1) ^ inv for i in range(bits)]
-    seq = [("w", A, 0), ("w", B, 1), ("r", A, 0), ("r", B, 1)]
+    seq = [("w", A, 0), ("w", B, 1), ("r", A, 0), ("r", B, 1)] + [("n", A, 0)] * 2 * energy
     t0, tr, su = 1.0, 0.03, 0.10                                         # inputs change 0.1 ns before the clock edge and 0.1 ns after it
     end = t0 + len(seq) * T + 0.6 * T
     def pwl(v, dflt):                                                    # v: value per cycle, inverted outside of the valid window: worst case
@@ -153,14 +160,17 @@ def run(name, path, T, H, load, tag=""):
                 if t1 < tm[j] <= t2 and not good(D[j][k]): ta = tm[j] - t1; sl = slew(j, k) if ok else None; break
             th = next((tm[j] - t2 for j in range(len(tm)) if tm[j] > t2 and not good(D[j][k])), None)
             res.append(dict(cycle=c, bit=i, want=want, ok=ok, valid=ta if ta is not None else 0.0, stays=th, slew=sl))
-    q = sum((D[j][3] + D[j - 1][3]) / 2 * (tm[j] - tm[j - 1]) for j in range(1, len(tm)) if tm[j] > t0) * -VDD                # pJ
+    pj = lambda a, b: sum((D[j][3] + D[j - 1][3]) / 2 * (tm[j] - tm[j - 1]) for j in range(1, len(tm)) if a < tm[j] <= b) * -VDD * 1000    # pJ
+    each = [pj(t0 + c * T - su, t0 + (c + 1) * T - su) for c in range(len(seq))]
     out = dict(macro=name, netlist=digest("%s/%s.sp" % (path, name)), T=T, H=H, load=load, **g, reads=res, ok=all(x["ok"] for x in res) and min(margin) > 0, access=max(x["valid"] for x in res), slew=max((x["slew"] for x in res if x["slew"]), default=None),
-               margin=min(margin), stays=min((x["stays"] for x in res if x["stays"] is not None), default=None), pj_per_cycle=q / len(seq))
+               margin=min(margin), stays=min((x["stays"] for x in res if x["stays"] is not None), default=None), pj_per_cycle=pj(t0, tm[-1]) / len(seq))
+    if energy: out.update(pj_write=each[1], pj_read=each[3], pj_idle=each[5])
     json.dump(out, open(f + ".json", "w"), indent=1); return out
 
 if __name__ == "__main__":
-    a = sys.argv; T, H, L = (float(x) for x in (a[3:] + ["1.667", "0.833", "10"][len(a) - 3:]))
-    r = run(a[1], a[2], T, H, L)
+    a = [x for x in sys.argv if x != "energy"]; T, H, L = (float(x) for x in (a[3:] + ["1.667", "0.833", "10"][len(a) - 3:]))
+    r = run(a[1], a[2], T, H, L, energy="energy" in sys.argv)
     print("%-13s %dx%d cells  period %.3f high %.3f load %g fF: %s, data valid %.3f ns after the rising edge (%.3f after the falling), stay %s ns into the next cycle, margin of the sense amplifier %.3f ns" %
           (r["macro"], r["rows"], r["cols"], T, H, L, "reads correct" if r["ok"] else "WRONG DATA", r["access"], r["access"] - H, "%.3f" % r["stays"] if r["stays"] is not None else "-", r["margin"]))
     for x in r["reads"]: print("   cycle %d bit %3d want %d %s valid %.3f stays %s" % (x["cycle"], x["bit"], x["want"], "ok " if x["ok"] else "BAD", x["valid"], x["stays"]))
+    if "pj_read" in r: print("   energy per cycle: write %.1f, read %.1f, idle %.2f pJ" % (r["pj_write"], r["pj_read"], r["pj_idle"]))

@@ -59,19 +59,19 @@ with 1 issue 3.29 and 3.49. All measurements are in [docs/benchmarks.md](docs/be
 | Check | Command | Result |
 |-------|---------|--------|
 | riscv-tests, bare metal and with virtual memory | `make isa` | 324 of 324, with four memory timings |
-| Random programs with page faults and interrupts; devices mixed with memory; page tables that change during page walks; cache operations with a DMA device | `make stress STRESS_N=300` | 900 of 900, 40 million instructions, 578,000 traps |
+| Random programs with page faults and interrupts; devices mixed with memory; page tables that change during page walks; cache operations with a DMA device | `make stress STRESS_N=300` | 1200 of 1200, 39 million instructions, 543,000 traps |
 | Decoders against Spike: 55 million encodings in 6 machine states, all compressed instructions | `make decode` | 57 million cases, no difference |
 | All 4096 CSR addresses in M, S and U mode | `make csr` | 16 of 16, 12 million instructions |
 | Floating-point units against SoftFloat | `make fpu FPU_N=10000000` | 10 million results, no difference |
-| Directed tests: bugs found with Linux, Zephyr, random programs, the architecture tests and a review; memory protection, also with random regions; cache operations; bus errors | `make directed` | 26 of 26 |
+| Directed tests: bugs found with Linux, Zephyr, random programs, the architecture tests and a review; memory protection, also with random regions; cache operations; bus errors | `make directed` | 28 of 28, and one more with 7 memory delays |
 | Debugger over JTAG: registers, memory, steps, breakpoints, reset, stopped clock; random programs stopped at any place | `make jtag` | 14 of 14 |
-| RISC-V architecture tests (riscv-arch-test, ACT4) | `make archtest` | 491 of 491, 6.8 million instructions; see below |
+| RISC-V architecture tests (riscv-arch-test, ACT4) | `make archtest` | 498 of 498, 6.9 million instructions; see below |
 | FreeRTOS, four programs | `make freertos` | 4 of 4, 12 million instructions |
 | Zephyr, 24 of its own tests for the kernel, user mode and memory protection | `make zephyr` | 24 of 24, 150 million instructions, about 1 hour |
-| Linux boot and self test | `make linux-test COSIM=1` | passes, 94.5 million instructions compared |
+| Linux boot and self test | `make linux-test COSIM=1` | passes, 94.6 million instructions compared |
 
 The table is for the default core with 2 issues. With 1 and 4 issues, the architecture tests, riscv-tests, directed tests, CSR and debugger
-tests pass as well, and 50 (1 issue) and 220 (4 issues) random programs. Linux also passes with 4 issues; that run was made before the options
+tests pass as well, and 400 random programs each. Linux also passes with 4 issues; that run was made before the options
 for the reorder buffer and the in-order mode were added. FreeRTOS and Zephyr ran with 2 issues only. The sizes of the reorder buffer and the
 in-order mode are tested with riscv-tests, the directed tests, a few random programs and CoreMark.
 

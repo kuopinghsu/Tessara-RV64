@@ -26,12 +26,14 @@ for s in netlist floorplan place opt cts pull limits groute route finish gds drc
              python3 "$ROOT/syn/pnr/drc_count.py" "$OUT/drc/antenna.lyrdb" >> "$OUT/drc.txt"
              if grep -q _ANTENNA "$OUT/drc.txt"; then echo "antenna rule:" >> "$OUT/drc.txt"; kl -r /syn/antenna.py | grep -v UNITS >> "$OUT/drc.txt"; fi
              cat "$OUT/drc.txt" ;;
-    pull)    src=cts; best=-999; for k in $(seq "${ROUNDS:-2}"); do        # closer together what is late; the best round counts
+    pull)    src=cts; best=$(awk '/step finished: worst slack/ { w = $6 } END { print w + 0 }' "$OUT/cts.log"); ln -f "$OUT/cts.odb" "$OUT/pull_best.odb"      # no worse than before
+             for k in $(seq "${ROUNDS:-2}"); do        # closer together what is late; the best round counts
                OPTS="pull $src" "$ROOT/syn/pnr/or.sh" pull_dump.tcl "$OUT"; python3 "$ROOT/syn/pnr/pull.py" "$OUT"
                OPTS="pull $src" "$ROOT/syn/pnr/or.sh" pull.tcl "$OUT"; src=pull
                ws=$(awk '/step finished: worst slack/ { w = $6 } END { print w }' "$OUT/$s.log")
-               if awk -v a="$ws" -v b="$best" 'BEGIN { exit !(a > b) }'; then best=$ws; ln -f "$OUT/pull.odb" "$OUT/pull_best.odb"; fi
+               if awk -v a="$ws" -v b="$best" 'BEGIN { exit !(a > b) }'; then best=$ws; ln -f "$OUT/pull.odb" "$OUT/pull_best.odb"; more=1; else more=0; fi
                rm -f "$OUT/pull.odb"; cp "$OUT/pull_best.odb" "$OUT/pull.odb"; echo "round $k: $ws ns, best so far $best ns"
+               [ $more = 1 ] || break                                         # the next round would start from the same layout
              done > "$OUT/$s.log" 2>&1; rm -f "$OUT/pull_best.odb" ;;
     groute)  OPTS="$OPTS only pins" "$ROOT/syn/pnr/or.sh" groute.tcl "$OUT" > "$OUT/$s.log" 2>&1
              OPTS="$OPTS from pins" "$ROOT/syn/pnr/or.sh" groute.tcl "$OUT" >> "$OUT/$s.log" 2>&1

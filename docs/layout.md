@@ -74,6 +74,14 @@ Tried so far: macOS on ARM, and Linux on ARM (Debian 12). WSL2 has not been trie
 | `gds` | GDS and a picture |
 | `drc` | design rule check with the FreePDK45 rules: devices, wires, antennas; `drc.txt` |
 
+The placement moves cells apart where an estimate finds too many wires. `OPTS="rt 0"` for the step `place` leaves that out:
+6 minutes instead of 20, and a better timing for the cores with 1 and 2 issues. The options of a step are in the first lines of its file.
+
+`syn/pnr/power.py` gives the power of a layout while a program runs. The activity comes from a simulation of the gates
+(`GATES_ACTIVITY=file:first:cycles`, see `sim/gate/dpi.cpp`): how often each flip-flop and each gate changed, and how often each memory was read
+and written. OpenROAD computes cells, wires and clock tree from it; the memories get an energy per access from `syn/lib/energy.txt`, which the
+circuit simulation of the macros writes (`syn/openram/char.py`). The result is in `power.txt` and `power.json` of the layout.
+
 `syn/pnr/compare.sh` then compares the netlist of the layout with the one of the synthesis: both start from
 the same random states, and all flip-flops, outputs and memory inputs must agree after one cycle. It takes about 7 GB for
 the default core. The step `limits` already writes a netlist for it, `finish` the final one.

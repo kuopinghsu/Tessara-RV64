@@ -1,7 +1,8 @@
 # first part of step pull: positions, connections and slacks of the cells for pull.py      -> pull_cells.txt, pull_nets.txt
+# ideal 1: clock without the delays of the tree, for a placement before step cts
 source /syn/setup.tcl
-array set opt {pull cts}; array set opt $::env(OPTS)
-load_db $O/$opt(pull).odb; real_clock; estimate_parasitics -placement; timing "before pulling"
+array set opt {pull cts ideal 0}; array set opt $::env(OPTS)
+load_db $O/$opt(pull).odb; if {!$opt(ideal)} { real_clock }; estimate_parasitics -placement; timing "before pulling"
 set b [ord::get_db_block]
 set f [open $O/pull_cells.txt w]
 foreach i [$b getInsts] { set x [$i getBBox]; set m [$i getMaster]

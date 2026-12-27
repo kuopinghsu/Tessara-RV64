@@ -45,7 +45,7 @@ check:
 tools:
 	docker image inspect $(IMAGE) > /dev/null 2>&1 || docker pull $(IMAGE)
 	docker build -t tessara-rv64-tools $(ROOT)/linux
-	docker build -t tessara-rv64-sv2v $(SYNDIR)/docker/sv2v
+	docker build --platform linux/amd64 -t tessara-rv64-sv2v $(SYNDIR)/docker/sv2v
 sram:
 	JOBS=$(JOBS) bash $(SYNDIR)/openram/run.sh $(MACROS)
 sram-status:

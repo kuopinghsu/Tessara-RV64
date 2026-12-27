@@ -1,8 +1,8 @@
 # step limits: earlier clock for memories with late data, moves the last late cells behind memory outputs, repairs outputs with
 # too much load or too flat edges                                                                             -> limits.odb
-# moves: most rounds of the first part; limits.log ends with the check of all limits
+# moves: most rounds of the first part; margin: slack in ns that these rounds aim at; limits.log ends with the check of all limits
 source /syn/setup.tcl
-array set opt {from pull moves 6}; array set opt $::env(OPTS)
+array set opt {from pull moves 6 margin 0.005}; array set opt $::env(OPTS)
 proc ws {} { return [expr {[sta::worst_slack_cmd max] * 1e9}] }
 proc hs {} { return [expr {[sta::worst_slack_cmd min] * 1e9}] }
 proc mid {o} { set r [$o getBBox]; return [list [expr {([$r xMin] + [$r xMax]) / 2}] [expr {([$r yMin] + [$r yMax]) / 2}]] }
@@ -30,27 +30,35 @@ proc earlier {} { set n 0
 for {set k 1} {$k <= 3 && [earlier] > 0} {incr k} { legal; if {[ws] > $best - 0.001} { set best [ws]; write_db $O/limits.odb } }
 
 # A register behind a memory often stands next to the gates it feeds, far from the memory.  The setup repair changes sizes and
-# buffers but moves nothing.  Here the register and the gates between go half of the way (0.8 in every second round) to the memory.
-for {set k 1} {$k <= $opt(moves) && $best < 0.0} {incr k} {
-  set pe ""; foreach p [find_timing_paths -path_delay max -group_path_count 1] {        ;# one path for each clock
-    if {$pe eq "" || [get_property $p slack] < [get_property $pe slack]} { set pe $p } }
-  set ff [$b findInst [file dirname [get_full_name [get_property $pe endpoint]]]]; set pin ""; set chain {}
-  if {$ff ne "NULL" && [string match *DFF* [[$ff getMaster] getName]]} {
-    set net [[$ff findITerm D] getNet]; set chain [list $ff]
-    while {[llength $chain] <= 4} {                                                      ;# back from the register to the memory
-      set d [$net getFirstOutput]; if {$d eq "NULL"} { break }
-      set i [$d getInst]; if {[[$i getMaster] isBlock]} { set pin $d; break }
-      if {[string match *DFF* [[$i getMaster] getName]]} { break }
-      lappend chain $i; set net ""
-      foreach t [$i getITerms] { if {![$t isInputSignal] || [$t getNet] eq "NULL"} { continue }
-        set o [[$t getNet] getFirstOutput]; if {$o eq "NULL"} { continue }
-        if {$net eq "" || [[[$o getInst] getMaster] isBlock]} { set net [$t getNet] } }
-      if {$net eq ""} { break } } }
-  if {$pin eq ""} { say "the worst path does not come from a memory over at most 4 gates: nothing moved"; break }
-  lassign [mid $pin] px py; set f [expr {$k % 2 ? 0.5 : 0.8}]
-  foreach i $chain { lassign [mid $i] x y; set m [$i getMaster]
-    say "[$i getName] ([$m getName]), [expr {(abs($x - $px) + abs($y - $py)) / 2000}] um from [[$pin getInst] getName], moves by $f of the way"
-    $i setLocation [expr {int($x + $f * ($px - $x)) - [$m getWidth] / 2}] [expr {int($y + $f * ($py - $y)) - [$m getHeight] / 2}] }
+# buffers but moves nothing.  Here the registers and the gates between go half of the way (0.8 in every second round) to the memory:
+# in each round all that are late, because the bits of one word stand side by side and the next bit is as late as the worst.
+proc behind_mem {ff} {                                               ;# {output of the memory, register and gates}, or {} if there is none
+  if {$ff eq "NULL" || ![string match *DFF* [[$ff getMaster] getName]]} { return {} }
+  set net [[$ff findITerm D] getNet]; set chain [list $ff]
+  while {[llength $chain] <= 4} {                                                        ;# back from the register to the memory
+    set d [$net getFirstOutput]; if {$d eq "NULL"} { return {} }
+    set i [$d getInst]; if {[[$i getMaster] isBlock]} { return [list $d $chain] }
+    if {[string match *DFF* [[$i getMaster] getName]]} { return {} }
+    lappend chain $i; set net ""
+    foreach t [$i getITerms] { if {![$t isInputSignal] || [$t getNet] eq "NULL"} { continue }
+      set o [[$t getNet] getFirstOutput]; if {$o eq "NULL"} { continue }
+      if {$net eq "" || [[[$o getInst] getMaster] isBlock]} { set net [$t getNet] } }
+    if {$net eq ""} { return {} } }
+  return {} }
+for {set k 1} {$k <= $opt(moves) && $best < $opt(margin)} {incr k} {
+  set late {}; foreach p [find_timing_paths -path_delay max -group_path_count 2000 -slack_max $opt(margin)] {   ;# one path for each end point
+    lappend late [list [get_property $p slack] [get_full_name [get_property $p endpoint]]] }
+  set f [expr {$k % 2 ? 0.5 : 0.8}]; array unset moved; set n 0; set worst 1
+  foreach l [lsort -real -index 0 $late] {
+    lassign [behind_mem [$b findInst [file dirname [lindex $l 1]]]] pin chain
+    if {$pin eq ""} { if {$worst} { break }; continue }
+    set worst 0; incr n; lassign [mid $pin] px py
+    foreach i $chain { if {[info exists moved([$i getName])]} { continue }
+      set moved([$i getName]) 1; lassign [mid $i] x y; set m [$i getMaster]
+      if {$n <= 3} { say "[$i getName] ([$m getName]), [expr {(abs($x - $px) + abs($y - $py)) / 2000}] um from [[$pin getInst] getName], moves by $f of the way" }
+      $i setLocation [expr {int($x + $f * ($px - $x)) - [$m getWidth] / 2}] [expr {int($y + $f * ($py - $y)) - [$m getHeight] / 2}] } }
+  if {$worst} { say "the worst path does not come from a memory over at most 4 gates: nothing moved"; break }
+  say "$n of [llength $late] late registers moved, [array size moved] cells"
   legal; if {[ws] > $best} { set best [ws]; write_db $O/limits.odb } }
 if {[ws] < $best} { say "the best state was an earlier one: start again from limits.odb with moves 0"; exit 1 }
 
