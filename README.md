@@ -97,7 +97,7 @@ the framework picks the tests that apply to it. Differences from the original te
 
 Needed: Verilator 5, a `riscv64-unknown-elf` GCC, Spike with its libraries in `RV`
 (default `~/opt/riscv`), Python 3, `dtc`. For the Linux image and for synthesis also Docker. On Windows all of this needs WSL2, which has not
-been tried yet; synthesis and layout need less, see [docs/layout.md](docs/layout.md#computers).
+been tried yet; synthesis and layout need less and also run from PowerShell with Docker Desktop, see [docs/layout.md](docs/layout.md#computers).
 
 ```bash
 make sim            # build the simulator
@@ -114,7 +114,7 @@ make zephyr         # Zephyr's own tests (the compiler runs in Docker)
 make linux-test     # boot Linux, run a self test, power off
 make linux          # boot Linux to a shell on this terminal, leave with Ctrl-]
 make -C syn         # list of the targets for memories, synthesis and layout, all in Docker
-make -C syn check   # does this computer have what synthesis and layout need? (macOS, Linux, Windows with WSL2)
+make -C syn check   # does this computer have what synthesis and layout need? (macOS, Linux, Windows)
 make synth ISSUE=4  # synthesis and timing report of the core with 1, 2 or 4 issues (needs the Nangate library in PDK)
 make gate-sim       # simulator with the synthesized gates beside the RTL, stops at the first difference; same options
 make pnr ISSUE=4    # placement, clock tree, routing, layout and design rule check (docs/layout.md)
@@ -152,7 +152,6 @@ Third-party sources are not part of this directory tree. They are expected in `b
 | `linux/linux-6.12.123.tar.xz` | cdn.kernel.org |
 | `busybox/busybox-1.36.1.tar.bz2` | busybox.net |
 | `ramulator2` | github.com/CMU-SAFARI/ramulator2, commit 7bead6cb; in its folder `ext`: `yaml-cpp` (github.com/jbeder/yaml-cpp, 0.9.0) and `fmt` (github.com/fmtlib/fmt, 10.2.1). Only for `model=ramulator`; `RAM_SRC=` for another place |
-| `sv2v/sv2v-Linux` | github.com/zachjs/sv2v, release 0.0.13 (synthesis only) |
 
 `make linux-image` then builds kernel and root file system in Docker. OpenSBI is taken from
 `OPENSBI` (default: the `fw_dynamic` image that comes with QEMU). `make clean` keeps

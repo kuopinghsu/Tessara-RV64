@@ -16,7 +16,8 @@ make -C syn compare ISSUE=2    # does the layout still have the function of the 
 
 `ISSUE` is 1, 2 (default) or 4. The results of the other two are in `syn/build/synth_i1`, `syn/build/pnr_i4` and so on, so the three cores do not
 overwrite each other. The options `BTB=`, `SQ=`, `SB=`, `ROB=` and `OOO=` work in the same way (`synth_i4_r64`), as long as the memories
-stay those of the default core; the floorplan stops if one of them has no place. `make synth`, `make pnr` and `make compare` in the main folder do the same.
+stay those of the default core; the floorplan stops if one of them has no place. `make synth`, `make pnr` and `make compare` in the main folder do the same
+(not on Windows outside WSL2, where only `make -C syn` works).
 The targets call `syn/synth.sh` and `syn/pnr/pnr.sh`, which also run without make:
 
 ```bash
@@ -41,14 +42,17 @@ longer. If Docker still runs out of memory, it stops the layout before any other
 
 ## Computers
 
-The scripts need bash, make, Python 3, a C++17 compiler and Docker; everything else runs in containers. `make -C syn check` looks for all of
-it, tries a container, and says where to get what is missing. `make -C syn tools` gets the Docker images.
+The scripts need bash, make, Python 3, a C++17 compiler and Docker; everything else runs in containers, sv2v as well (image `tessara-rv64-sv2v`,
+built from `syn/docker/sv2v`). `make -C syn check` looks for all of it, tries a container, and says where to get what is missing.
+`make -C syn tools` gets the Docker images.
 
 | System | What to do |
 |--------|------------|
 | macOS | the command line tools (`xcode-select --install`) and Docker Desktop or OrbStack |
-| Linux | `apt install make g++ python3` or the same of another distribution, and Docker. The containers run as the user, so all files belong to the user; `DOCKER_USER=` changes that. On ARM, sv2v needs the emulation of x86 or `SV2V=` with a program for ARM |
-| Windows | WSL2 with a Linux distribution, and there the same as on Linux. Docker Desktop needs its WSL integration for that distribution, and in `.wslconfig` enough memory for the layout (`memory=16GB`). The project belongs into a folder of WSL such as `~/lv64`; on a Windows drive (`/mnt/c`) it runs much slower. A native shell such as Git Bash does not work: the scripts say so and stop |
+| Linux | `apt install make g++ python3` or the same of another distribution, and Docker. The containers run as the user, so all files belong to the user; `DOCKER_USER=` changes that. On ARM, the image of sv2v needs Docker's emulation of x86 (`docker run --privileged --rm tonistiigi/binfmt --install amd64`), or `SV2V=` with a program for ARM |
+| Windows, PowerShell or cmd | Docker Desktop and a `make` for Windows (`winget install ezwinports.make`), nothing else. `make -C syn ...` starts the same make in a Linux container, image `tessara-rv64-make` (`syn/docker/make`, built by itself), which starts the tool containers through Docker Desktop (`syn/windows.mk`). The Nangate45 platform goes to `%USERPROFILE%\opt\nangate`, or `PDK=` with a Windows path; `SYN`, `OUT` and `SRAM` have to lie in the project. Docker Desktop gets its memory from `.wslconfig` (`memory=16GB`). Files on a Windows drive are slower for the containers than files in WSL. Ctrl-C stops make, but a tool container that runs at that moment goes on to its end: `docker ps` shows it |
+| Windows, WSL2 | a Linux distribution, and there the same as on Linux. Docker Desktop needs its WSL integration for that distribution. The project belongs into a folder of WSL such as `~/lv64`; on a Windows drive (`/mnt/c`) it runs much slower |
+| Windows, Git Bash | does not work for the scripts themselves, they say so and stop; `make -C syn` from Git Bash works as from PowerShell |
 
 `.gitattributes` keeps the Unix line ends of the scripts, also in a copy that Git for Windows has made. The path of the project must not contain spaces.
 Tried so far: macOS on ARM, and Linux on ARM (Debian 12). WSL2 has not been tried, nor Linux on x86.

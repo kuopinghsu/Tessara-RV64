@@ -4,7 +4,7 @@
 # that has the OpenRAM macros, before that from a provisional model (openram/export.py -p).
 # WIRE: wire capacitance per fanout in fF (3), SIZE_TIME: limit for the gate sizing in seconds (60)
 # ISSUE, BTB, SQ, SB, ROB, OOO: options of the core as for make, see docs/benchmarks.md
-# SV2V: sv2v of this computer; without it the Linux binary in build/dl/sv2v runs in a container
+# SV2V: sv2v of this computer; without it the one of the image tessara-rv64-sv2v (make -C syn tools) runs in a container
 # HIGH: time in ns from the rising to the falling clock edge, where the memories start to read (0.6, see "Clock" in docs/layout.md)
 # MEM: memory limit of a container (6g), more goes to swap.  If Docker runs out of memory, it stops these containers before any other one.
 set -e -o pipefail
@@ -16,8 +16,8 @@ if grep -qs csb0 "$SRAM/lvram.v"; then cp "$SRAM/lvram.lib" "$SRAM/lvram.v" "$OU
 else python3 "$ROOT/syn/openram/export.py" -p "$OUT/lib" > "$OUT/memories.txt"; fi
 cat "$OUT/memories.txt"
 if [ -n "$SV2V" ]; then (cd "$RTL" && "$SV2V" -DSYNTHESIS $DEF --top=lv_top $(cat files.f) lv_top.sv "$OUT/lib/lvram.v") > "$OUT/lv_top.v"
-else box $M -e DEF="$DEF" --platform linux/amd64 -v "$ROOT":/p:ro -v "$RTL":/rtl:ro -v "$OUT/lib":/sram:ro debian:trixie-slim sh -c \
-  'cd /rtl && /p/build/dl/sv2v/sv2v-Linux/sv2v -DSYNTHESIS $DEF --top=lv_top $(cat files.f) lv_top.sv /sram/lvram.v' > "$OUT/lv_top.v"; fi
+else box $M -e DEF="$DEF" --platform linux/amd64 -v "$RTL":/rtl:ro -v "$OUT/lib":/sram:ro "$SV2V_IMAGE" sh -c \
+  'cd /rtl && sv2v -DSYNTHESIS $DEF --top=lv_top $(cat files.f) lv_top.sv /sram/lvram.v' > "$OUT/lv_top.v"; fi
 # a cast like W'(1 << i) keeps the sign: as an index it is negative for Yosys, which then connects anything, and not for Verilator
 if grep -nE '\[[ (]*sv2v_cast_[0-9A-Za-z]+_signed\(' "$OUT/lv_top.v"; then echo 'signed index, see the choice of the way in rtl/lv_icache.sv'; exit 1; fi
 printf 'set_driving_cell BUF_X2\nset_load 5.0 [all_outputs]\n' > "$OUT/abc.constr"

@@ -2,6 +2,10 @@
 SYNDIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 ROOT   := $(abspath $(SYNDIR)/..)
 BUILD  := $(SYNDIR)/build
+# Windows (PowerShell, cmd): the targets run in a Linux container, see windows.mk
+ifeq ($(OS),Windows_NT)
+include $(SYNDIR)/windows.mk
+else
 RTL    := $(addprefix $(ROOT)/rtl/,$(shell cat $(ROOT)/rtl/files.f) lv_top.sv)
 
 # The core: ISSUE=1, 2 or 4 instructions per cycle, and the options BTB= SQ= SB= ROB= OOO= as in the main Makefile (docs/benchmarks.md).
@@ -26,7 +30,7 @@ IMAGE  ?= ghcr.io/librelane/librelane:3.0.4
 
 .PHONY: help check tools sram sram-status lib synth pnr compare
 help:
-	@echo 'make -C syn check         is everything here that this computer needs?  (macOS, Linux, Windows with WSL2)'
+	@echo 'make -C syn check         is everything here that this computer needs?  (macOS, Linux, Windows)'
 	@echo 'make -C syn tools         gets the Docker images'
 	@echo 'make -C syn synth         synthesis of lv_top, core and memories        ISSUE=1|2|4, PS=$(PS) (clock period in ps), JOBS=$(JOBS)'
 	@echo 'make -C syn pnr           layout of lv_top, needs the macros in syn/lib ISSUE=1|2|4, FROM=$(FROM) TO=$(TO), PERIOD_PS='
@@ -41,7 +45,7 @@ check:
 tools:
 	docker image inspect $(IMAGE) > /dev/null 2>&1 || docker pull $(IMAGE)
 	docker build -t tessara-rv64-tools $(ROOT)/linux
-	docker pull --platform linux/amd64 debian:trixie-slim
+	docker build -t tessara-rv64-sv2v $(SYNDIR)/docker/sv2v
 sram:
 	JOBS=$(JOBS) bash $(SYNDIR)/openram/run.sh $(MACROS)
 sram-status:
@@ -57,3 +61,4 @@ pnr: $(if $(filter netlist,$(FROM)),$(SYN)/timing.txt)
 	SYN=$(SYN) OUT=$(OUT) SRAM=$(SRAM) bash $(SYNDIR)/pnr/pnr.sh $(FROM) $(TO)
 compare:
 	OUT=$(OUT) SRAM=$(SRAM) bash $(SYNDIR)/pnr/compare.sh
+endif
