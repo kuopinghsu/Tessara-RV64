@@ -19,5 +19,5 @@ check -assert
 tee -o /o/netlist.stat stat -liberty /lib45/$LIB -liberty /sram/lvram.lib
 write_verilog -noattr -noexpr -nohex -nodec /o/netlist.v
 Y
-box "${MEM:-6g}" -v "$OUT":/o -v "$PDK/lib":/lib45:ro -v "$SRAM":/sram:ro $TOOLS yosys -q -l /o/netlist.log /o/netlist.ys
+box "${MEM:-$([ $ISSUE = 4 ] && echo 9g || echo 6g)}" -v "$OUT":/o -v "$PDK/lib":/lib45:ro -v "$SRAM":/sram:ro $TOOLS yosys -q -l /o/netlist.log /o/netlist.ys
 tail -4 "$OUT/netlist.stat"; ls -la "$OUT/netlist.v"

@@ -40,7 +40,7 @@ def left(k):                                                           # slack o
     return s - C * (l if l < 0 else l * (1 + l / 200))                 # new wire has no buffers yet: grows faster
 def report(s):
     late = [dist(d, i) for d, i, sl, w0 in arcs if sl < 10]; v = [left(k) for k in range(len(arcs))]
-    print('%s: wires with less than 10 ps %.1f mm; estimated worst connection %.0f ps, %d below 0' % (s, sum(late) / 1000, min(v), sum(1 for x in v if x < 0)))
+    print('%s: wires with less than 10 ps %.1f mm; estimated worst connection %.0f ps, %d below 0' % (s, sum(late) / 1000, min(v, default=LIM), sum(1 for x in v if x < 0)))
 print('%d gates below %.0f ps may move' % (len(move), LIM)); report('before')
 order = sorted(move, key=lambda i: (slack[i], i)); w = [0] * len(arcs)
 for r in range(R):
