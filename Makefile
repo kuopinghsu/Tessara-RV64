@@ -34,7 +34,9 @@ syn-check:
 	@$(MAKE) --no-print-directory -C syn check
 LINUX_ONLY := all sim lint fpu clean ddr5-test ramulator-test decode gate-sim stress archtest archtest-build bench bench-build ddr5-tile tile \
               coremark freertos isa isa-build linux-image linux-test linux directed csr jtag zephyr zephyr-build
-.PHONY: help synth pnr compare syn-check $(LINUX_ONLY)
+.PHONY: help synth syn pnr compare syn-check $(LINUX_ONLY)
+# syn is also the name of a folder: without a rule make would call it up to date
+syn: synth
 WINDOWS_NO = $(error make $@ needs Linux or macOS: on Windows run it in WSL2.  Here: make help, synth, pnr, compare, syn-check)
 $(LINUX_ONLY):
 	$(WINDOWS_NO)
@@ -166,7 +168,9 @@ synth pnr compare:
 	@$(MAKE) --no-print-directory -C syn $@
 syn-check:
 	@$(MAKE) --no-print-directory -C syn check
-.PHONY: synth pnr compare syn-check
+.PHONY: synth syn pnr compare syn-check
+# syn is also the name of a folder: without a rule make would call it up to date
+syn: synth
 
 clean:
 	rm -rf $(BUILD)/obj $(BUILD)/obj_fast $(BUILD)/obj_trace $(BUILD)/obj_fpu $(BUILD)/isa
