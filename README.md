@@ -30,7 +30,7 @@ Simulated with 60 cycles from a read request to the first data beat.
 | rsort, multiply, vvadd | 1.68, 1.99, 1.96 | |
 | mm (double-precision matrix multiply) | 1.52 | 1.78 flops per cycle |
 | qsort, median | 0.67, 1.07 | limited by unpredictable branches |
-| Linux boot and self test | 0.72 | 94.5 million instructions, 131 million cycles; limited by cache misses and branches |
+| Linux boot and self test | 0.72 | 94.6 million instructions, 131 million cycles; limited by cache misses and branches |
 
 CoreMark is the 2K performance run with 100 iterations (GCC 15.2); all check values are
 correct. It is not an official score: the rules ask for a run of at least 10 seconds, which
@@ -132,7 +132,7 @@ make -C syn sram    # SRAM macros with OpenRAM (slow); then make -C syn lib puts
   OpenOCD). With `--jtag-wait` time only passes while the debugger sends something, so runs can be repeated exactly.
   `sim/jtag.py` is a small debugger library in Python. `sw/openocd.cfg` is meant for OpenOCD, but has not been tried with it.
 * `--gate` stops the clock of the core in WFI while no interrupt, bus transfer or debugger needs it, as a system may do.
-* A Linux boot simulates 140 million cycles and takes 15 to 20 minutes.
+* A Linux boot simulates 131 million cycles and takes 15 to 20 minutes.
 
 Third-party sources are not part of this directory tree. They are expected in `build/dl`:
 
