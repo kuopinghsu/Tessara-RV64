@@ -100,6 +100,7 @@ Needed: Verilator 5, a `riscv64-unknown-elf` GCC, Spike with its libraries in `R
 been tried yet; synthesis and layout need less and also run from PowerShell with Docker Desktop, see [docs/layout.md](docs/layout.md#computers).
 
 ```bash
+make help           # this list; on Windows outside WSL2 only synthesis and layout
 make sim            # build the simulator
 make bench          # benchmarks
 make coremark       # CoreMark in lockstep, 10 iterations (CM_ITER=100 for more)

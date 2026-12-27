@@ -1,4 +1,46 @@
 # Tessara-RV64 core: simulation and test flow.  See README.md.
+define HELP
+make sim            build the simulator (Verilator, Spike in RV=~/opt/riscv)
+make bench          benchmarks
+make coremark       CoreMark in lockstep, CM_ITER=100 for more iterations
+make isa            instruction set tests
+make archtest       RISC-V architecture tests, ACT_EXT=PMPSm,Sv for some of them
+make directed       directed tests;  make csr, make jtag: CSR and debugger tests
+make stress         random programs in lockstep with Spike
+make decode         the decoders against Spike, all encodings
+make fpu            the FPU against SoftFloat
+make lint           Verilator lint of lv_core and lv_top
+make ddr5-test      the DDR5 model against the spacing rules;  make ramulator-test: against Ramulator 2
+make ddr5-tile      pictures in rows and tiles on the DDR5 model;  make tile DDR5=4800B: on the core
+make freertos       FreeRTOS programs;  make zephyr: Zephyr's own tests (compiler in Docker)
+make linux-image    kernel and root file system (Docker);  make linux-test: boot, self test, power off;  make linux: shell
+make gate-sim       simulator with the synthesized gates beside the RTL
+make synth          synthesis, ISSUE=1|2|4 (Docker);  make pnr: layout;  make compare: layout against synthesis
+make syn-check      does this computer have what synthesis and layout need?   make -C syn: all of their targets
+make clean          remove the simulators
+Options of the core: ISSUE= BTB= SQ= SB= ROB= OOO=;  FAST=1 TRACE=1 TOP=1 DDR5=4800B ...: see README.md
+endef
+
+ifeq ($(OS),Windows_NT)
+# Windows outside WSL2 (PowerShell, cmd): synthesis and layout run in containers (syn/windows.mk); the simulation needs Verilator,
+# Spike and the RISC-V compiler of a Linux system, so in WSL2
+help:
+	$(info $(HELP))
+	$(info On Windows outside WSL2 only synth, pnr, compare and syn-check work here; the rest in WSL2, see README.md)
+	@exit 0
+synth pnr compare:
+	@$(MAKE) --no-print-directory -C syn $@
+syn-check:
+	@$(MAKE) --no-print-directory -C syn check
+LINUX_ONLY := all sim lint fpu clean ddr5-test ramulator-test decode gate-sim stress archtest archtest-build bench bench-build ddr5-tile tile \
+              coremark freertos isa isa-build linux-image linux-test linux directed csr jtag zephyr zephyr-build
+.PHONY: help synth pnr compare syn-check $(LINUX_ONLY)
+WINDOWS_NO = $(error make $@ needs Linux or macOS: on Windows run it in WSL2.  Here: make help, synth, pnr, compare, syn-check)
+$(LINUX_ONLY):
+	$(WINDOWS_NO)
+%:
+	$(WINDOWS_NO)
+else
 SHELL     := /bin/bash
 ROOT      := $(abspath .)
 BUILD     := $(ROOT)/build
@@ -41,8 +83,11 @@ endif
 # FAST=1: no assertions, for long runs such as Linux (THREADS=n helps on an idle machine)
 SIM       := $(OBJ)/Vtb_top
 
-.PHONY: all sim lint fpu clean
+.PHONY: all sim lint fpu clean help
 all: sim
+help:
+	$(info $(HELP))
+	@:
 sim: $(SIM)
 $(SIM): $(RTL) $(TB) $(SIMD)/tb.cpp sim/ddr5.h sim/cosim.cpp sim/cosim.h sim/spike_tessara_rv64.h $(if $(RAMULATOR),$(RAM)/ddr5.o)
 	@mkdir -p $(OBJ)
@@ -116,7 +161,7 @@ gate-sim:
 	@echo "GATES=$(GOBJ)/top.txt $(GOBJ)/obj_top/Vtb_top"
 .PHONY: gate-sim
 
-# synthesis and layout of the core with ISSUE=1, 2 or 4, on macOS, Linux and Windows with WSL2; more in syn/Makefile and docs/layout.md
+# synthesis and layout of the core with ISSUE=1, 2 or 4, on macOS, Linux and Windows; more in syn/Makefile and docs/layout.md
 synth pnr compare:
 	@$(MAKE) --no-print-directory -C syn $@
 syn-check:
@@ -135,3 +180,4 @@ stress: $(SIM)
 	@GEN=gen_pte JOBS=$(JOBS) python3 sw/stress/stress.py $(SIM) $(CROSS)gcc $(STRESS_SEED) $(STRESS_N)
 	@GEN=gen_cbo JOBS=$(JOBS) python3 sw/stress/stress.py $(SIM) $(CROSS)gcc $(STRESS_SEED) $(STRESS_N)
 .PHONY: stress
+endif
