@@ -3,8 +3,8 @@
 
 usage: stress.py SIM GCC FIRST_SEED COUNT [simulator options...]
 GEN chooses the generator: gen (default, everything), gen_io (devices and memory mixed, timer interrupts, wrong paths),
-gen_pte (page table entries change while page walks are under way).
-The program, ELF and log of every seed are kept in build/stress, build/stress_io or build/stress_pte;
+gen_pte (page table entries change while page walks are under way), gen_cbo (cache-block operations and a DMA device).
+The program, ELF and log of every seed are kept in build/stress, build/stress_io, build/stress_pte or build/stress_cbo;
 other cores than the default add the name of their build directory, so that several can run at the same time.
 """
 import concurrent.futures
@@ -21,8 +21,8 @@ gen = os.environ.get("GEN", "gen")
 core = re.sub("^obj", "", os.path.basename(os.path.dirname(os.path.abspath(sim))))   # build/obj_i4/Vtb_top: _i4
 work = os.path.normpath(os.path.join(here, "../../build", gen.replace("gen", "stress") + core))
 os.makedirs(work, exist_ok=True)
-# core cycles per tick of the timer; gen_io asks for an interrupt every 8 to 40 ticks and would not get on with fewer
-TDIV = [30, 100, 100] if gen == "gen_io" else [1, 1, 3, 10]
+# core cycles per tick of the timer; gen_io and gen_cbo ask for an interrupt every 8 to 100 ticks and would not get on with fewer
+TDIV = [30, 100, 100] if gen in ("gen_io", "gen_cbo") else [1, 1, 3, 10]
 GCC = [gcc, "-march=rv64gc_zba_zbb_zbs_zicond_zicsr_zifencei_sstc", "-mabi=lp64d", "-mcmodel=medany", "-nostdlib", "-static",
        "-Wl,--no-warn-rwx-segments", "-T" + os.path.join(here, "link.ld")]
 

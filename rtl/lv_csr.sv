@@ -46,6 +46,7 @@ module lv_csr
     output vmctx_t               dvm,        // data translation context
     output logic                 fs_off,
     output logic     [      2:0] frm,
+    output cbe_t                 cbe,
     output logic                 tvm,
     tw,
     tsr,
@@ -69,7 +70,8 @@ module lv_csr
   logic r_ssip, r_stip, r_seip;
   logic [63:0] mtvec, stvec, mscratch, sscratch, mepc, sepc, mcause, scause, mtval, stval;
   logic [31:0] mcounteren, scounteren;
-  logic me_fiom, se_fiom, me_stce;
+  logic me_fiom, se_fiom, me_stce, me_cbcf, se_cbcf;
+  logic [1:0] me_cbie, se_cbie;
   logic [63:0] satp, stimecmp, mcycle, minstret;
   logic [4:0] fflags;
   logic [2:0] r_frm;
@@ -149,6 +151,14 @@ DW+1
   assign fs_off = (s_fs == 2'd0);
   assign frm = r_frm;
   assign tvm = s_tvm;
+  // Registered: a change of the mode or of these registers flushes the pipeline, so no instruction sees the old value.
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) cbe <= '0;
+    else begin
+      cbe.cf <= (prv == PRV_M) | (me_cbcf & ((prv == PRV_S) | se_cbcf));
+      cbe.iv <= (prv == PRV_M) | ((|me_cbie) & ((prv == PRV_S) | (|se_cbie)));
+      cbe.fl <= (prv != PRV_M) & ((me_cbie == 2'd1) | ((prv == PRV_U) & (se_cbie == 2'd1)));
+    end
   assign tw = s_tw;
   assign tsr = s_tsr;
   assign wfi_wake = (|(mip & mie)) | halt_q | d_step | dbg;
@@ -227,7 +237,7 @@ DW+1
       12'h104: rv = {52'd0, mie & mideleg};
       12'h105: rv = stvec;
       12'h106: rv = {32'd0, scounteren};
-      12'h10A: rv = {63'd0, se_fiom};
+      12'h10A: rv = {57'd0, se_cbcf, se_cbie, 3'd0, se_fiom};
       12'h140: rv = sscratch;
       12'h141: rv = sepc;
       12'h142: rv = scause;
@@ -242,7 +252,7 @@ DW+1
       12'h304: rv = {52'd0, mie};
       12'h305: rv = mtvec;
       12'h306: rv = {32'd0, mcounteren};
-      12'h30A: rv = {me_stce, 62'd0, me_fiom};
+      12'h30A: rv = {me_stce, 56'd0, me_cbcf, me_cbie, 3'd0, me_fiom};
       12'h320: rv = '0;  // mcountinhibit
       12'h340: rv = mscratch;
       12'h341: rv = mepc;
@@ -448,6 +458,7 @@ DW+1
       me_fiom <= 1'b0;
       se_fiom <= 1'b0;
       me_stce <= 1'b0;
+      {me_cbcf, me_cbie, se_cbcf, se_cbie} <= '0;
       satp <= '0;
       stimecmp <= '1;
       mcycle <= '0;
@@ -509,7 +520,11 @@ DW+1
           12'h104:   mie <= (mie & ~mideleg) | (wv[11:0] & mideleg);
           12'h105:   stvec <= wv & ~64'd2;
           12'h106:   scounteren <= wv[31:0];
-          12'h10A:   se_fiom <= wv[0];
+          12'h10A: begin
+            se_fiom <= wv[0];
+            se_cbcf <= wv[6];
+            se_cbie <= (wv[5:4] == 2'd2) ? 2'd0 : wv[5:4];
+          end
           12'h140:   sscratch <= wv;
           12'h141:   sepc <= wv & ~64'd1;
           12'h142:   scause <= wv;
@@ -542,6 +557,8 @@ DW+1
           12'h306:   mcounteren <= wv[31:0];
           12'h30A: begin
             me_fiom <= wv[0];
+            me_cbcf <= wv[6];
+            me_cbie <= (wv[5:4] == 2'd2) ? 2'd0 : wv[5:4];
             me_stce <= wv[63];
           end
           12'h340:   mscratch <= wv;

@@ -1,5 +1,6 @@
 # common to all steps: libraries, wire model, helper procedures
 set P /pdk; set O /o
+source /syn/core.tcl
 proc libs {} { global P
   read_liberty $P/lib/NangateOpenCellLibrary_typical.lib; read_liberty /sram/lvram.lib }
 proc lefs {} { global P

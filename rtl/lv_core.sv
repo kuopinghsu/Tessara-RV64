@@ -98,6 +98,7 @@ module lv_core
   logic dbg, dbg_step, dbg_rv, rob_stp;
   vpc_t       dbg_rpc;
   logic [2:0] frm;
+  cbe_t       cbe;
   logic fencei, tlb_flush, pmp_upd;
   pmpe_t [PMP_N-1:0] pmp;
 
@@ -127,6 +128,7 @@ module lv_core
       .vm        (ivm),
       .fs_off,
       .frm,
+      .cbe,
       .tvm,
       .tw,
       .tsr,
@@ -2149,6 +2151,7 @@ module lv_core
       .dvm,
       .fs_off,
       .frm,
+      .cbe,
       .tvm,
       .tw,
       .tsr,

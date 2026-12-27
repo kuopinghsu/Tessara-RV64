@@ -2,7 +2,7 @@
 
 A RV64GC core in SystemVerilog, simulated with Verilator. It boots Linux 6.12 to a shell.
 
-* RV64IMAFDC, Zba/Zbb/Zbs/Zicond, Sstc; M/S/U mode; Sv39 MMU; physical memory protection with 16 entries
+* RV64IMAFDC, Zba/Zbb/Zbs/Zicond, Zicbom, Sstc; M/S/U mode; Sv39 MMU; physical memory protection with 16 entries
 * Two instructions fetched, renamed and committed per cycle, up to five issued; 64-entry reorder buffer
 * Two loads, or a load and a store, per cycle
 * 32 KiB I-cache, 16 KiB D-cache (non-blocking, with prefetcher), BTB, TAGE branch predictor, instruction buffer, write buffer, two TLB levels
@@ -40,10 +40,11 @@ to 2 % less, because the branch predictor is still learning.
 Dhrystone uses the `strcmp` and `strcpy` in `sw/bench/rt.c`, which are written with the
 Zbb instruction `orc.b`. Do not compare the number with results from a plain C library.
 
-**Clock.** Synthesis of `rtl/lv_top.sv` with Yosys for the open Nangate 45 nm library gives 1.58 ns (633 MHz) at 1573 kGE without
-the SRAMs. The SRAM macros come from OpenRAM and have the timing of circuit simulations. The layout, up to the clock tree and the repair of
-all late paths, meets 600 MHz with 7 ps to spare. Its wires are estimated from the placement, it is not routed: see
-[docs/layout.md](docs/layout.md). These are numbers for comparing versions of the RTL, not for a sign-off: typical corner only.
+**Clock.** Synthesis of `rtl/lv_top.sv` with Yosys for the open Nangate 45 nm library gives 1.57 to 1.61 ns (621 to 637 MHz) at 1570 kGE
+without the SRAMs; the range comes from the random search of the gate sizing. The SRAM macros come from OpenRAM and have the timing of
+circuit simulations. The layout, up to the clock tree and the repair of all late paths, meets 600 MHz with 7 ps to spare. Its wires are
+estimated from the placement, it is not routed, and it was made before Zicbom was added: see [docs/layout.md](docs/layout.md). These are
+numbers for comparing versions of the RTL, not for a sign-off: typical corner only.
 
 ![Floorplan and placement of the 2-issue core in 45 nm](docs/floorplan.png)
 
@@ -58,11 +59,11 @@ with 1 issue 3.29 and 3.49. All measurements are in [docs/benchmarks.md](docs/be
 | Check | Command | Result |
 |-------|---------|--------|
 | riscv-tests, bare metal and with virtual memory | `make isa` | 324 of 324, with four memory timings |
-| Random programs with page faults and interrupts; devices mixed with memory; page tables that change during page walks | `make stress STRESS_N=300` | 900 of 900, 40 million instructions, 578,000 traps |
+| Random programs with page faults and interrupts; devices mixed with memory; page tables that change during page walks; cache operations with a DMA device | `make stress STRESS_N=300` | 900 of 900, 40 million instructions, 578,000 traps |
 | Decoders against Spike: 55 million encodings in 6 machine states, all compressed instructions | `make decode` | 57 million cases, no difference |
 | All 4096 CSR addresses in M, S and U mode | `make csr` | 16 of 16, 12 million instructions |
 | Floating-point units against SoftFloat | `make fpu FPU_N=10000000` | 10 million results, no difference |
-| Directed tests: bugs found with Linux, Zephyr, random programs, the architecture tests and a review; memory protection, also with random regions; bus errors | `make directed` | 26 of 26 |
+| Directed tests: bugs found with Linux, Zephyr, random programs, the architecture tests and a review; memory protection, also with random regions; cache operations; bus errors | `make directed` | 26 of 26 |
 | Debugger over JTAG: registers, memory, steps, breakpoints, reset, stopped clock; random programs stopped at any place | `make jtag` | 14 of 14 |
 | RISC-V architecture tests (riscv-arch-test, ACT4) | `make archtest` | 491 of 491, 6.8 million instructions; see below |
 | FreeRTOS, four programs | `make freertos` | 4 of 4, 12 million instructions |
@@ -77,7 +78,8 @@ in-order mode are tested with riscv-tests, the directed tests, a few random prog
 All of these except `make fpu` run in lockstep with Spike: every committed instruction is
 compared, including its result, traps with `mtval` and `stval`, every access to a device, and the memory at the end.
 Values that legally differ are taken from the core: device reads, `time`, `cycle`, `instret` and `mip`, the moment of an
-interrupt, and failing `sc` instructions. Errors in exactly these values would not be noticed. What the specification leaves to
+interrupt, and failing `sc` instructions. Errors in exactly these values would not be noticed. Spike has no cache, so programs that depend on
+one, such as `sw/tests/cbo.S`, check their own results. What the specification leaves to
 the implementation is set in `sim/spike_tessara_rv64.h`.
 
 **Architecture tests.** The expected results come from Spike, set up like Tessara-RV64 (`sw/archtest/ref.cpp`), not from the Sail model
@@ -87,6 +89,8 @@ the framework picks the tests that apply to it. Differences from the original te
 * `sw/archtest/fix_tests.py` corrects tests that do not work with memory protection regions of 4 KiB, and lets `Sm-00` expect that the
   counters go on, because Tessara-RV64 has no `mcountinhibit`. `Sm-00` also gets a `fence` between a store to `mtime` and a read of `time`.
 * Left out: `pmpsm_cfg_A_tor_zero`. It stores to address 0, where Tessara-RV64 has nothing and ignores the error, but Spike has its debug module.
+* `Zicbom-cbo.inval` runs without Spike and only checks itself. It invalidates lines that it has just written, and Spike has no cache that
+  could lose them.
 * Left out: `InterruptsSm`. The generator of this version cannot make it, and the project leaves it out as well.
 
 ## Running it
@@ -166,4 +170,4 @@ Third-party sources are not part of this directory tree. They are expected in `b
 | `syn/lib/` | the SRAM macros of `lv_top.sv`: layouts, outlines, timing |
 | `syn/build/` | results of synthesis and layout, not in the repository |
 
-The devices in the testbench (UART, PLIC, CLINT, memory with its DDR5 controller) are C++ models. They are not RTL.
+The devices in the testbench (UART, PLIC, CLINT, a DMA device that copies lines, memory with its DDR5 controller) are C++ models. They are not RTL.

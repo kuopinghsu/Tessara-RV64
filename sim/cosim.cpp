@@ -38,10 +38,11 @@ struct Ref : Cosim, simif_t {
   struct H { uint64_t pc; uint32_t inst; uint64_t wd; int rd; } hist[32] = {};
 
   std::vector<bool> pg;                              // pages of the memory that Spike has used
+  Dma dma;
 
   Ref(uint64_t b, uint64_t s) : base(b), size(s), pg(s >> 12) {
     m = (uint8_t*)calloc(1, s);
-    cfg.isa = "rv64imafdc_zicsr_zifencei_zicntr_zihpm_zba_zbb_zbs_zicond_sstc_svade";
+    cfg.isa = TESSARA_RV64_ISA;
     cfg.priv = "MSU"; cfg.pmpregions = 16; cfg.pmpgranularity = 4096; cfg.trigger_count = 0; cfg.hartids = {0};
     p = new processor_t(cfg.isa, cfg.priv, &cfg, this, 0, false, stderr, std::cerr);
     harts[0] = p;
@@ -69,9 +70,19 @@ struct Ref : Cosim, simif_t {
   }
   bool mmio_store(reg_t a, size_t len, const uint8_t* b) override {
     if (a >= base) return false;
-    if (b) { IO x{a, len, 0}; memcpy(&x.v, b, len); ios.push_back(x); }
+    if (!b) return true;
+    IO x{a, len, 0}; memcpy(&x.v, b, len); ios.push_back(x);
+    if (Dma::here(a)) {                              // now: stores that follow in the program may be executed here before the core has sent this one
+      dma.write(a, x.v);
+      if (dma.go && dma.ok(base, size)) { memcpy(m + (dma.dst - base), m + (dma.src - base), dma.len); for (uint64_t k = 0; k < dma.len; k += 64) pg[(dma.dst - base + k) >> 12] = true; }
+      dma.go = false;
+    }
     return true;
   }
+  // Spike reports an access fault for cache-block operations outside of the memory.  Devices allow loads and stores, so
+  // the operation is allowed as well; in the core it has no effect there.
+  bool cbo = false;
+  bool reservable(reg_t a) override { return addr_to_mem(a) || (cbo && a < base); }
   void proc_reset(unsigned) override {}
   const cfg_t& get_cfg() const override { return cfg; }
   const std::map<size_t, processor_t*>& get_harts() const override { return harts; }
@@ -139,7 +150,9 @@ struct Ref : Cosim, simif_t {
       p->get_mmu()->yield_load_reservation();
     }
     nstore += op == 0x23 || op == 0x27 || (op == 0x2f && (c.inst >> 27) != 2 && !(issc && c.rdv && c.wd != 0));
+    cbo = op == 0x0f && f3 == 2;
     if (!c.dbg) step_quiet(iscsr && (csr == 0x304 || csr == 0x104));
+    cbo = false;
     if (io_bad) { dump("uncached load"); return false; }
     if (!io.empty()) { dump("the core made an uncached load that is not in the program"); return false; }
     if (c.rdv) {

@@ -184,7 +184,8 @@ module lv_lsu
     sqt_t            sq;
     logic [2:0]      op;            // funct3 style size/sign
     logic            amo;           // K_STA on behalf of AMO/SC
-    logic            lr;            // K_STA on behalf of LR
+    logic            lr;            // K_STA for LR or CBO: only reads
+    logic            cbo;           // K_STA for CBO: faults like a store
     logic            sc;            // K_INJ carrying an SC result
     logic            rdv,    rdfp;
     logic [PRW-1:0]  pd;
@@ -233,6 +234,7 @@ module lv_lsu
       sq_unc,
       sq_amo,
       sq_lr,
+      sq_cbo,
       sq_fen,
       sq_tw,
       sq_tr,
@@ -394,8 +396,9 @@ module lv_lsu
         if (p == 0 && ag[p].fu != FU_LD) m1[p].k = K_STA;
         if (p == 0 && ag[p].fu == FU_AMO) begin
           m1[p].op  = {1'b0, 1'b1, ~ag[p].w};
-          m1[p].amo = (ag[p].op[4:0] != AMO_LR);
-          m1[p].lr  = (ag[p].op[4:0] == AMO_LR);
+          m1[p].cbo = is_cbo(ag[p].op[4:0]);
+          m1[p].lr  = (ag[p].op[4:0] == AMO_LR) | m1[p].cbo;
+          m1[p].amo = ~m1[p].lr;
         end
       end
       m1_cn[p] = ag_v[p] & ldv_hit(ag_ldv[p], cancel);
@@ -444,13 +447,14 @@ module lv_lsu
   );
   always_comb
     for (int p = 0; p < NLP; p++) begin
-      m2_wr[p]  = (m2[p].k == K_STA) & ~m2[p].lr;
-      m2_xl[p]  = vc.vm & (m2[p].k == K_LD || m2[p].k == K_STA);
-      dt_v[p]   = m2[p].v & m2_xl[p];
+      m2_wr[p] = (m2[p].k == K_STA) & ~m2[p].lr;
+      m2_xl[p] = vc.vm & (m2[p].k == K_LD || m2[p].k == K_STA);
+      dt_v[p] = m2[p].v & m2_xl[p];
       dt_vpn[p] = m2[p].va[38:12];
       dt_acc[p] = m2_wr[p] ? ACC_W : ACC_R;
-      m2_nc[p]  = m2_xl[p] ? (m2[p].va[63:39] != {25{m2[p].va[38]}}) : (m2[p].va[63:PAW] != '0);
-      m2_mis[p] = (m2[p].k == K_LD || m2[p].k == K_STA) & misal(m2[p].op[1:0], m2[p].va[2:0]);
+      m2_nc[p] = m2_xl[p] ? (m2[p].va[63:39] != {25{m2[p].va[38]}}) : (m2[p].va[63:PAW] != '0);
+      m2_mis[p] = (m2[p].k == K_LD || m2[p].k == K_STA) & ~m2[p].cbo &
+          misal(m2[p].op[1:0], m2[p].va[2:0]);
       m2_frh[p] = fr_v & (fr_vpn == m2[p].va[38:12]) & (fr_st == m2_wr[p]);
     end
 
@@ -537,7 +541,8 @@ module lv_lsu
         if (m2_wr[p])
           m3_cause[p] <= m2_mis[p] ? EXC_SADDR : m2_nc[p] ? (m2_xl[p] ? EXC_SPAGE : EXC_SACCESS) : fr_cause;
         else
-          m3_cause[p] <= m2_mis[p] ? EXC_LADDR : m2_nc[p] ? (m2_xl[p] ? EXC_LPAGE : EXC_LACCESS) : fr_cause;
+          m3_cause[p] <= (m2_mis[p] ? EXC_LADDR : m2_nc[p] ? (m2_xl[p] ? EXC_LPAGE : EXC_LACCESS) : fr_cause)
+                       | {3'd0, m2[p].cbo, 1'b0};  // the cause of a store is that of a load plus 2
         m3_sfd[p] <= sf_v[p] & (m2[p].k == K_LD);
         m3_sft[p] <= {|(sf_oh[p] & sq_wr), sf_ix[p]};
       end
@@ -580,7 +585,7 @@ module lv_lsu
       m3_pgm[p] = (|(m3_sfo[p] & sq_pok)) & (fw_pa != m3_pa[p][PAW-1:12]);
       m3_cfl[p] = m3_sfv[p] & ~m3_fwd[p];
       m3_dep[p] = m3[p].dep & m3_unk[p];
-      m3_pmx[p] = (m3[p].k == K_LD || m3[p].k == K_STA) & (m3_deny[p] | (~m3_ca[p] & (~m3_io[p] | m3[p].amo | m3[p].lr)));
+      m3_pmx[p] = (m3[p].k == K_LD || m3[p].k == K_STA) & (m3_deny[p] | (~m3_ca[p] & (~m3_io[p] | m3[p].amo | (m3[p].lr & ~m3[p].cbo))));
       case (m3[p].k)
         K_LD:
         m3_ok[p] = ~m3_xc[p] & ~m3_tm[p] & m3_ca[p] & ~m3_deny[p] & ~m3_cfl[p] & ~m3_dep[p] & (m3_fwd[p] | (dc_m3_hit[p] & ~dc_m3_err[p]));
@@ -638,7 +643,7 @@ module lv_lsu
       m4_cfl <= '0;
       m4_dep <= '0;
       m4_miss <= '0;
-      m4_cause <= m3_xc[0] ? m3_cause[0] : ((m3_pmx[0] & m3[0].k == K_STA & ~m3[0].lr) | (m3[0].k == K_AMO & ~m3[0].lr)) ? EXC_SACCESS : EXC_LACCESS;
+      m4_cause <= m3_xc[0] ? m3_cause[0] : ((m3_pmx[0] & m3[0].k == K_STA & (~m3[0].lr | m3[0].cbo)) | (m3[0].k == K_AMO & ~m3[0].lr)) ? EXC_SACCESS : EXC_LACCESS;
       for (int p = 0; p < NLP; p++) begin
         m4[p].v <= m3_alive[p];
         cancel[p] <= m3[p].v & m3[p].rdv & ~m3_ok[p] & (m3[p].k == K_LD || m3[p].k == K_AMO || m3[p].k == K_INJ);
@@ -958,6 +963,7 @@ module lv_lsu
     sr_op.op       = {1'b0, sq_sz[sr_ix]};
     sr_op.amo      = sq_amo[sr_ix] & ~sq_lr[sr_ix];
     sr_op.lr       = sq_lr[sr_ix];
+    sr_op.cbo      = sq_cbo[sr_ix];
     sr_op.va       = {{24{sq_va[sr_ix][VAW-1]}}, sq_va[sr_ix]};
   end
 
@@ -1065,7 +1071,7 @@ module lv_lsu
   // by the pop).  Its contents never change after commit; the flags of an entry
   // that is not committed yet are at most one cycle old, which only delays it.
   typedef struct packed {
-    logic           v,   amo, lr, fen, unc, pok, dok, perf, rdv;
+    logic           v,   amo, lr, cbo, fen, unc, pok, dok, perf, rdv;
     logic [1:0]     sz;
     logic [4:0]     aop;
     logic [7:0]     msk;
@@ -1085,6 +1091,7 @@ module lv_lsu
         v: sq_v[sh],
         amo: sq_amo[sh],
         lr: sq_lr[sh],
+        cbo: sq_cbo[sh],
         fen: sq_fen[sh],
         unc: sq_unc[sh],
         pok: sq_pok[sh],
@@ -1103,6 +1110,7 @@ module lv_lsu
         v: sq_v[sh1],
         amo: sq_amo[sh1],
         lr: sq_lr[sh1],
+        cbo: sq_cbo[sh1],
         fen: sq_fen[sh1],
         unc: sq_unc[sh1],
         pok: sq_pok[sh1],
@@ -1192,7 +1200,8 @@ module lv_lsu
       case (ast)
         AM_IDLE: begin
           aold <= '0;  // in every idle cycle: a_go is late
-          if (a_go) ast <= (h.aop != AMO_SC) ? AM_RD : sc_ok ? AM_WR : AM_SCR;
+          if (a_go)
+            ast <= h.cbo ? ((h.unc | cb_done) ? AM_FIN : AM_IDLE) : (h.aop != AMO_SC) ? AM_RD : sc_ok ? AM_WR : AM_SCR;
         end
         AM_RD:   if (am_gnt) ast <= AM_PIPE;
         AM_PIPE:
@@ -1223,6 +1232,13 @@ module lv_lsu
       endcase
     end
   end
+
+  // Cache-block operations: the machine above waits in AM_IDLE for the cache.  All older stores have to be in the cache
+  // before, and there are none behind it, so the write buffer stays empty.  Without effect outside of the memory.
+  logic cb_req, cb_done, cb_busy;
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) cb_req <= 1'b0;
+    else cb_req <= a_go & (ast == AM_IDLE) & h.cbo & ~h.unc & wb_empty & ~cb_done;
 
   // ---- uncached accesses
   typedef enum logic [2:0] {
@@ -1302,8 +1318,8 @@ module lv_lsu
   assign enq_mask = h.msk;
   assign enq_data = h.amo ? anew_q : h.dat;
   assign h_pop    = (h_st & ~h.unc & enq_rdy) | uc_stdone
-                  | (h_cm & h.amo) | (h_cm & h.fen & wb_empty & uc_idle);
-  assign wb_drain_n = drain_req | (h_cm & (h.fen | h.unc)) | enq_blk
+                  | (h_cm & h.amo) | (h_cm & h.fen & wb_empty & uc_idle & ~cb_busy);
+  assign wb_drain_n = drain_req | (h_cm & (h.fen | h.unc)) | (h_v & h.cbo) | enq_blk
                   | (lq_v[lh] & (lq_st[lh] == LS_HEAD) & (lq_rob[lh] == rob_head));
   // registered: the write buffer schedule depends on the array grant
   always_ff @(posedge clk or negedge rst_n)
@@ -1327,7 +1343,7 @@ module lv_lsu
       d      = SQ_W'(i) - scm[SQ_W-1:0];
       scs[i] = d < SQ_W'(scn);
     end
-  assign drained  = (shd == scm) & (scn == '0) & wb_empty & uc_idle;
+  assign drained  = (shd == scm) & (scn == '0) & wb_empty & uc_idle & ~cb_busy;
   assign fen_wait = |(sq_v & (sq_cm | scs) & sq_fen);
 
   logic [SQ_W:0] skn;
@@ -1354,6 +1370,7 @@ module lv_lsu
       sq_perf <= '0;
       sq_amo <= '0;
       sq_lr <= '0;
+      sq_cbo <= '0;
       sq_fen <= '0;
       shd <= '0;
       scm <= '0;
@@ -1427,7 +1444,8 @@ module lv_lsu
           sq_perf[x] <= 1'b0;
           sq_amo[x] <= (dp_fu[s] == FU_AMO);
           sq_fen[x] <= (dp_fu[s] == FU_FENCE);
-          sq_lr[x] <= (dp_fu[s] == FU_AMO) & (dp_op[s][4:0] == AMO_LR);
+          sq_lr[x] <= (dp_fu[s] == FU_AMO) & ((dp_op[s][4:0] == AMO_LR) | is_cbo(dp_op[s][4:0]));
+          sq_cbo[x] <= (dp_fu[s] == FU_AMO) & is_cbo(dp_op[s][4:0]);
         end
       end
     end
@@ -1621,6 +1639,12 @@ module lv_lsu
       .wb_drain,
       .clean_req,
       .clean_done,
+      .cb_req,
+      .cb_line(h_pa[PAW-1:6]),
+      .cb_wr  (h.aop[0]),
+      .cb_inv (h.aop[1]),
+      .cb_done,
+      .cb_busy,
       .ar_valid,
       .ar_ready,
       .ar_addr,

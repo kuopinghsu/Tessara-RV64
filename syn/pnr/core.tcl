@@ -1,0 +1,11 @@
+# What differs between the cores with 1, 2 and 4 issues, for the default sizes of everything else.  The memories are in macros.tcl.
+# w, h: die in um.  irf, frf: x y dx dy of the arrays of the register files (array.tcl), nirf, nfrf: least number of registers in them
+# icq: data bits of the instruction cache, each with a register behind the memory
+# ISSUE=2 has been through the layout many times.  The other two follow its proportions: the same share of the die for the cells
+set ISSUE $::env(ISSUE)
+switch $ISSUE {
+  1 { array set core {w 1549.83 h 2500.4 irf {535 1400 8.2 7.0} nirf 63 frf {40 1400 7.6 4.2} nfrf 64 icq 1024} }
+  2 { array set core {w 1549.83 h 3228.4 irf {540 1430 8.4 7.0} nirf 95 frf {40 1500 7.6 4.2} nfrf 64 icq 1024} }
+  4 { array set core {w 2828.15 h 3001.6 irf {1056 1440 11.2 7.0} nirf 127 frf {60 1500 7.6 4.2} nfrf 64 icq 2048} }
+  default { puts "ERROR: ISSUE is 1, 2 or 4"; exit 1 }
+}

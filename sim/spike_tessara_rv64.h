@@ -3,6 +3,8 @@
 #pragma once
 #include <memory>
 
+#define TESSARA_RV64_ISA "rv64imafdc_zicsr_zifencei_zicntr_zihpm_zicbom_zba_zbb_zbs_zicond_sstc_svade"
+
 // A program counter has 40 bits.  A target that is not a valid Sv39 address becomes another one that is not valid (lv_exu.sv).
 static inline reg_t tessara_rv64_pc(reg_t a) {
   const reg_t hi = a >> 39, s = (a >> 38) & 1;

@@ -2,7 +2,7 @@
 DIR_PADS := 0 1 2 3 4 5 6
 PMP_SEEDS ?= 1 2 3 4 5 6 7 8
 DIR_BIN  := $(foreach p,$(DIR_PADS),$(BUILD)/tests/bogus_fault_$(p).elf) $(BUILD)/tests/late_store.elf $(BUILD)/tests/page_alias.elf \
-            $(BUILD)/tests/pmp.elf $(BUILD)/tests/fs_off.elf $(BUILD)/tests/fp_x0.elf $(BUILD)/tests/fence_csr.elf $(BUILD)/tests/instret.elf $(BUILD)/tests/bad_addr.elf $(foreach s,$(PMP_SEEDS),$(BUILD)/tests/pmp_rand_$(s).elf)
+            $(BUILD)/tests/cbo_err.elf $(BUILD)/tests/pmp.elf $(BUILD)/tests/fs_off.elf $(BUILD)/tests/fp_x0.elf $(BUILD)/tests/fence_csr.elf $(BUILD)/tests/instret.elf $(BUILD)/tests/bad_addr.elf $(foreach s,$(PMP_SEEDS),$(BUILD)/tests/pmp_rand_$(s).elf)
 $(BUILD)/tests/bogus_fault_%.elf: sw/tests/bogus_fault.S sw/stress/link.ld
 	@mkdir -p $(@D)
 	@$(CROSS)gcc -march=rv64gc_zicsr_zifencei -mabi=lp64d -nostdlib -static -DPAD=$* -Tsw/stress/link.ld $< -o $@
@@ -12,8 +12,8 @@ $(BUILD)/tests/pmp_rand_%.elf: sw/tests/pmp_rand.S sw/stress/link.ld
 $(BUILD)/tests/%.elf: sw/tests/%.S sw/stress/link.ld
 	@mkdir -p $(@D)
 	@$(CROSS)gcc -march=rv64gc_zba_zbb_zicsr_zifencei -mabi=lp64d -nostdlib -static -Tsw/stress/link.ld $< -o $@
-# these are not compared with Spike: it knows no bus errors, and it may choose another one of two allowed translations
-DIR_OWN  := $(BUILD)/tests/bus_err.elf $(BUILD)/tests/superpage.elf
+# these are not compared with Spike: it knows no bus errors and no caches, and it may choose another one of two allowed translations
+DIR_OWN  := $(BUILD)/tests/bus_err.elf $(BUILD)/tests/superpage.elf $(BUILD)/tests/cbo.elf
 # lines that share a way of the D-cache: what happens depends on the time that the memory needs
 SAME_LAT := 1 5 10 15 20 25 40
 directed: $(SIM) $(DIR_BIN) $(DIR_OWN) $(BUILD)/tests/bus_retry.elf $(BUILD)/tests/same_way.elf

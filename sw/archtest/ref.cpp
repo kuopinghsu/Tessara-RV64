@@ -24,7 +24,7 @@ int main(int argc, char** argv) {
     else if (a[0] != '-') elf = a;
   }
   cfg_t cfg;
-  cfg.isa = "rv64imafdc_zicsr_zifencei_zicntr_zihpm_zba_zbb_zbs_zicond_sstc_svade";   // as in sim/cosim.cpp
+  cfg.isa = TESSARA_RV64_ISA;
   cfg.priv = "MSU"; cfg.pmpregions = 16; cfg.pmpgranularity = 4096; cfg.trigger_count = 0; cfg.hartids = {0};
   const reg_t base = 0x80000000, size = 64 << 20;
   cfg.mem_layout = {mem_cfg_t(base, size)};

@@ -2,7 +2,7 @@
 source /syn/setup.tcl
 libs; lefs; read_verilog $O/netlist.v; link_design lv_top; rules; clean_cells
 timing "without wires"
-array set opt {w 1549.83 h 3228.4 macros /syn/macros.tcl}; array set opt $::env(OPTS)
+array set opt [list w $core(w) h $core(h) macros /syn/macros.tcl]; array set opt $::env(OPTS)
 set W $opt(w); set H $opt(h)
 initialize_floorplan -site FreePDK45_38x28_10R_NP_162NW_34O -die_area "0 0 $W $H" -core_area "10.07 11.2 [expr {$W - 10.07}] [expr {$H - 11.2}]"
 source $P/tracks_1.2.0.info
@@ -10,6 +10,8 @@ source $P/tracks_1.2.0.info
 proc put {name x y o} { set x [expr {round($x / 0.19) * 0.19}]; set y [expr {round($y / 1.4) * 1.4}]
   place_macro -macro_name [string map {\[ \\\[ \] \\\]} $name] -location "$x $y" -orientation $o -exact }
 source $opt(macros)
+foreach i [[ord::get_db_block] getInsts] { if {[[$i getMaster] isBlock] && ![$i isPlaced]} {
+  puts "ERROR: no place for the memory [$i getName]: macros.tcl is for the default sizes of the core"; exit 1 } }
 tapcell -distance 120 -tapcell_master TAPCELL_X1 -endcap_master TAPCELL_X1 -halo_width_x 2 -halo_width_y 2.8
 # ---- power: rails on metal1, straps on metal4 and metal7.  The memories have supply rings on metal3 and metal4 at their
 # edges; straps on metal5 cross these, and metal6 joins them with metal7

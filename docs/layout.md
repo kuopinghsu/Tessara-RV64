@@ -117,6 +117,8 @@ later and do not change the default core. The other issue widths have no layout.
 The picture shows this layout: left the memories and pins, right every standard cell in the colour of its unit.
 
 The netlist of this layout agrees with the one of the synthesis: 84,668 flip-flops and 3,788 outputs in 320,000 random states.
+It was made before the cache-block operations (Zicbom) were added, and has not been repeated. They add 43 flip-flops, and the synthesis
+finds no slower path with them.
 
 Global routing of the first version did not find room for all wires, and then ran out of memory. The estimate
 after placement is about the same for both versions, so a layout that can be routed needs a larger die or fewer wires.

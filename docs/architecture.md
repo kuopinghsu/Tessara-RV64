@@ -1,6 +1,6 @@
 # Architecture of the Tessara-RV64 core
 
-RV64IMAFDC with Zicsr, Zifencei, Zicntr, Zba, Zbb, Zbs, Zicond and Sstc; M, S and U mode;
+RV64IMAFDC with Zicsr, Zifencei, Zicntr, Zicbom, Zba, Zbb, Zbs, Zicond and Sstc; M, S and U mode;
 Sv39 with 16-bit ASIDs. All sizes are parameters in `rtl/lv_pkg.sv`. The issue width is one of them: `ISSUE=1`, `2` or `4`
 instructions per cycle are renamed, dispatched and committed. This document describes the default, 2; the differences are in
 [Issue width](#issue-width), and [benchmarks.md](benchmarks.md) has the measurements. With 2, up to five instructions are
@@ -174,6 +174,28 @@ other's lines for ever.
 stalls. Slots in which neither port loads carry fills, evictions, write-buffer writes and
 prefetch probes. Writes go to both copies of the arrays; the other operations read copy 0. When such work becomes urgent it takes the slot and the load waits in the queue.
 
+**Cache-block operations (Zicbom).** `cbo.clean` writes a dirty line back and keeps it, `cbo.flush` also removes it, and `cbo.inval`
+removes it without writing it back. A line has 64 bytes; any address in it will do. The operations are for DMA:
+
+* Before a device reads a buffer: `cbo.clean` for every line, `fence`, then start the device.
+* Before a device writes a buffer: `cbo.inval` or `cbo.flush` for every line, so that no dirty line is written over the new data. After
+  it has finished: `fence`, then `cbo.inval` for every line again, because the prefetcher may have read the old data meanwhile.
+
+How they work:
+
+* An operation has an entry in the store queue and runs as the oldest instruction, like an `lr` without a result. It waits until the
+  store buffer is empty. Loads behind it wait from dispatch on, so they never see the line as it was before.
+* The cache first lets every fill and every write-back of this line end: a fill that was requested earlier can bring old data.
+  Then it probes the tags in the way of a prefetch, and a dirty line takes the way of an eviction.
+* The operation is complete when the line is in an evict buffer. The next `fence` waits for the answer of the bus, so a loop over a
+  buffer uses both evict buffers.
+* `menvcfg` and `senvcfg` decide what S and U mode may do. With `CBIE` = 1 an invalidate is carried out as a flush, so that a lower mode
+  cannot bring back old data. The decoder knows this, so the cache only sees the operation that has to be done.
+* The right to read is enough. A violation is reported as a page fault or access fault of a store, with the address from the register.
+  Devices allow the operations, which have no effect there.
+* The I-cache is not affected. Code that came by DMA needs `cbo.inval` and then `fence.i`.
+* `cbo.zero` and the prefetch instructions are not there; prefetches are hints and do nothing.
+
 **Address translation.** Page tables are walked by hardware through the data cache.
 A and D bits are not set by hardware (Svade): a clear bit raises a page fault. A first-level
 TLB only hits if the permission check passes too, so every fault is confirmed by a new walk.
@@ -265,6 +287,8 @@ These are easy to break when changing the RTL:
 * The load and store queues learn one cycle late how many of their entries have been committed (`lcn`, `scn`). A flush in
   between spares these entries, and a `fence` waits for them. Performance: 0.2 % less CoreMark.
 * The choice of the integer queue uses the occupancy of the cycle before.
+* The decoder checks the permission of a cache-block operation on the instruction as it was fetched, beside the expansion of the
+  compressed ones. Behind the expansion this check made the decoder the slowest path.
 * The leading-zero count of the FMA ends at a marker bit where the exponent does, so no comparison
   comes before the normalisation shift.
 * The next fetch address is the latest signal of the front end and goes to all its memories. It is
@@ -314,7 +338,9 @@ These are easy to break when changing the RTL:
 
 The gate sizing is a random search. With five different seeds this netlist gets 1.582 to 1.617 ns; `minstret` is the slowest path in most
 of them. The version before `fence` also ordered CSR reads got 1.560 to 1.595 ns, and the one without memory protection 1.560 to 1.599 ns,
-with 1.6 % less area. Differences of this size between two versions of the RTL mean little.
+with 1.6 % less area. Differences of this size between two versions of the RTL mean little. The cache-block operations came after this
+table: with the same four seeds the versions before and after them get 1.557 to 1.593 ns and 1.569 to 1.611 ns, both with the
+floating-point unit as the slowest part.
 
 About 2700 of the 83000 registers need more than 1.5 ns, spread over all units. A shorter period would need changes nearly
 everywhere, and faster memories first.
@@ -330,7 +356,7 @@ everywhere, and faster memories first.
 * Memory protection has regions of 4 KiB and more, and no Smepmp.
 * Misaligned loads and stores trap and are emulated by firmware or the kernel.
 * No second-level cache and no coherence with other bus masters: single core only,
-  and DMA needs software cache maintenance, for which there are no instructions (no Zicbom).
+  and DMA needs cache maintenance by software, with the instructions of Zicbom.
 * A load that needs the data of the store directly before it takes about 10 cycles.
 * The counters cannot be stopped, `mcountinhibit` is always zero.
 

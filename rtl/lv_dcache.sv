@@ -55,6 +55,13 @@ module lv_dcache
     // write back all dirty lines
     input  logic                             clean_req,
     output logic                             clean_done,
+    // one line: write it back if it is dirty (cb_wr), invalidate it (cb_inv)
+    input  logic                             cb_req,
+    input  logic        [  PAW-1:6]          cb_line,
+    input  logic                             cb_wr,
+    input  logic                             cb_inv,
+    output logic                             cb_done,
+    output logic                             cb_busy,     // such a line is on its way to memory
     // AXI
     output logic                             ar_valid,
     input  logic                             ar_ready,
@@ -130,7 +137,7 @@ module lv_dcache
   wire [WB_N-1:0] wurg = wown & {WB_N{wkeep}};  // it waits for one of these stores
 
   // evict buffers
-  logic [1:0] ev_v, ev_tok, ev_aw, ev_wd;
+  logic [1:0] ev_v, ev_tok, ev_aw, ev_wd, ev_cb;
   logic [    1:0][  3:0] ev_got;
   logic [PAW-1:6]        ev_line[0:1];
   logic [    3:0][127:0] ev_dat [0:1];
@@ -168,6 +175,19 @@ module lv_dcache
   logic             feb;
   logic             fe_op;
   assign fe_op = (fst == FE_EV) | (fst == FE_FILL) | (fst == FE_CEV);
+
+  // Operation on one line (Zicbom).  It has the fill engine for itself, which stays in FE_IDLE, and probes the tags in
+  // the way of the prefetcher, with the line in pf_line.
+  typedef enum logic [2:0] {
+    CB_IDLE,
+    CB_PRB,
+    CB_RES,
+    CB_ACT,
+    CB_EV
+  } cb_e;
+  cb_e cst;
+  logic cb_ok, cb_hit, cb_ev, cb_end;
+  logic [WW-1:0] cb_way;
 
   // prefetcher
   logic pf_want, pf_room, pf_alloc;
@@ -214,7 +234,7 @@ module lv_dcache
   assign wb_empty = ~(|wv);
   // Decided one cycle ahead.  While it is set nobody else uses the arrays, so a
   // fill or an eviction moves in every cycle and its last beat is known.
-  assign arr_urg_n = pick_now | (fe_op & ~(arr_urgent & (fcnt == 2'd3) & (fst != FE_EV)))
+  assign arr_urg_n = pick_now | (cst == CB_PRB) | (fe_op & ~(arr_urgent & (fcnt == 2'd3) & (fst != FE_EV)))
                    | ((whigh | wb_drain) & (arr_urgent & ~fe_op ? wmore : ((|wcanw) | (|wcanp))));
   // work left after the operations of this cycle, which are certain to go
   logic wmore;
@@ -241,7 +261,7 @@ module lv_dcache
         is_op.w_e = wsel_w;
         is_op.p_v = |wcanp;
         is_op.p_e = wsel_p;
-        is_op.f_v = pf_want & ~(|wcanp);
+        is_op.f_v = (pf_want & ~(|wcanp)) | (cst == CB_PRB);
       end
     end
   end
@@ -476,7 +496,7 @@ module lv_dcache
       wq_pa <= '0;
     end else begin
       wq_v  <= i3.p_v & ~(|ht[0]);
-      pq_v  <= i3.f_v & ~(|ht[0]);
+      pq_v  <= i3.f_v & ~(|ht[0]) & (cst != CB_RES);
       wq_e  <= i3.p_e;
       wq_pa <= cpa[0];
     end
@@ -540,7 +560,7 @@ module lv_dcache
       end
     end
   end
-  assign pf_want = ps_any & ~pf_busy & pf_room;
+  assign pf_want = ps_any & ~pf_busy & pf_room & ~cb_req;
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       ps_v <= '0;
@@ -561,8 +581,9 @@ module lv_dcache
         tch_l[c] <= cpa[c][PAW-1:6];
       end
       // one probe at a time; its result is known one cycle after i3
-      pf_f4 <= i3.f_v;
-      if (is_op.f_v) begin
+      pf_f4 <= i3.f_v & (cst != CB_RES);
+      if (cst == CB_IDLE && cb_ok) pf_line <= cb_line;
+      else if (is_op.f_v && cst != CB_PRB) begin
         pf_busy <= 1'b1;
         pf_sq   <= pf_s;
         pf_line <= {ps_pg[pf_s], ps_nxt[pf_s][5:0]};
@@ -680,7 +701,13 @@ module lv_dcache
       clean_done <= 1'b0;
       case (fst)
         FE_IDLE:
-        if (fr_v) begin
+        if (cst != CB_IDLE) begin
+          fset <= pf_line[11:6];
+          fway <= cb_way;
+          feb  <= ev_sel;
+          fcnt <= '0;
+          if (cb_ev) fst <= FE_CEV;
+        end else if (fr_v) begin
           fst  <= FE_TAG;
           fm   <= fr_m;
           pset <= fa_r[11:6];
@@ -728,7 +755,7 @@ module lv_dcache
         FE_CEV:
         if (arr_gnt) begin
           fcnt <= fcnt + 1'b1;
-          if (fcnt == 2'd3) fst <= FE_CSCAN;
+          if (fcnt == 2'd3) fst <= (cst == CB_EV) ? FE_IDLE : FE_CSCAN;
         end
         default:
         if (ev_v == 2'b00) begin
@@ -738,6 +765,60 @@ module lv_dcache
       endcase
     end
   end
+
+  // ======================================================= operation on a line
+  // It begins when the line is on its way neither in nor out: a fill that was requested before may bring old data, and
+  // the memory gets a line from an evict buffer some time later.  A miss that comes afterwards reads the memory after the
+  // operation has begun, which is as good as after its end.
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) cb_ok <= 1'b0;
+    else begin
+      logic x;
+      x = cb_req & ~cb_done & (cst == CB_IDLE) & (fst == FE_IDLE) & ~pf_busy & ~(i0.fill | i1.fill | i2.fill | i3.fill);
+      for (int k = 0; k < NMSHR; k++) x &= ~(ms_v[k] & (mline[k] == cb_line));
+      for (int k = 0; k < 2; k++) x &= ~(ev_v[k] & (~ev_tok[k] | (ev_line[k] == cb_line)));
+      cb_ok <= x;
+    end
+  logic cb_dir;
+  assign cb_dir = dirty[cb_way][pf_line[11:6]] & cb_wr;
+  assign cb_ev  = (cst == CB_ACT) & cb_hit & cb_dir & ev_free;
+  assign cb_end = (cst == CB_ACT) & (~cb_hit | ~cb_dir | ev_free);
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) begin
+      cst <= CB_IDLE;
+      cb_hit <= 1'b0;
+      cb_way <= '0;
+      cb_done <= 1'b0;
+    end else begin
+      cb_done <= 1'b0;
+      case (cst)
+        CB_IDLE: if (cb_ok & (fst == FE_IDLE) & ~fr_v) cst <= CB_PRB;
+        CB_PRB:  if (arr_gnt) cst <= CB_RES;
+        CB_RES:
+        if (i3.f_v) begin
+          cst <= CB_ACT;
+          cb_hit <= |ht[0];
+          cb_way <= hway[0];
+        end
+        CB_ACT:
+        if (cb_end) begin
+          cst <= cb_ev ? CB_EV : CB_IDLE;
+          cb_done <= ~cb_ev;
+        end
+        default:
+        if (arr_gnt && fcnt == 2'd3) begin
+          cst <= CB_IDLE;
+          cb_done <= 1'b1;
+        end
+      endcase
+    end
+`ifndef SYNTHESIS
+  always_ff @(posedge clk)
+    if (rst_n && cst != CB_IDLE)
+      a_cb :
+      assert (wb_empty && cb_line == pf_line && !clean_req && (fst == FE_IDLE || cst == CB_EV))
+      else $error("operation on a line: not alone");
+`endif
 
   // ================================================== valid / dirty / PLRU
   logic [NLP-1:0][WW-1:0]    uw;
@@ -757,6 +838,10 @@ module lv_dcache
         dirty[pway][pset] <= 1'b0;
       end
       if (scan_ev) dirty[cway][fset] <= 1'b0;
+      if (cb_end & cb_hit) begin
+        dirty[cb_way][pf_line[11:6]] <= 1'b0;
+        if (cb_inv) val[cb_way][pf_line[11:6]] <= 1'b0;
+      end
       if (i0.w_v) dirty[wway[i0.w_e]][wa_0[11:6]] <= 1'b1;
       if (i1.fill & i1.last) begin
         val[i1.way][i1.set] <= 1'b1;
@@ -946,13 +1031,17 @@ module lv_dcache
       ev_aw <= '0;
       ev_got <= '0;
       ev_wd <= '0;
+      ev_cb <= '0;
+      cb_busy <= 1'b0;
       w_act <= 1'b0;
       wk <= 1'b0;
       wbt <= '0;
       ev_line[0] <= '0;
       ev_line[1] <= '0;
     end else begin
-      if (evict_go | scan_ev) begin
+      cb_busy <= |(ev_v & ev_cb);
+      if (evict_go | scan_ev | cb_ev) begin
+        ev_cb[ev_sel]  <= cb_ev;
         ev_v[ev_sel]   <= 1'b1;
         ev_tok[ev_sel] <= 1'b0;
         ev_aw[ev_sel]  <= 1'b0;

@@ -25,7 +25,7 @@ CFG = """  .if (RVMODEL_PMP_GRAIN >= 10)
   RVTEST_SIGUPD_CSR_WRITE(pmpcfg0, t2, write_pmpcfg0, write_pmpcfg0_str)
   .endif
 """
-for f in tests.glob("priv/SvPMP/sv*_pmp_on_pte_?mode.S"):
+for f in [*tests.glob("priv/SvPMP/sv*_pmp_on_pte_?mode.S"), *tests.glob("priv/SvPMPZicbo/sv*_pmp_on_pte_zicbom_?mode.S")]:
     s = f.read_text()
     skipped = re.search(r"\n *\.if \(?RVMODEL_PMP_GRAIN < 10\)?.*?\n *\.endif", s, re.S)
     if CFG in s or not skipped:

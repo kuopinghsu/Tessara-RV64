@@ -1,9 +1,11 @@
 # Random physical memory protection, meant to run in lockstep with Spike (it checks nothing itself).
 # Each round writes one to four random entries, then makes 16 random accesses to a window of 16 pages and to devices: in U, S or M mode
 # or with MPRV, with and without Sv39.  The page tables of the window lie in the window, so walks are denied as well.
+# A quarter of the accesses are cache-block operations, which each round allows or forbids to U and S.
 # SEED: start of the generator, ROUNDS, LOCKS=1: an entry in 32 is locked
   .option norelax
   .option norvc
+  .option arch, +zicbom
   .globl _start
   .equ WIN, 0x80200000                  # pages 0 to 11: data, then "ret" in the upper half; 12 to 15: page tables
   .equ VA1, 0x100000000                 # the window in 4 KiB pages
@@ -195,6 +197,18 @@ entry:
   bne   t1, t5, 1f
   li    s3, 0
 1: csrw satp, x0
+  mv    s6, t3                          # an invalidate of machine mode would lose stores: it is made a flush there; in the
+  bits  t0, 16, 0x50                    # other modes the hardware has to do that, because of menvcfg.CBIE = 1
+  bits  t5, 24, 3
+  beqz  t5, 2f
+  li    t0, 0x50                        # mostly everything is allowed
+2: csrw menvcfg, t0
+  csrr  a2, menvcfg
+  bits  t0, 32, 0x7f
+  beqz  t5, 2f
+  ori   t0, t0, 0x50
+2: csrw senvcfg, t0
+  csrr  a2, senvcfg
   beqz  s3, 1f
   la    t0, roots
   li    t6, (8 << 60) | (1 << 44)
@@ -257,6 +271,8 @@ access:
   beqz  t3, 2f
   li    t6, VA2
 2: add  t2, t2, t6
+  bits  t0, 55, 3
+  beqz  t0, block
   la    t0, kinds
   slli  t1, t1, 3
   add   t0, t0, t1
@@ -305,6 +321,23 @@ kinds:
 1: sb   s0, 7(t0)
   j     next
 2: lbu  a0, 7(t0)
+  j     next
+block:                                  # any address in the line, or a device
+  bits  t0, 30, 63
+  add   t2, t2, t0
+  bnez  t0, 1f
+  li    t2, 0x10000007
+1: bits t0, 57, 3
+  beqz  t0, 1f
+  addi  t0, t0, -1
+  beqz  t0, 2f
+  li    t0, 3
+  beq   s6, t0, 2f
+  cbo.inval (t2)
+  j     next
+1: cbo.clean (t2)
+  j     next
+2: cbo.flush (t2)
   j     next
 jump:
   li    t0, 0x7fc

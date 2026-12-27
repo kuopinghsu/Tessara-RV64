@@ -1,12 +1,12 @@
 // ============================================================================
 // Instruction decoder (combinational).  Input is always a 32-bit instruction; for an illegal
-// compressed one (rvc_ill, late) i has no meaning, and the instruction itself is in c.
+// compressed one (rvc_ill, late) i has no meaning.  The instruction as it was fetched is in c.
 // ============================================================================
 module lv_decode
   import lv_pkg::*;
 (
     input  logic [31:0] i,
-    input  logic [15:0] c,
+    input  logic [31:0] c,
     input  logic        rvc_ill,
     input  logic        rvc,
     // current machine state (stable: every write to it flushes the pipeline)
@@ -16,6 +16,7 @@ module lv_decode
     input  logic        tvm,
     tw,
     tsr,
+    input  cbe_t        cbe,
     output dec_t        d
 );
   logic [6:0] opc, f7;
@@ -43,6 +44,12 @@ module lv_decode
   assign link1  = (rd == 5'd1) | (rd == 5'd5);
   assign lrs1   = (rs1 == 5'd1) | (rs1 == 5'd5);
   assign link5  = link1 & lrs1 & (rd != rs1);
+
+  // A cache-block operation that is not allowed or does not exist.  It is never compressed, so this check need not wait for
+  // the expansion of compressed instructions; ill is late.
+  logic cbo_ill;
+  assign cbo_ill = (c[6:0] == 7'h0f) & (c[14:12] == 3'd2) & ((|c[31:22]) | (|c[11:7]) | (c[21] & c[20]) |
+                   ((c[21] | c[20]) ? ~cbe.cf : ~cbe.iv));
 
   always_comb begin
     d      = '0;
@@ -347,6 +354,13 @@ module lv_decode
             d.op = SYS_FENCEI;
             d.flush = 1;
           end
+          3'd2: begin
+            // CBO: i[21:20] is 0 inval, 1 clean, 2 flush; refused by cbo_ill
+            d.fu = FU_AMO;
+            d.rs1_v = 1;
+            d.imm = '0;
+            d.op = {1'b0, 3'b001, ~i[20], i[20] | i[21] | cbe.fl};
+          end
           default: ill = 1;
         endcase
       end
@@ -516,7 +530,7 @@ module lv_decode
     endcase
 
     if (fp & fs_off) ill = 1;
-    if (rvc_ill) ill = 1;
+    if (rvc_ill | cbo_ill) ill = 1;
 
     // writes to x0 have no destination
     if (d.rd == 5'd0 && !d.rd_fp) d.rd_v = 0;
@@ -534,7 +548,7 @@ module lv_decode
 
     if (ill & rvc)
       d.inst = {
-        16'd0, c
+        16'd0, c[15:0]
       };  // for mtval: also a valid one that is refused, such as c.fld without FPU
     if (ill) begin
       d.fu = FU_NONE;

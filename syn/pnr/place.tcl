@@ -13,12 +13,13 @@ proc spread {file} { set f [open $file]; set k 0; set u [[ord::get_db_block] get
   while {[gets $f l] >= 0} { lassign $l x1 y1 x2 y2 d
     set x [odb::dbBlockage_create [ord::get_db_block] {*}[lmap v [list $x1 $y1 $x2 $y2] {expr {int($v * $u)}}]]; $x setMaxDensity $d; incr k }
   close $f; puts "$k areas with a lower cell density" }
-array set opt {density 0.75 td 0 rt 1 rb 0 arr 1 cap 1 irf {540 1430 8.4 7.0} frf {40 1500 7.6 4.2} a2 0.8 a3 0.5 a4 0.25 pad {0 0} from floorplan spread {}}; array set opt $::env(OPTS)
+array set opt {density 0.75 td 0 rt 1 rb 0 arr 1 cap 1 a2 0.8 a3 0.5 a4 0.25 pad {0 0} from floorplan spread {}}
+set opt(irf) $core(irf); set opt(frf) $core(frf); array set opt $::env(OPTS)
 load_db $O/$opt(from).odb
 set_dont_touch [get_nets rst_n]
 if {$opt(rb)} { remove_buffers; report_design_area }
-if {$opt(arr)} { place_array u_core.u_irf. {*}$opt(irf) 95; place_array u_core.u_frf. {*}$opt(frf) 64 }
-if {$opt(cap)} { place_behind {^g_icw\[\d\]\.g_b\[0\]\.u_ic_dat$} 4.2 1024 }
+if {$opt(arr)} { place_array u_core.u_irf. {*}$opt(irf) $core(nirf); place_array u_core.u_frf. {*}$opt(frf) $core(nfrf) }
+if {$opt(cap)} { place_behind {^g_icw\[\d\]\.g_b\[\d\]\.u_ic_dat$} 4.2 $core(icq) }
 set args [list -density $opt(density) -pad_left [lindex $opt(pad) 0] -pad_right [lindex $opt(pad) 1]]
 if {$opt(rt)} { lappend args -routability_driven; wiring $opt(a2) $opt(a3) $opt(a4); if {$opt(rt) == 2} { lappend args -routability_use_grt } }
 if {$opt(td) == 1} { lappend args -timing_driven -keep_resize_below_overflow 0 }

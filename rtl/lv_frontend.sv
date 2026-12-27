@@ -26,6 +26,7 @@ module lv_frontend
     input vmctx_t vm,
     input logic fs_off,
     input logic [2:0] frm,
+    input cbe_t cbe,
     input logic tvm,
     tw,
     tsr,
@@ -489,7 +490,7 @@ module lv_frontend
     assign ix = b_is32[s] ? b_raw[s] : cx;
     lv_decode u_dec (
         .i      (ix),
-        .c      (b_raw[s][15:0]),
+        .c      (b_raw[s]),
         .rvc_ill(~b_is32[s] & cill),
         .rvc    (~b_is32[s]),
         .prv,
@@ -498,6 +499,7 @@ module lv_frontend
         .tvm,
         .tw,
         .tsr,
+        .cbe,
         .d      (dd[s])
     );
   end

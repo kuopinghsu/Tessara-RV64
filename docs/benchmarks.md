@@ -145,7 +145,7 @@ cores: typical corner, a fixed 3 fF of wire for each connection, no placement. A
 | Area without the memories, kGE | 1,060 | 1,570 | 2,611 | 1,522 |
 | CoreMark, `-O2`, at this clock | 1,730 | 3,720 | 4,200 | 1,440 |
 
-- The present code gives 633 MHz with 2 issues. The sizing of the gates alone changes the result by 2 to 3 %.
+- The present code gives 621 to 637 MHz with 2 issues. The sizing of the gates alone changes the result by 2 to 3 %.
 - Only the core with 2 issues has been tuned for its clock. The others are what the same source gives without any work on their paths.
 - 4 issues lose 20 % of the clock. Of the 41 % more CoreMark/MHz about 13 % are left, for 66 % more area. The longest paths go from the
   decoder into the issue queues.

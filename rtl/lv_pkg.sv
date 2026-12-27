@@ -256,7 +256,7 @@ package lv_pkg;
     FU_SYS   = 4'd6,   // executes at ROB head: WFI, SFENCE.VMA, FENCE.I
     FU_LD    = 4'd7,
     FU_ST    = 4'd8,
-    FU_AMO   = 4'd9,   // AMO, LR, SC
+    FU_AMO   = 4'd9,   // AMO, LR, SC, cache-block operations
     FU_FENCE = 4'd10,
     FU_FP    = 4'd11
   } fu_e;
@@ -326,6 +326,17 @@ package lv_pkg;
                          AMO_SC  = 5'b00011, AMO_XOR  = 5'b00100, AMO_OR   = 5'b01000,
                          AMO_AND = 5'b01100, AMO_MIN  = 5'b10000, AMO_MAX  = 5'b10100,
                          AMO_MINU= 5'b11000, AMO_MAXU = 5'b11100;
+  // Cache-block operations (Zicbom) take the way of an LR without a result.  [1]: invalidate, [0]: write back
+  localparam logic [4:0] CBO_CLEAN = 5'b00101, CBO_INVAL = 5'b00110, CBO_FLUSH = 5'b00111;
+  function automatic logic is_cbo(input logic [4:0] op);
+    return (op[4:2] == 3'b001) & (op[1:0] != 2'b00);
+  endfunction
+  // what the present privilege mode may do with cache blocks (menvcfg, senvcfg)
+  typedef struct packed {
+    logic cf;  // clean and flush
+    logic iv;  // invalidate
+    logic fl;  // ... which has to be a flush
+  } cbe_t;
 
   // --------------------------------------------------------------------------
   // Floating point operations, latency classes and per-format latencies

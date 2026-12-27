@@ -15,20 +15,22 @@
 using namespace std;
 static const uint64_t B = 0x80000000, N = 1 << 20;
 struct S : simif_t { cfg_t cfg; processor_t* p; map<size_t, processor_t*> h; vector<char> m = vector<char>(N);
-  S() { cfg.isa = "rv64imafdc_zicsr_zifencei_zicntr_zihpm_zba_zbb_zbs_zicond_sstc_svade"; cfg.priv = "MSU"; cfg.pmpregions = 16; cfg.pmpgranularity = 4096; cfg.trigger_count = 0; cfg.hartids = {0};
+  S() { cfg.isa = TESSARA_RV64_ISA; cfg.priv = "MSU"; cfg.pmpregions = 16; cfg.pmpgranularity = 4096; cfg.trigger_count = 0; cfg.hartids = {0};
     p = new processor_t(cfg.isa, cfg.priv, &cfg, this, 0, false, stderr, cerr); h[0] = p; p->set_max_vaddr_bits(39); p->reset(); tessara_rv64_choices(p); }
   char* addr_to_mem(reg_t a) override { return a >= B && a < B + N ? &m[a - B] : nullptr; }
   bool mmio_fetch(reg_t, size_t, uint8_t*) override { return false; } bool mmio_load(reg_t, size_t, uint8_t*) override { return false; } bool mmio_store(reg_t, size_t, const uint8_t*) override { return false; }
   void proc_reset(unsigned) override {} const cfg_t& get_cfg() const override { return cfg; } const map<size_t, processor_t*>& get_harts() const override { return h; } const char* get_symbol(uint64_t) override { return nullptr; } };
 enum { OK = -1, WFI = -2 };
-struct M { int prv; bool fs; int frm; bool tvm, tw, tsr; const char* n; };
-static const M md[] = { {3,1,0,0,0,0,"M"}, {0,0,0,0,0,0,"U, FS off"}, {1,1,5,1,1,1,"S, frm 5, TVM TW TSR"}, {1,1,7,0,0,0,"S, frm 7"}, {0,1,4,0,0,0,"U, frm 4"}, {3,0,0,1,1,1,"M, FS off, TVM TW TSR"} };
-static void mode(S& s, const M& m) { auto* t = s.p->get_state(); s.p->set_privilege(3, false); t->mstatus->write((m.fs ? MSTATUS_FS : 0)); if (m.fs) t->frm->write(m.frm);
+struct M { int prv; bool fs; int frm; bool tvm, tw, tsr; const char* n; int me, se; };        // me, se: menvcfg, senvcfg; 0x40 clean and flush, 0x30 invalidate, 0x10 as flush
+static const M md[] = { {3,1,0,0,0,0,"M",0,0}, {0,0,0,0,0,0,"U, FS off",0x70,0x10}, {1,1,5,1,1,1,"S, frm 5, TVM TW TSR",0x40,0}, {1,1,7,0,0,0,"S, frm 7",0x30,0}, {0,1,4,0,0,0,"U, frm 4",0x70,0x70}, {3,0,0,1,1,1,"M, FS off, TVM TW TSR",0x10,0x10} };
+static void mode(S& s, const M& m) { auto* t = s.p->get_state(); s.p->set_privilege(3, false); t->menvcfg->write(m.me); t->senvcfg->write(m.se); t->mstatus->write((m.fs ? MSTATUS_FS : 0)); if (m.fs) t->frm->write(m.frm);
   t->mstatus->write((m.fs ? MSTATUS_FS : 0) | (m.tvm ? MSTATUS_TVM : 0) | (m.tw ? MSTATUS_TW : 0) | (m.tsr ? MSTATUS_TSR : 0)); s.p->set_privilege(m.prv, false); }
 static int run(S& s, insn_t i, uint64_t pc, uint64_t& npc) { try { npc = s.p->decode_insn(i)(s.p, i, pc); return OK; } catch (trap_t& t) { return t.cause(); } catch (...) { return WFI; } }
 int main(int c, char** a) {
   S s; Vdecode_tb d; auto* t = s.p->get_state(); uint64_t n = 0, bad = 0, ni = 0; auto* dis = s.p->get_disassembler();
-  auto dut = [&](uint32_t w, const M& m) { d.raw = w; d.prv = m.prv; d.fs_off = !m.fs; d.frm = m.frm; d.tvm = m.tvm; d.tw = m.tw; d.tsr = m.tsr; d.eval(); };
+  auto dut = [&](uint32_t w, const M& m) { d.raw = w; d.prv = m.prv; d.fs_off = !m.fs; d.frm = m.frm; d.tvm = m.tvm; d.tw = m.tw; d.tsr = m.tsr;
+    int ci = m.me >> 4 & 3, si = m.se >> 4 & 3; bool cf = m.prv == 3 || (m.me & 0x40 && (m.prv == 1 || m.se & 0x40)), iv = m.prv == 3 || (ci && (m.prv == 1 || si)), fl = m.prv != 3 && (ci == 1 || (m.prv == 0 && si == 1));
+    d.cbe = cf << 2 | iv << 1 | fl; d.eval(); };
   auto say = [&](uint32_t w, const M& m, const char* what, int r) { if (++bad <= 40) printf("%08x %-34s mode %s: %s (core exc %d cause %d, Spike %d)\n", w, dis->disassemble(insn_t(w)).c_str(), m.n, what, d.exc, d.cause, r); };
   if (atoi(a[1]) == 32) {
     const M& m = md[atoi(a[2])]; mode(s, m); auto ms = t->mstatus->read();
@@ -41,6 +43,7 @@ int main(int c, char** a) {
         uint64_t np; int e = run(s, insn_t(w), B, np); n++; ni += e == 2;
         bool sys = o == 0x1c; if (sys) { if (t->prv != m.prv || t->mstatus->read() != ms) mode(s, m); }
         bool ci = d.exc && d.cause == 2; if (ci != (e == 2)) say(w, m, "legality differs", e);
+        else if (!d.exc && d.cbo != ((w & 0x707f) != 0x200f ? 0 : k == 1 ? 1 : k == 2 || (d.cbe & 1) ? 3 : 2)) say(w, m, "wrong cache-block operation", e);
         else if (sys && (e == 8 || e == 9 || e == 11 || e == 3) && (!d.exc || d.cause != e)) say(w, m, "cause differs", e);
         else if (d.exc && !ci && e != d.cause) say(w, m, "exception of the core only", e); } }
   } else {

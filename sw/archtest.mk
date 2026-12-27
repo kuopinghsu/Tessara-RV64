@@ -12,6 +12,8 @@ ACT_BIN    = cd $(ACT) && .venv/bin
 ACT_ARGS  ?= --cosim --mem 64
 # stores to address 0: Spike has its debug module there and reports a fault, Tessara-RV64 has nothing there and ignores errors of I/O stores
 ACT_SKIP  := pmpsm_cfg_A_tor_zero
+# checks itself only: an invalidate drops stores, which the test allows and Spike cannot do because it has no cache
+ACT_OWN   := Zicbom-cbo.inval
 
 $(ACT_OUT)/ref: sw/archtest/ref.cpp sim/spike_tessara_rv64.h
 	@mkdir -p $(@D)
@@ -35,6 +37,8 @@ archtest-build: $(ACT_OUT)/tessara_rv64.yaml $(ACT_OUT)/testgen.stamp
 
 archtest: $(SIM) archtest-build
 	@find $(ACT_OUT)/work/tessara_rv64/elfs -name '*.elf' | grep -v $(ACT_SKIP) | sort > $(ACT_OUT)/list
-	@MAXC=20000000 python3 sim/run_tests.py $(SIM) $(ACT_OUT)/results "$(ACT_ARGS)" $$(cat $(ACT_OUT)/list)
+	@r=0; MAXC=20000000 python3 sim/run_tests.py $(SIM) $(ACT_OUT)/results "$(ACT_ARGS)" $$(grep -v $(ACT_OWN) $(ACT_OUT)/list) || r=1; \
+	 if grep -q $(ACT_OWN) $(ACT_OUT)/list; then \
+	   python3 sim/run_tests.py $(SIM) $(ACT_OUT)/results "$(filter-out --cosim,$(ACT_ARGS))" $$(grep $(ACT_OWN) $(ACT_OUT)/list) || r=1; fi; exit $$r
 
 .PHONY: archtest archtest-build

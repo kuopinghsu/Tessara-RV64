@@ -95,17 +95,20 @@ struct Plic {
     if (a < 0x1000) { if (a < 128 && a) prio[a >> 2] = d & 7; } else if (a >= 0x2000 && a < 0x2100) { if (!(a & 0x7c)) en[(a >> 7) & 1] = d & ~1u; }
     else if (a >= 0x200000 && a < 0x202000) { int c = (a >> 12) & 1; if ((a & 0xfff) == 0) thr[c] = d & 7; else if ((a & 0xfff) == 4 && d < 32) act &= ~(1u << d); } }
 } plic;
+static Dma dma;
 static uint64_t mtimecmp = ~0ull; static uint32_t msip = 0;
 static int exit_code = -1; static std::string exit_why;
-static bool dev_ok(uint64_t a) { return (a >= 0x2000000 && a < 0x2010000) || (a >= 0xc000000 && a < 0x10000000) || (a >= 0x10000000 && a < 0x10000100) || (a >= 0x100000 && a < 0x101000); }
+static bool dev_ok(uint64_t a) { return (a >= 0x2000000 && a < 0x2010000) || (a >= 0xc000000 && a < 0x10000000) || (a >= 0x10000000 && a < 0x10000100) || Dma::here(a) || (a >= 0x100000 && a < 0x101000); }
 static uint64_t dev_read(uint64_t a, int sz) {
+  if (Dma::here(a)) return dma.read(a);
   if (a >= 0x10000000) return uart.read(a);
   if (a >= 0xc000000) return plic.read(a - 0xc000000);
   if (a >= 0x2000000) { uint64_t o = a - 0x2000000, v = 0; if (o < 4) v = msip; else if ((o & ~7ull) == 0x4000) v = mtimecmp; else if ((o & ~7ull) == 0xbff8) v = mt; if (sz < 3 && (o & 4) && o >= 0x4000) v >>= 32; return v; }
   return 0;
 }
 static void dev_write(uint64_t a, int sz, uint64_t d) {
-  if (a >= 0x10000000) uart.write(a, d);
+  if (Dma::here(a)) dma.write(a, d);
+  else if (a >= 0x10000000) uart.write(a, d);
   else if (a >= 0xc000000) plic.write(a - 0xc000000, d);
   else if (a >= 0x2000000) { uint64_t o = a - 0x2000000; auto w = [&](uint64_t& r) { if (sz == 3) r = d; else if (o & 4) r = (r & 0xffffffffull) | (d << 32); else r = (r & ~0xffffffffull) | (uint32_t)d; };
     if (o < 4) msip = d & 1; else if ((o & ~7ull) == 0x4000) w(mtimecmp); else if ((o & ~7ull) == 0xbff8) w(mt); }
@@ -113,7 +116,7 @@ static void dev_write(uint64_t a, int sz, uint64_t d) {
 }
 
 // ------------------------------------------------------------------ AXI slave
-struct RReq { uint64_t addr, due; unsigned len, size, burst, id, beat; bool io; uint64_t iov; uint64_t seq = 0; };
+struct RReq { uint64_t addr, due; unsigned len, size, burst, id, beat; bool io; uint64_t iov; uint64_t seq = 0; std::vector<uint8_t> old{}; };
 struct WReq { uint64_t addr; unsigned len, size, id, beat; };
 static uint64_t rng = 88172645463325252ull; static uint64_t rnd() { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return rng; }
 
@@ -211,6 +214,7 @@ int main(int argc, char** argv) {
   uint8_t* cm = (uint8_t*)mmap(0, memsz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);   // architectural memory (all committed stores)
   for (auto& r : images) memcpy(cm + r.first, mem + r.first, r.second);
   std::vector<bool> cpg(memsz >> 12);               // pages the core has written
+  std::map<unsigned,uint64_t> un;                   // write bursts without a response, by their id
   while (!done) {
     if (jport >= 0 && cyc % Jtag::DIV == 0) { jtag.step(t->jtag_tdo); t->jtag_tck = jtag.tck; t->jtag_tms = jtag.tms; t->jtag_tdi = jtag.tdi; t->jtag_trst_n = jtag.trst_n; }
     if (t->ndmreset == t->rst_n) {                    // the debugger resets the core; the bus forgets what is under way
@@ -241,7 +245,7 @@ int main(int argc, char** argv) {
       if (r.burst == 2) { uint64_t tot = (uint64_t)nb * (r.len + 1), b = r.addr & ~(tot - 1); a = b + ((r.addr + r.beat * nb) & (tot - 1)); } else a = r.addr + r.beat * nb;
       uint32_t w[4] = {0,0,0,0};
       if (r.io) { uint8_t b[16] = {}; unsigned o = r.addr & 15; for (unsigned k = 0; k < nb; k++) b[o + k] = r.iov >> (8 * k); memcpy(w, b, 16); t->rresp = dev_ok(r.addr) ? 0 : 3; }
-      else { uint64_t al = a & ~15ull; if (al >= BASE && al + 16 <= BASE + memsz) { memcpy(w, mem + (al - BASE), 16); t->rresp = errline && errn && (al & ~63ull) == errline ? 2 : 0; } else t->rresp = 3; }
+      else { uint64_t al = a & ~15ull; if (al >= BASE && al + 16 <= BASE + memsz) { if (r.old.empty()) memcpy(w, mem + (al - BASE), 16); else memcpy(w, &r.old[al & 63], 16); t->rresp = errline && errn && (al & ~63ull) == errline ? 2 : 0; } else t->rresp = 3; }
       for (int k = 0; k < 4; k++) t->rdata[k] = w[k];
       t->rid = r.id; t->rlast = r.beat == r.len;
     }
@@ -253,7 +257,7 @@ int main(int argc, char** argv) {
     // ----------------------------------------------------- sample handshakes
     rhold = t->rvalid && !t->rready;
     if (t->rvalid && t->rready) { auto& r = rq[cur]; if (r.beat == r.len) { if (!r.io && (r.addr & ~63ull) == errline && errn) errn--; rq.erase(rq.begin() + cur); cur = -1; } else r.beat++; }
-    if (t->bvalid && t->bready) bdue.pop_front();
+    if (t->bvalid && t->bready) { un.erase(bdue.front().second); bdue.pop_front(); }
     if (t->wvalid && t->wready) {
       auto& w = wq.front(); uint64_t a = (w.addr + w.beat * (1u << w.size)); uint8_t b[16]; memcpy(b, &t->wdata[0], 16);
       if (a >= BASE) { uint64_t al = a & ~15ull; for (int k = 0; k < 16; k++) if (t->wstrb >> k & 1) if (al + k < BASE + memsz) mem[al + k - BASE] = b[k]; }
@@ -263,12 +267,24 @@ int main(int argc, char** argv) {
         uint64_t ack = randbp ? 1 + rnd() % 60 : 4; if (ddr && w.addr >= BASE) { ddr->write(cyc, w.addr - BASE); ack = randbp ? ack + ddr->wack() : ddr->wack(); }
         bdue.push_back({std::max(bdue.empty() ? 0 : bdue.back().first, cyc + ack), w.id}); wq.pop_front(); } else w.beat++;
     }
-    if (t->awvalid && t->awready) wq.push_back({t->awaddr, t->awlen, t->awsize, t->awid, 0});
+    if (t->awvalid && t->awready) { wq.push_back({t->awaddr, t->awlen, t->awsize, t->awid, 0}); un[t->awid] = t->awaddr; }
+    if (dma.go) {                                     // in the memory and in its architectural copy; Spike does the same on its own
+      dma.go = false; uint64_t s = dma.src - BASE, d = dma.dst - BASE, n = dma.len;
+      if (!dma.ok(BASE, memsz)) { printf("DMA: bad copy of %#" PRIx64 " bytes from %#" PRIx64 " to %#" PRIx64 "\n", n, dma.src, dma.dst); fail = true; }
+      else {
+        // the program has a fence between its cache maintenance and the start: no line may be on its way to the memory
+        for (auto& u : un) for (uint64_t x : {s, d}) if (u.second >= BASE && (u.second & ~63ull) - BASE >= x && u.second - BASE < x + n) { printf("DMA: the write of line %#" PRIx64 " has not ended\n", u.second); fail = true; }
+        memcpy(mem + d, mem + s, n); memcpy(cm + d, cm + s, n);
+        for (uint64_t k = d >> 12; k <= (d + n - 1) >> 12 && n; k++) cpg[k] = true;
+      }
+    }
     if (t->arvalid && t->arready) {
       RReq r{t->araddr, cyc + lat, t->arlen, t->arsize, t->arburst, t->arid, 0, t->araddr < BASE, 0};
       if (randbp) r.due = cyc + 1 + rnd() % (2 * lat + 1);
       if (r.io) { r.due = cyc + 8; r.iov = dev_ok(r.addr) ? dev_read(r.addr, r.size) : 0; if (r.size < 3) r.iov &= (1ull << (8 << r.size)) - 1; if (cs && !fail && dev_ok(r.addr) && !cs->mmio(r.addr, r.size, r.iov)) fail = true; if (randbp) r.due = cyc + 1 + rnd() % 40; }
       else if (r.id >> 2 == 1) narI++; else narD++;
+      // with random timing, half of the memory reads get the data of now, whatever is written until they are answered
+      if (randbp && !r.io && r.addr >= BASE && r.addr < BASE + memsz && rnd() & 1) { const uint8_t* q = mem + ((r.addr - BASE) & ~63ull); r.old.assign(q, q + 64); }
       if (ddr && !r.io && r.addr < BASE + memsz) { r.due = ~0ull; r.seq = ++rseq; ddr->read(cyc, r.addr - BASE, r.seq); }
       rq.push_back(r);
     }
