@@ -1,0 +1,4 @@
+# Shell, Tcl and Makefiles run in Linux containers: no Windows line ends, also in a working copy made on Windows
+* text=auto eol=lf
+*.png binary
+*.gz binary

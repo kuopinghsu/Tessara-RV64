@@ -7,14 +7,27 @@ in Docker, without network access: OpenROAD and KLayout from the image
 ## Running it
 
 ```bash
-syn/synth.sh 500 4             # netlist in syn/build/synth
-syn/pnr/pnr.sh                 # all steps, results in syn/build/pnr
-syn/pnr/pnr.sh cts route       # only from one step to another
+make -C syn check              # is everything there that this computer needs?
+make -C syn synth ISSUE=2      # netlist and timing report in syn/build/synth
+make -C syn pnr ISSUE=2        # all steps, results in syn/build/pnr
+make -C syn pnr ISSUE=2 FROM=cts TO=route     # only from one step to another
+make -C syn compare ISSUE=2    # does the layout still have the function of the netlist?
+```
+
+`ISSUE` is 1, 2 (default) or 4. The results of the other two are in `syn/build/synth_i1`, `syn/build/pnr_i4` and so on, so the three cores do not
+overwrite each other. The options `BTB=`, `SQ=`, `SB=`, `ROB=` and `OOO=` work in the same way (`synth_i4_r64`), as long as the memories
+stay those of the default core; the floorplan stops if one of them has no place. `make synth`, `make pnr` and `make compare` in the main folder do the same.
+The targets call `syn/synth.sh` and `syn/pnr/pnr.sh`, which also run without make:
+
+```bash
+ISSUE=4 syn/synth.sh 500 4             # clock period in ps, parallel jobs
+ISSUE=4 syn/pnr/pnr.sh cts route
 ```
 
 | Variable | Meaning |
 |----------|---------|
-| `PERIOD_PS` | clock period, 1667 |
+| `ISSUE` | 1, 2 or 4 instructions per cycle; picks the floorplan (`core.tcl`, `macros.tcl`) and the directories |
+| `PERIOD_PS` | clock period; without it 1667 for the core with 2 issues, 2000 for those with 1 and 4, which are slower in the synthesis as well |
 | `HIGH_PS` | time the clock is high, 600: the memories work while it is low |
 | `SYN`, `OUT` | directories of the synthesis and of the layout |
 | `SRAM` | directory with the models of the memories, `syn/lib` |
@@ -26,12 +39,26 @@ syn/pnr/pnr.sh cts route       # only from one step to another
 Global routing of the full chip needs about 10 GB. With less, set `MEM` to what is free: it then swaps and takes
 longer. If Docker still runs out of memory, it stops the layout before any other container.
 
+## Computers
+
+The scripts need bash, make, Python 3, a C++17 compiler and Docker; everything else runs in containers. `make -C syn check` looks for all of
+it, tries a container, and says where to get what is missing. `make -C syn tools` gets the Docker images.
+
+| System | What to do |
+|--------|------------|
+| macOS | the command line tools (`xcode-select --install`) and Docker Desktop or OrbStack |
+| Linux | `apt install make g++ python3` or the same of another distribution, and Docker. The containers run as the user, so all files belong to the user; `DOCKER_USER=` changes that. On ARM, sv2v needs the emulation of x86 or `SV2V=` with a program for ARM |
+| Windows | WSL2 with a Linux distribution, and there the same as on Linux. Docker Desktop needs its WSL integration for that distribution, and in `.wslconfig` enough memory for the layout (`memory=16GB`). The project belongs into a folder of WSL such as `~/lv64`; on a Windows drive (`/mnt/c`) it runs much slower. A native shell such as Git Bash does not work: the scripts say so and stop |
+
+`.gitattributes` keeps the Unix line ends of the scripts, also in a copy that Git for Windows has made. The path of the project must not contain spaces.
+Tried so far: macOS on ARM, and Linux on ARM (Debian 12). WSL2 has not been tried, nor Linux on x86.
+
 ## Steps
 
 | Step | Result |
 |------|--------|
 | `netlist` | the sized netlist of `lv_top`, core and memories; needs the OpenRAM macros in `syn/lib` |
-| `floorplan` | die, memories (`macros.tcl`), power grid, pins |
+| `floorplan` | die (`core.tcl`), memories (`macros.tcl`), power grid, pins |
 | `place` | placement; the flip-flops of the two register files as arrays (`array.tcl`); reset tree |
 | `opt` | clock tree, buffers for long wires, setup repair with an ideal clock |
 | `cts` | clock balanced for the memories (`balance.tcl`), setup and hold repair with the real clock |
@@ -110,7 +137,8 @@ nothing about the RTL.
 
 The step `limits` was added with the revised core. Before it, 79 outputs drove more than the library
 allows, the worst one 1.5 times as much; the older layouts have not been checked for this. The options `ROB=` and `OOO=` came
-later and do not change the default core. The other issue widths have no layout.
+later and do not change the default core. The cores with 1 and 4 issues have floorplans of their own, which have not been taken through
+all of these steps yet.
 
 ![Floorplan and placement of the 2-issue core](floorplan.png)
 

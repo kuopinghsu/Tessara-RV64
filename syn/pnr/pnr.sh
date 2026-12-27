@@ -1,14 +1,15 @@
 #!/bin/bash
 # usage: syn/pnr/pnr.sh [first step] [last step]
 # steps: netlist floorplan place opt cts pull limits groute route finish gds drc      results and logs in syn/build/pnr (or $OUT)
-# PERIOD_PS: clock (1667), THREADS (8), SYN: directory of the synthesis (syn/build/synth), OPTS: options of a single step
-# SRAM: models of the memories (syn/lib), made only if they are missing
+# ISSUE: 1, 2 (default) or 4 issues; _i1 and _i4 stand behind the names of the directories
+# PERIOD_PS: clock (1667 with 2 issues, 2000 with 1 and 4), THREADS (8), SYN: directory of the synthesis (syn/build/synth), OPTS: options of a single step
+# SRAM: models of the memories (syn/lib)
 set -e -o pipefail
-ROOT=$(cd "$(dirname "$0")/../.." && pwd); export PERIOD_PS=${PERIOD_PS:-1667} THREADS=${THREADS:-8}
-OUT=${OUT:-$ROOT/syn/build/pnr}; SYN=${SYN:-$ROOT/syn/build/synth}; export SRAM=${SRAM:-$ROOT/syn/lib}; PDK=${PDK:-$HOME/opt/nangate}; IMAGE=${IMAGE:-ghcr.io/librelane/librelane:3.0.4}
+. "$(dirname "$0")/../env.sh"; export THREADS=${THREADS:-8}
+OUT=$(absolute "${OUT:-$ROOT/syn/build/pnr$VARIANT}"); SYN=$(absolute "${SYN:-$ROOT/syn/build/synth$VARIANT}")
 FIRST=${1:-netlist}; LAST=${2:-drc}; on=0; mkdir -p "$OUT"
-kl() { docker run --rm --network none --name "lvpnr_kl_$$_$RANDOM" -v "$ROOT/syn/pnr":/syn:ro -v "$PDK":/pdk:ro -v "$SRAM":/sram:ro -v "$OUT":/o "$IMAGE" klayout -b "$@"; }
-kl_sh() { docker run --rm --network none --name "lvpnr_sh_$$_$RANDOM" --memory "${MEM:-10g}" --memory-swap 20g --oom-score-adj 1000 -v "$ROOT/syn/pnr":/syn:ro -v "$OUT":/o "$IMAGE" sh "$@"; }
+kl() { box "${MEM:-10g}" --name "lvpnr_kl_$$_$RANDOM" -v "$ROOT/syn/pnr":/syn:ro -v "$PDK":/pdk:ro -v "$SRAM":/sram:ro -v "$OUT":/o "$IMAGE" klayout -b "$@"; }
+kl_sh() { box "${MEM:-10g}" --name "lvpnr_sh_$$_$RANDOM" -v "$ROOT/syn/pnr":/syn:ro -v "$OUT":/o "$IMAGE" sh "$@"; }
 trap 'c=$?; [ $c = 0 ] || { echo "step $s FAILED (exit status $c), log: $OUT/$s.log"; grep -hE "ERROR|^Error" "$OUT/$s.log" | tail -5; }' EXIT
 main() {                                           # a function, so that bash has read all of it before the first step starts
 for s in netlist floorplan place opt cts pull limits groute route finish gds drc; do

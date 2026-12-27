@@ -96,7 +96,8 @@ the framework picks the tests that apply to it. Differences from the original te
 ## Running it
 
 Needed: Verilator 5, a `riscv64-unknown-elf` GCC, Spike with its libraries in `RV`
-(default `~/opt/riscv`), Python 3, `dtc`. For the Linux image and for synthesis also Docker.
+(default `~/opt/riscv`), Python 3, `dtc`. For the Linux image and for synthesis also Docker. On Windows all of this needs WSL2, which has not
+been tried yet; synthesis and layout need less, see [docs/layout.md](docs/layout.md#computers).
 
 ```bash
 make sim            # build the simulator
@@ -113,9 +114,10 @@ make zephyr         # Zephyr's own tests (the compiler runs in Docker)
 make linux-test     # boot Linux, run a self test, power off
 make linux          # boot Linux to a shell on this terminal, leave with Ctrl-]
 make -C syn         # list of the targets for memories, synthesis and layout, all in Docker
-make -C syn synth   # synthesis and timing report (needs the Nangate library in LIBDIR)
+make -C syn check   # does this computer have what synthesis and layout need? (macOS, Linux, Windows with WSL2)
+make synth ISSUE=4  # synthesis and timing report of the core with 1, 2 or 4 issues (needs the Nangate library in PDK)
 make gate-sim       # simulator with the synthesized gates beside the RTL, stops at the first difference; same options
-make -C syn pnr     # placement, clock tree, routing, layout and design rule check (docs/layout.md)
+make pnr ISSUE=4    # placement, clock tree, routing, layout and design rule check (docs/layout.md)
 make -C syn sram    # SRAM macros with OpenRAM (slow); then make -C syn lib puts them into syn/lib
 ```
 

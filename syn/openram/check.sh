@@ -1,10 +1,10 @@
 #!/bin/bash
 # usage: syn/openram/check.sh [dir]     makes small macros with the original functions of OpenRAM and with those of fast.py and compares the files
 # (both with the correction in circuit.py)
-set -o pipefail; HERE=$(cd "$(dirname "$0")" && pwd); OPENRAM=${OPENRAM:-$HOME/opt/OpenRAM}; OUT=${1:-$HERE/../build/openram/check}; mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
+set -o pipefail; . "$(dirname "$0")/../env.sh"; HERE=$(cd "$(dirname "$0")" && pwd); OPENRAM=${OPENRAM:-$HOME/opt/OpenRAM}; OUT=${1:-$HERE/../build/openram/check}; mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 make_one() { # name words bits write_size ports words_per_row fast
   d=$OUT/$1_$7; mkdir -p "$d"
-  docker run --rm --network none --memory 2g --name "lvram_check_$1_$7_$$" -v "$OPENRAM":/openram:ro -v "$HERE":/cfg:ro -v "$d":/out tessara-rv64-openram sh -c '
+  box 2g --name "lvram_check_$1_$7_$$" -v "$OPENRAM":/openram:ro -v "$HERE":/cfg:ro -v "$d":/out tessara-rv64-openram sh -c '
     mkdir -p /tmp/o/openram; cp -r /openram/compiler /openram/technology /openram/*.py /openram/VERSION /tmp/o/openram/
     cd /tmp/o/openram; export OPENRAM_HOME=$PWD/compiler OPENRAM_TECH=$PWD/technology PYTHONPATH=$PWD/compiler:$PWD:/cfg OPENRAM_TMP=/tmp/work PYTHONHASHSEED=0; mkdir -p /tmp/work
     sh /cfg/hook.sh compiler tech circuit || exit 1; if [ "$7" = fast ]; then sh /cfg/hook.sh compiler fast && echo "fast functions: $(grep -rl "fast.patch_" compiler | wc -l)"; fi

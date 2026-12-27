@@ -4,7 +4,8 @@
 # rb 1: without the buffers of the synthesis, which join cells that need not stand together; the next step
 #       adds new ones, which takes hours
 # rt 1: cells move apart where the wires would not fit, by a quick estimate; 2: as the global router finds it
-# a2, a3, a4: share of the wiring that stays free, as in groute.tcl
+# a2, a3, a4: share of the wiring that stays free, as in groute.tcl.  With more than 0 the cells move apart everywhere, which costs a third
+#             more wire and the 600 MHz
 # pad: empty sites left and right of every cell during the placement; more room for the wires of small cells with many pins
 # td 0: shortest wires; the setup repair of the next step has been enough
 # td 1, 2: timing-driven, with buffers that are thrown away (1) or kept (2); more than an hour longer
@@ -13,7 +14,7 @@ proc spread {file} { set f [open $file]; set k 0; set u [[ord::get_db_block] get
   while {[gets $f l] >= 0} { lassign $l x1 y1 x2 y2 d
     set x [odb::dbBlockage_create [ord::get_db_block] {*}[lmap v [list $x1 $y1 $x2 $y2] {expr {int($v * $u)}}]]; $x setMaxDensity $d; incr k }
   close $f; puts "$k areas with a lower cell density" }
-array set opt {density 0.75 td 0 rt 1 rb 0 arr 1 cap 1 a2 0.8 a3 0.5 a4 0.25 pad {0 0} from floorplan spread {}}
+array set opt {density 0.75 td 0 rt 1 rb 0 arr 1 cap 1 a2 0 a3 0 a4 0 pad {0 0} from floorplan spread {}}
 set opt(irf) $core(irf); set opt(frf) $core(frf); array set opt $::env(OPTS)
 load_db $O/$opt(from).odb
 set_dont_touch [get_nets rst_n]

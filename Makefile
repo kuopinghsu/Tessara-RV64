@@ -5,7 +5,8 @@ BUILD     := $(ROOT)/build
 VERILATOR ?= verilator
 RV        ?= $(HOME)/opt/riscv
 THREADS   ?= 1
-JOBS      ?= $(shell sysctl -n hw.ncpu 2>/dev/null || nproc)
+JOBS      ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu)
+NATIVE    := $(if $(filter arm64 aarch64,$(shell uname -m)),-mcpu=native,-march=native)
 CROSS     ?= $(RV)/bin/riscv64-unknown-elf-
 
 # Core options, each combination is built in its own directory: ISSUE=1, 2 or 4 instructions per cycle, BTB= entries of the
@@ -20,7 +21,7 @@ LINT_OFF  := -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-DECLFILENAME -Wno-PINCONNEC
 SPIKE_CF  := -std=c++2a -O2 -I$(RV)/include -I$(ROOT)/sim
 SPIKE_LF  := -L$(RV)/lib -lriscv -lsoftfloat -Wl,-rpath,$(RV)/lib
 VFLAGS    := --cc --exe --build -j $(JOBS) -O3 $(if $(FAST),--no-assert --x-assign fast --x-initial fast --threads $(THREADS),--assert --x-assign unique --x-initial unique) -Wall $(LINT_OFF) --top-module tb_top \
-             -CFLAGS "$(SPIKE_CF) $(if $(TRACE),-DTRACE)" -LDFLAGS "$(SPIKE_LF)" -MAKEFLAGS "OPT_FAST='-O3 $(if $(FAST),-mcpu=native)' OPT_SLOW=-O1"
+             -CFLAGS "$(SPIKE_CF) $(if $(TRACE),-DTRACE)" -LDFLAGS "$(SPIKE_LF)" -MAKEFLAGS "OPT_FAST='-O3 $(if $(FAST),$(NATIVE))' OPT_SLOW=-O1"
 WDEF      := $(if $(ISSUE),+define+LV_ISSUE=$(ISSUE)) $(if $(BTB),+define+LV_BTB_N=$(BTB)) $(if $(SQ),+define+LV_SQ_N=$(SQ)) $(if $(SB),+define+LV_SB_N=$(SB)) $(if $(ROB),+define+LV_ROB_N=$(ROB)) $(if $(OOO),+define+LV_OOO=$(OOO))
 # RAMULATOR=1: the simulator also contains the DDR5 controller of Ramulator 2, for DDR5=4800B,model=ramulator, which sets it by itself
 ifneq ($(findstring model=ramulator,$(DDR5)),)
@@ -98,21 +99,29 @@ decode-run-%:
 
 # the synthesised lv_top (SYN: directory of the synthesis, GRTL: the RTL it was made from) beside its RTL, which can run in
 # lockstep with Spike; the simulation stops when the gates differ in an output or in an access to a memory
-SYN   ?= $(ROOT)/syn/build/synth
+include syn/variant.mk
+SYN   ?= $(ROOT)/syn/build/synth$(VARIANT)
 LIB45 ?= $(HOME)/opt/nangate/lib/NangateOpenCellLibrary_typical.lib
-GOBJ  := $(BUILD)/gate
+GOBJ  := $(BUILD)/gate$(VARIANT)
 GRTL  ?= $(ROOT)/rtl
 gate-sim:
 	@mkdir -p $(GOBJ)/obj_top $(GOBJ)/inc
 	python3 sim/gate/gates.py cells $(LIB45) $(GOBJ)/inc/gate_cells.h
 	python3 sim/gate/gates.py wrapper $(SYN)/netlist.json lv_top $(GOBJ)/lv_gates.sv
 	python3 sim/gate/gates.py netlist $(LIB45) $(SYN)/netlist.json lv_top $(GOBJ)/top.txt
-	@$(VERILATOR) --cc --exe --build -j $(JOBS) -O3 --no-assert --x-initial fast -Wno-fatal --top-module tb_top -Mdir $(GOBJ)/obj_top \
-	  -CFLAGS "$(SPIKE_CF) -O3 -mcpu=native -I$(GOBJ)/inc -I$(ROOT)/sim/gate" -LDFLAGS "$(SPIKE_LF)" $(patsubst $(ROOT)/rtl/%,$(GRTL)/%,$(RTL)) $(GRTL)/lv_top.sv \
+	@$(VERILATOR) --cc --exe --build -j $(JOBS) -O3 --no-assert --x-initial fast -Wno-fatal --top-module tb_top $(WDEF) -Mdir $(GOBJ)/obj_top \
+	  -CFLAGS "$(SPIKE_CF) -O3 $(NATIVE) -I$(GOBJ)/inc -I$(ROOT)/sim/gate" -LDFLAGS "$(SPIKE_LF)" $(patsubst $(ROOT)/rtl/%,$(GRTL)/%,$(RTL)) $(GRTL)/lv_top.sv \
 	  $(ROOT)/sim/lvram_model.sv $(ROOT)/sim/tb_lv_top.sv $(GOBJ)/lv_gates.sv \
 	  $(ROOT)/sim/tb.cpp $(ROOT)/sim/cosim.cpp $(ROOT)/sim/gate/dpi.cpp > $(GOBJ)/build.log 2>&1 || { grep -E 'rror' -A4 $(GOBJ)/build.log | head -40; exit 1; }
 	@echo "GATES=$(GOBJ)/top.txt $(GOBJ)/obj_top/Vtb_top"
 .PHONY: gate-sim
+
+# synthesis and layout of the core with ISSUE=1, 2 or 4, on macOS, Linux and Windows with WSL2; more in syn/Makefile and docs/layout.md
+synth pnr compare:
+	@$(MAKE) --no-print-directory -C syn $@
+syn-check:
+	@$(MAKE) --no-print-directory -C syn check
+.PHONY: synth pnr compare syn-check
 
 clean:
 	rm -rf $(BUILD)/obj $(BUILD)/obj_fast $(BUILD)/obj_trace $(BUILD)/obj_fpu $(BUILD)/isa
