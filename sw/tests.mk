@@ -14,8 +14,11 @@ $(BUILD)/tests/%.elf: sw/tests/%.S sw/stress/link.ld
 	@$(CROSS)gcc -march=rv64gc_zba_zbb_zicsr_zifencei -mabi=lp64d -nostdlib -static -Tsw/stress/link.ld $< -o $@
 # these are not compared with Spike: it knows no bus errors, and it may choose another one of two allowed translations
 DIR_OWN  := $(BUILD)/tests/bus_err.elf $(BUILD)/tests/superpage.elf
-directed: $(SIM) $(DIR_BIN) $(DIR_OWN) $(BUILD)/tests/bus_retry.elf
+# lines that share a way of the D-cache: what happens depends on the time that the memory needs
+SAME_LAT := 1 5 10 15 20 25 40
+directed: $(SIM) $(DIR_BIN) $(DIR_OWN) $(BUILD)/tests/bus_retry.elf $(BUILD)/tests/same_way.elf
 	@python3 sim/run_tests.py $(SIM) $(BUILD)/tests/results "--cosim" $(DIR_BIN)
+	@for l in $(SAME_LAT); do python3 sim/run_tests.py $(SIM) $(BUILD)/tests/results_lat$$l "--cosim --lat $$l" $(BUILD)/tests/same_way.elf || exit 1; done
 	@python3 sim/run_tests.py $(SIM) $(BUILD)/tests/results "--errline 0x80100000" $(DIR_OWN)
 	@python3 sim/run_tests.py $(SIM) $(BUILD)/tests/results "--errline 0x80100000 --errn 5" $(BUILD)/tests/bus_retry.elf
 .PHONY: directed

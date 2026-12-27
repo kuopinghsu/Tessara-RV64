@@ -2183,6 +2183,21 @@ module lv_core
   if (BTB_N < 64 || BTB_N > 16384 || BTB_N != 2 ** $clog2(BTB_N)) begin : g_e3
     $error("LV_BTB_N has to be 0 or a power of two from 64 to 16384");
   end
+  if (NPI < 48 || NPI > 128 || NPI % 16 != 0 || NPF < 48 || NPF > 128 || NPF % 16 != 0) begin : g_e7
+    $error("LV_NPI and LV_NPF have to be multiples of 16 from 48 to 128");
+  end
+  if (NSNAP < 4 || NSNAP != 2 ** SNW) begin : g_e8
+    $error("LV_NSNAP has to be a power of two, at least 4");
+  end
+  if (NLP != 1 && NLP != 2) begin : g_e9
+    $error("LV_NLP has to be 1 or 2");
+  end
+  if (PMP_N < 1 || PMP_N > 64) begin : g_e10
+    $error("LV_PMP_N has to be 1 to 64");
+  end
+  if (IC_WAYS != 2 ** $clog2(IC_WAYS)) begin : g_e11
+    $error("LV_IC_WAYS has to be a power of two");
+  end
 
 `ifndef SYNTHESIS
   // OOO = 0: as long as an instruction waits in a queue, or has gone back to it, no younger one may have been issued

@@ -7,7 +7,12 @@
 //
 // Simulating these gates takes several times as long as the rest of the core.  Simulation therefore uses a plain
 // array with the same behaviour; +define+LV_RF_TILES simulates the tiles and compares them with that array.
+//
+// LV_RF_LUTRAM=1, for an FPGA: LUT RAM in place of the flip-flops, with the same behaviour.
 // ============================================================================
+`ifndef LV_RF_LUTRAM
+`define LV_RF_LUTRAM 0
+`endif
 `ifdef SYNTHESIS
 `define LV_RF_TILES
 `endif
@@ -82,6 +87,80 @@ module lv_rf_tile #(
 `endif
 endmodule
 
+// One write port, one read port in the same cycle
+module lv_lutram #(
+    parameter int unsigned N = 64,
+    parameter int unsigned W = 64
+) (
+    input  logic                 clk,
+    input  logic                 we,
+    input  logic [$clog2(N)-1:0] wa,
+    input  logic [        W-1:0] wd,
+    input  logic [$clog2(N)-1:0] ra,
+    output logic [        W-1:0] rd
+);
+  (* ram_style = "distributed" *) logic [W-1:0] m[0:N-1];
+  always_ff @(posedge clk) if (we) m[wa] <= wd;
+  assign rd = m[ra];
+  initial for (int i = 0; i < N; i++) m[i] = '0;
+endmodule
+
+// Every write port has its own bank for every read port, and a small table remembers which bank has the newest value
+// of a register.
+module lv_rf_ram
+  import lv_pkg::*;
+#(
+    parameter int unsigned N  = 96,
+    parameter int unsigned NR = 7,
+    parameter int unsigned NW = 4,
+    parameter bit          Z  = 1'b1
+) (
+    input  logic                    clk,
+    input  logic  [NR-1:0][PRW-1:0] ra,
+    output logic  [NR-1:0][   63:0] rd,
+    input  wbus_t [NW-1:0]          w
+);
+  localparam int unsigned IW = $clog2(N), KW = (NW > 1) ? $clog2(NW) : 1;
+  logic [N-1:0][KW-1:0] last;  // bank with the newest value; before the first write all banks have zeros
+  always_ff @(posedge clk)
+    for (int i = 0; i < N; i++) begin
+      logic [KW-1:0] s;
+      logic any;
+      s   = '0;
+      any = 1'b0;
+      for (int k = 0; k < NW; k++)
+        if (w[k].v && w[k].p[IW-1:0] == IW'(i)) begin  // at most one port has a given register (a_w1 in lv_core.sv)
+          s = KW'(k);
+          any = 1'b1;
+        end
+      if (any) last[i] <= s;
+    end
+  for (genvar r = 0; r < NR; r++) begin : g_r
+    logic [NW-1:0][63:0] b;
+    logic [KW-1:0] s;
+    logic [IW-1:0] a;
+    assign a = ra[r][IW-1:0];
+    assign s = last[a];
+    for (genvar k = 0; k < NW; k++) begin : g_k
+      lv_lutram #(
+          .N(N),
+          .W(64)
+      ) u_m (
+          .clk,
+          .we(w[k].v),
+          .wa(w[k].p[IW-1:0]),
+          .wd(w[k].data),
+          .ra(a),
+          .rd(b[k])
+      );
+    end
+    always_comb begin
+      rd[r] = '0;
+      for (int k = 0; k < NW; k++) if (s == KW'(k) && !(Z && a == '0)) rd[r] |= b[k];
+    end
+  end
+endmodule
+
 module lv_rf
   import lv_pkg::*;
 #(
@@ -96,8 +175,26 @@ module lv_rf
     input  wbus_t [NW-1:0]          w
 );
   localparam int unsigned IW = $clog2(N);
+  localparam bit RAM = (`LV_RF_LUTRAM) != 0;
+  logic [NR-1:0][63:0] rd_ram;
+  if (RAM) begin : g_ram
+    lv_rf_ram #(
+        .N (N),
+        .NR(NR),
+        .NW(NW),
+        .Z (Z)
+    ) u_ram (
+        .clk,
+        .ra,
+        .rd(rd_ram),
+        .w
+    );
+  end else begin : g_ff
+    assign rd_ram = '0;
+  end
 `ifdef LV_RF_TILES
   localparam int unsigned T = N / 16;
+  localparam int NC = RAM ? 0 : 4;  // columns of tiles; syn/pnr/array.tcl knows the names g_c and g_t
   logic [ T-1:0][NR-1:0][  15:0]       rs_n;
   logic [ T-1:0][NW-1:0][  15:0]       we_n;
   logic [NW-1:0][   3:0][  15:0]       wd_n;
@@ -109,7 +206,7 @@ module lv_rf
       for (int k = 0; k < NW; k++) we_n[i/16][k][i%16] = ~(w[k].v & (w[k].p[IW-1:0] == IW'(i)));
     end
   always_comb for (int k = 0; k < NW; k++) wd_n[k] = ~w[k].data;
-  for (genvar c = 0; c < 4; c++) begin : g_c
+  for (genvar c = 0; c < NC; c++) begin : g_c
     logic [NW-1:0][15:0] wc_n;
     for (genvar k = 0; k < NW; k++) begin : g_k
       assign wc_n[k] = wd_n[k][c];
@@ -133,9 +230,9 @@ module lv_rf
     end
   end
   always_comb begin
-    rd = '0;
+    rd = rd_ram;
     for (int r = 0; r < NR; r++)
-    for (int c = 0; c < 4; c++) for (int t = 0; t < T; t++) rd[r][c*16+:16] |= y[c][t][r];
+    for (int c = 0; c < NC; c++) for (int t = 0; t < T; t++) rd[r][c*16+:16] |= y[c][t][r];
   end
 `endif
 `ifndef SYNTHESIS
@@ -149,7 +246,7 @@ module lv_rf
       if (w[k].v) begin
         logic [63:0] d;
         d = '0;
-        for (int j = 0; j < NW; j++) if (w[j].v && w[j].p[IW-1:0] == w[k].p[IW-1:0]) d |= w[j].data;
+        for (int j = 0; j < NW; j++) if (w[j].v && w[j].p[IW-1:0] == w[k].p[IW-1:0]) d = (RAM ? '0 : d) | w[j].data;
         mem[w[k].p[IW-1:0]] <= d;
       end
 `else
@@ -161,14 +258,16 @@ module lv_rf
     for (int r = 0; r < NR; r++)
       m_rd[r] = ((Z && ra[r][IW-1:0] == '0) || int'(ra[r][IW-1:0]) >= N) ? '0 : mem[ra[r][IW-1:0]];     // before the first instruction the number can be too large
   initial for (int i = 0; i < N; i++) mem[i] = '0;
-`ifdef LV_RF_TILES
   logic on;  // not at time 0
   initial on = 1'b0;
-  always_ff @(posedge clk) on <= 1'b1;
-  a_rf :
-  assert property (@(posedge clk) !on || rd == m_rd);
-`else
-  assign rd = m_rd;
+  always @(posedge clk) on <= 1'b1;
+`ifndef LV_RF_TILES
+  assign rd = RAM ? rd_ram : m_rd;
 `endif
+  // The RAM may return anything for a register that does not exist, only possible before the reset
+  logic [NR-1:0] bad;
+  always_comb for (int r = 0; r < NR; r++) bad[r] = rd[r] != m_rd[r] && !(RAM && int'(ra[r][IW-1:0]) >= N);
+  a_rf :
+  assert property (@(posedge clk) !on || bad == '0);
 `endif
 endmodule

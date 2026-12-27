@@ -58,8 +58,8 @@ include sw/zephyr.mk
 include sw/archtest.mk
 
 lint:
-	$(VERILATOR) --lint-only -Wall $(LINT_OFF) $(WDEF) --top-module lv_core $(RTL)
-	$(VERILATOR) --lint-only -Wall $(LINT_OFF) $(WDEF) --top-module lv_top $(RTL) $(ROOT)/$(RTLD)/lv_top.sv $(ROOT)/$(SIMD)/lvram_model.sv
+	$(VERILATOR) --lint-only -Wall $(LINT_OFF) $(WDEF) $(DEFS) --top-module lv_core $(RTL)
+	$(VERILATOR) --lint-only -Wall $(LINT_OFF) $(WDEF) $(DEFS) --top-module lv_top $(RTL) $(ROOT)/$(RTLD)/lv_top.sv $(ROOT)/$(SIMD)/lvram_model.sv
 
 FPU_N ?= 5000000
 fpu:

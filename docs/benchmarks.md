@@ -49,7 +49,7 @@ The value 0 leaves a structure out:
 * **`SB=0`** removes the store buffer. One register is left, through which a store goes to the D-cache. The next store
   leaves the store queue only when it has been written, and stores are not merged.
 
-The issue width also sets the other sizes. They have macros of their own in `rtl/lv_pkg.sv`.
+The issue width also sets the other sizes. They have macros of their own, see [interfaces.md](interfaces.md#options).
 
 | | 1 issue | 2 issues | 4 issues |
 |---|--:|--:|--:|

@@ -3,6 +3,43 @@
 Top level: `rtl/lv_core.sv`. Types and sizes: `rtl/lv_pkg.sv`. `rtl/lv_top.sv` is the core together with its
 memories, made with OpenRAM; it has the same ports without the SRAM and trace ports.
 
+## Use in a system on a chip
+
+1. Compile the files of `rtl/files.f` in this order, then `rtl/lv_top.sv`. The path of the list is `rtl/`.
+2. Provide the memories: `lv_top` uses modules with the names and pins of the OpenRAM macros, `lvram_ic_tag`, `lvram_dc_tag`,
+   `lvram_dc_dat`, `lvram_stlb`, `lvram_btb`, `lvram_bht` and `lvram_tage`. For an FPGA they can be made of block RAM. The rules
+   for them are below. Or connect other memories to the SRAM ports of `lv_core`.
+3. Set the options as macros of the whole compilation, for example `+define+LV_ISSUE=4 +define+LV_ROB_N=64`. No file has to be
+   changed. An option that is not set has its default, and illegal values of most options stop the build with a message.
+4. Define `SYNTHESIS` for synthesis.
+
+## Options
+
+| Macro | Default with 1, 2, 4 issues | Meaning |
+|---|---|---|
+| `LV_ISSUE` | 2 | instructions per cycle: 1, 2, 4. All other defaults follow from it |
+| `LV_OOO` | 1 | 1: out of order, 0: issue in program order |
+| `LV_ROB_N` | 32, 64, 128 | reorder buffer: a power of two from 4 to 256, at least twice `LV_ISSUE` |
+| `LV_NPI` | 64, 96, 128 | integer physical registers: a multiple of 16 from 48 to 128 |
+| `LV_NPF` | 64 | floating-point physical registers: the same |
+| `LV_NSNAP` | 8, 16, 32 | rename checkpoints, one for each branch under way: a power of two, at least 4 |
+| `LV_IQ_INT`, `LV_IQ_MEM`, `LV_IQ_FP` | 12; 8, 12, 24; 8, 12, 12 | entries of each integer issue queue, of the memory and the floating-point queue |
+| `LV_IQ_INT_E`, `LV_IQ_MEM_E`, `LV_IQ_FP_E` | 1, 2, 1; 1, 2, 2; 1, 2, 2 | instructions per cycle that a queue can take |
+| `LV_NLP` | 1, 2, 2 | loads per cycle: 1 or 2 |
+| `LV_LQ_N` | 16, 32, 32 | load queue: a power of two, at least 8 and twice `LV_ISSUE` |
+| `LV_SQ_N` | 16 | store queue: a power of two, at least 4 and twice `LV_ISSUE` |
+| `LV_SB_N` | 8 | store buffer: 0 (none) or a power of two from 2 to 64 |
+| `LV_BTB_N` | 1024, 1024, 2048 | branch targets: 0 (none) or a power of two from 64 to 16384. Changes the shape of the memory `btb` |
+| `LV_NB_N` | 64 | next-block table: a power of two |
+| `LV_IC_WAYS` | 8 | ways of the I-cache, 4 KiB each: a power of two. Changes the shape of the memory `ic_tag` |
+| `LV_PMP_N` | 16 | entries of the physical memory protection that can be written: 1 to 64 |
+| `LV_FP_LAT_FMA_S`, `_FMA_D`, `_CONV_S`, `_CONV_D`, `_MISC_S`, `_MISC_D` | 4, 5, 3, 3, 2, 2 | cycles of the floating-point units, see below |
+| `LV_RF_LUTRAM` | 0 | 1, for an FPGA: physical registers in LUT RAM instead of flip-flops |
+| `LV_MUL_DSP` | 0 | 1, for an FPGA: multipliers in DSP slices instead of adder trees |
+
+The last two change neither the results nor the number of cycles. What the sizes are worth: [benchmarks.md](benchmarks.md). The widths
+in `lv_top` fit the default shapes of the memories; with other values of `LV_BTB_N` or `LV_IC_WAYS` they have to be changed there.
+
 ## SRAM ports
 
 The core holds no large memory. Every array is a pair of ports on `lv_core`:

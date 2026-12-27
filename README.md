@@ -14,7 +14,7 @@ A RV64GC core in SystemVerilog, simulated with Verilator. It boots Linux 6.12 to
 | Document | Content |
 |----------|---------|
 | [docs/architecture.md](docs/architecture.md) | pipeline, structures, mechanisms, limits |
-| [docs/interfaces.md](docs/interfaces.md) | SRAM ports, floating-point interface, AXI, other ports |
+| [docs/interfaces.md](docs/interfaces.md) | use in a system on a chip, options, SRAM ports, floating-point interface, AXI, other ports |
 | [docs/benchmarks.md](docs/benchmarks.md) | performance for 1, 2 and 4 issues, in order and out of order, for all sizes; clock and area |
 | [docs/layout.md](docs/layout.md) | placement, routing and rule check in 45 nm |
 

@@ -4,6 +4,8 @@
 //   * non-blocking: NMSHR outstanding line fills, critical beat first; loads
 //     can take their data straight from a filling MSHR
 //   * WB_N x 16-byte coalescing write buffer; loads see it as an overlay; can be reduced to one register (SB_ON)
+//   * a line that a store has waited for stays until this store is written (wown): lines that have to share a way, see
+//     below, would otherwise replace each other for ever before any store gets through
 //   * two evict buffers
 //   * stream prefetcher: PS_N ascending streams, up to PS_DEG lines ahead
 //   * NLP load ports, each with its own copy of the tag and data arrays;
@@ -123,6 +125,9 @@ module lv_dcache
   logic [  127:0] wdat[0:WB_N-1];
   logic [ WW-1:0] wway[0:WB_N-1];
   logic [MSW-1:0] wmid[0:WB_N-1];
+  logic [WB_N-1:0] wown;  // the line has come for this store and must not leave before the store is written
+  logic wkeep;  // the fill engine has met such a line and waits
+  wire [WB_N-1:0] wurg = wown & {WB_N{wkeep}};  // it waits for one of these stores
 
   // evict buffers
   logic [1:0] ev_v, ev_tok, ev_aw, ev_wd;
@@ -169,7 +174,7 @@ module lv_dcache
   logic [PAW-1:6] pf_line;
 
   // write buffer scheduling
-  logic [WB_N-1:0] wv, wcanw, wcanp;
+  logic [WB_N-1:0] wv, wcanw, wcanp, wcw, wcp;
   logic [WB_W-1:0] wsel_w, wsel_p, wlast;
   localparam int unsigned WC_W = (WB_N > 15) ? WB_W + 1 : 4;
   logic [WC_W-1:0] wcnt;
@@ -195,12 +200,15 @@ module lv_dcache
     for (int e = 0; e < WB_N; e++) begin
       wv[e]    = wst[e] != W_IDLE;
       wcnt     = wcnt + WC_W'(wv[e]);
-      wcanw[e] = (wst[e] == W_HIT) & ~pick_now & ~(whold && wlast == WB_W'(e));
-      wcanp[e] = (wst[e] == W_VALID) & ~(whold && wlast == WB_W'(e));
+      wcanw[e] = (wst[e] == W_HIT) & ~pick_now & ~(whold && wlast == WB_W'(e) && !wurg[e]);
+      wcanp[e] = (wst[e] == W_VALID) & ~(whold && wlast == WB_W'(e) && !wurg[e]);
     end
+    // without waiting for more bytes, and first
+    wcw = (|(wcanw & wurg)) ? wcanw & wurg : wcanw;
+    wcp = (|(wcanp & wurg)) ? wcanp & wurg : wcanp;
     for (int e = WB_N - 1; e >= 0; e--) begin
-      if (wcanw[e]) wsel_w = WB_W'(e);
-      if (wcanp[e]) wsel_p = WB_W'(e);
+      if (wcw[e]) wsel_w = WB_W'(e);
+      if (wcp[e]) wsel_p = WB_W'(e);
     end
   end
   assign wb_empty = ~(|wv);
@@ -260,6 +268,7 @@ module lv_dcache
       wa_p, wa_w, wa_0;  // write-buffer addresses of the operations in the array pipeline
   logic [PAW-1:6] fa_1;
   logic [WB_N-1:0][SET_W-1:0] wset;
+  logic [WB_N-1:0][PTG_W-1:0] wptg;
   assign wa_p = wadr[i1.p_e];
   assign wa_w = wadr[i1.w_e];
   assign wa_0 = wadr[i0.w_e];
@@ -269,6 +278,7 @@ module lv_dcache
       logic [PAW-1:4] t;
       t = wadr[e];
       wset[e] = t[11:6];
+      wptg[e] = t[12+:PTG_W];
     end
   assign t_iset = i1.p_v ? wa_p[11:6] : i1.f_v ? pf_line[11:6] : i1.set;
   always_comb
@@ -608,9 +618,16 @@ module lv_dcache
   logic perr, pwait;
   logic [PTG_W-1:0] ptag;  // low tag bits of the line in MSHR fm
   logic [    W-1:0] psm;  // way that has them already.  One cycle old: see FE_TAG and pwait
+  logic [    W-1:0] pown;  // way with a line that a store still needs, see wown.  As old as psm
+  logic             pkeep;
   always_ff @(posedge clk)
-    for (int w = 0; w < W; w++)
+    for (int w = 0; w < W; w++) begin
+      logic [WB_N-1:0] t;
       psm[w] <= val[w][pset] & (ptg[w][pset] == ptag);
+      // the line is in the cache, and no other one of the set has the same low tag bits
+      for (int e = 0; e < WB_N; e++) t[e] = wown[e] & (wset[e] == pset) & (wptg[e] == ptg[w][pset]);
+      pown[w] <= |t;
+    end
   logic [NLP-1:0] uv;
   always_comb begin
     fr_v = 1'b0;
@@ -640,7 +657,8 @@ module lv_dcache
     // leaves the array pipeline
     // and a store marks its line dirty one cycle after it was scheduled
     pwait = ((i0.fill | i1.fill | i2.fill | i3.fill | uv[0]) & (pset == fset)) | i0.w_v;
-    evict_now = (fst == FE_PICK) & ~perr & ~pwait & (~pdirty | ev_free);
+    pkeep = pown[pway];
+    evict_now = (fst == FE_PICK) & ~perr & ~pwait & ~pkeep & (~pdirty | ev_free);
     evict_go = evict_now & pdirty;
     evict_set = pset;
     evict_way = pway;
@@ -656,6 +674,7 @@ module lv_dcache
       fway <= '0;
       fcnt <= '0;
       feb <= 1'b0;
+      wkeep <= 1'b0;
       clean_done <= 1'b0;
     end else begin
       clean_done <= 1'b0;
@@ -674,11 +693,15 @@ module lv_dcache
         FE_PICK:
         if (perr) fst <= FE_IDLE;
         else if (evict_now) begin
-          fst  <= pdirty ? FE_EV : FE_FILL;
+          fst   <= pdirty ? FE_EV : FE_FILL;
+          wkeep <= 1'b0;
           fcnt <= '0;
           fset <= pset;
           fway <= pway;
           feb  <= ev_sel;
+        end else if (pkeep) begin  // no store is written during FE_PICK: leave, and try again
+          fst   <= FE_IDLE;
+          wkeep <= 1'b1;
         end
         FE_EV:
         if (arr_gnt) begin
@@ -839,19 +862,27 @@ module lv_dcache
         wway[e] <= '0;
         wmid[e] <= '0;
       end
+      wown  <= '0;
       wlast <= '0;
       widle <= '0;
     end else begin
       widle <= (enq_v && enq_rdy) ? '0 : (widle == 4'd15) ? widle : widle + 1'b1;
       for (int e = 0; e < WB_N; e++)
       case (wst[e])
-        W_WAITM: if (!ms_v[wmid[e]]) wst[e] <= W_VALID;
+        W_WAITM:
+        if (!ms_v[wmid[e]]) begin
+          wst[e]  <= W_VALID;
+          wown[e] <= 1'b1;
+        end
         W_FULL:  if (!ms_full) wst[e] <= W_VALID;
         W_HIT:   if (evict_now && wset[e] == evict_set && wway[e] == evict_way) wst[e] <= W_VALID;
         default: ;
       endcase
       if (is_op.p_v) wst[is_op.p_e] <= W_PROBE;
-      if (is_op.w_v) wst[is_op.w_e] <= W_WRITE;
+      if (is_op.w_v) begin
+        wst[is_op.w_e]  <= W_WRITE;
+        wown[is_op.w_e] <= 1'b0;
+      end
       if (i3.p_v) begin
         if (p_hit) begin
           wst[i3.p_e]  <= W_HIT;
@@ -862,6 +893,7 @@ module lv_dcache
       if (wq_v) begin
         wst[wq_e]  <= mq_full ? W_FULL : W_WAITM;
         wmid[wq_e] <= mq_id;
+        wown[wq_e] <= 1'b0;  // only after a bus error: the line has not come
       end
       if (i2.w_v) begin
         wst[i2.w_e]  <= W_IDLE;
@@ -881,6 +913,14 @@ module lv_dcache
       end
     end
   end
+`ifndef SYNTHESIS
+  always_ff @(posedge clk)
+    if (rst_n && evict_now)
+      for (int e = 0; e < WB_N; e++)
+        a_own :
+        assert (!(wown[e] && wset[e] == evict_set && wptg[e] == ptg[evict_way][evict_set]))
+        else $error("a line leaves the cache before the store that has waited for it");
+`endif
   always_ff @(posedge clk)
     if (enq_v && enq_rdy) begin
       wadr[eix] <= enq_pa[PAW-1:4];

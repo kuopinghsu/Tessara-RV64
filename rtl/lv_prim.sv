@@ -182,7 +182,10 @@ endmodule
 
 // Unsigned P x P multiplier with a redundant result: a * b = s + c mod 2**W.
 // Radix-4 Booth recoding; the sign of every row is replaced by its complement
-// and a constant.
+// and a constant.  LV_MUL_DSP=1: made of DSP slices instead.
+`ifndef LV_MUL_DSP
+  `define LV_MUL_DSP 0
+`endif
 module lv_mul_csa #(
     parameter int unsigned P = 53,
     parameter int unsigned W = 2 * P
@@ -192,38 +195,44 @@ module lv_mul_csa #(
     output logic [W-1:0] s,
     c
 );
-  localparam int unsigned R = P / 2 + 1;
-  logic [2*R:0] bx;
-  assign bx = (2 * R + 1)'({1'b0, b, 1'b0});
-  logic [R+1:0][W-1:0] x;
-  logic [R-1:0]        ng;
-  for (genvar i = 0; i < R; i++) begin : g_r
-    logic one, two;
-    logic [  P:0] m;
-    logic [P+1:0] p;  // |digit| * a, inverted if negative, sign
-    assign one   = bx[2*i+1] ^ bx[2*i];
-    assign two   = (bx[2*i+2] ^ bx[2*i+1]) & ~one;
-    assign ng[i] = bx[2*i+2];
-    assign m     = ({(P + 1) {one}} & {1'b0, a}) | ({(P + 1) {two}} & {a, 1'b0});
-    assign p     = {~ng[i], m ^ {(P + 1) {ng[i]}}};
-    assign x[i]  = W'(p) << (2 * i);
-  end
-  always_comb begin
-    logic [W-1:0] k;
-    x[R] = '0;
-    k = '0;
-    for (int i = 0; i < R; i++) begin
-      if (2 * i < W) x[R][2*i] = ng[i];
-      if (2 * i + P + 1 < W) k = k - (W'(1) << (2 * i + P + 1));
+  if (`LV_MUL_DSP != 0) begin : g_dsp
+    // For an FPGA: the plain product, which goes into DSP slices.
+    assign s = W'(a) * W'(b);
+    assign c = '0;
+  end else begin : g_booth
+    localparam int unsigned R = P / 2 + 1;
+    logic [2*R:0] bx;
+    assign bx = (2 * R + 1)'({1'b0, b, 1'b0});
+    logic [R+1:0][W-1:0] x;
+    logic [R-1:0]        ng;
+    for (genvar i = 0; i < R; i++) begin : g_r
+      logic one, two;
+      logic [  P:0] m;
+      logic [P+1:0] p;  // |digit| * a, inverted if negative, sign
+      assign one   = bx[2*i+1] ^ bx[2*i];
+      assign two   = (bx[2*i+2] ^ bx[2*i+1]) & ~one;
+      assign ng[i] = bx[2*i+2];
+      assign m     = ({(P + 1) {one}} & {1'b0, a}) | ({(P + 1) {two}} & {a, 1'b0});
+      assign p     = {~ng[i], m ^ {(P + 1) {ng[i]}}};
+      assign x[i]  = W'(p) << (2 * i);
     end
-    x[R+1] = k;
+    always_comb begin
+      logic [W-1:0] k;
+      x[R] = '0;
+      k = '0;
+      for (int i = 0; i < R; i++) begin
+        if (2 * i < W) x[R][2*i] = ng[i];
+        if (2 * i + P + 1 < W) k = k - (W'(1) << (2 * i + P + 1));
+      end
+      x[R+1] = k;
+    end
+    lv_csa_tree #(
+        .R(R + 2),
+        .W(W)
+    ) u_t (
+        .x,
+        .s,
+        .c
+    );
   end
-  lv_csa_tree #(
-      .R(R + 2),
-      .W(W)
-  ) u_t (
-      .x,
-      .s,
-      .c
-  );
 endmodule

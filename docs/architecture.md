@@ -165,6 +165,11 @@ Loads see both.
 * A `fence` has an entry in the store queue. Younger loads wait until the older stores have reached memory or the
   device. CSR instructions wait as well, because a fence treats them like accesses to devices: after a store to `mtime` and a `fence`, `time` shows the new value.
 
+**Lines that share a way.** Two lines of a set with the same lowest 8 tag bits, which are a multiple of 1 MiB apart, cannot be in the D-cache together: the
+second one takes the way of the first. A store that has waited for its line therefore owns it (`wown` in `lv_dcache`) until it is
+written, and the fill engine does not replace the line before. Without this rule, stores to several such lines could replace each
+other's lines for ever.
+
 **Cache scheduling.** The data arrays are single-ported and the array pipeline never
 stalls. Slots in which neither port loads carry fills, evictions, write-buffer writes and
 prefetch probes. Writes go to both copies of the arrays; the other operations read copy 0. When such work becomes urgent it takes the slot and the load waits in the queue.
@@ -331,7 +336,7 @@ everywhere, and faster memories first.
 
 ## Size on an FPGA
 
-The core is not made for FPGAs, and there is no FPGA build. An estimate for `lv_core` with its memories, next to a Kintex UltraScale+ XCKU5P:
+The core is made for a standard cell library, and this repository has no FPGA build. An estimate with the default options for `lv_core` with its memories, next to a Kintex UltraScale+ XCKU5P:
 
 | | LUTs | Registers |
 |---|---|---|
@@ -348,3 +353,12 @@ are adder trees, and about 47 block RAMs (36 Kb) with 2 issues. The largest part
 Yosys' own FPGA flow (`synth_xilinx`) needs far more: 183,000, 317,000 and more than 639,000 LUTs. It does not see that an index
 such as `bank * 36 + column * 4` into a packed array has few possible values, and builds a selector for every bit position. With 4
 issues the instruction buffer grows from 7,100 to 53,000 LUTs that way. Whether Vivado does better has not been tried.
+
+Two options make the core smaller on an FPGA without any other difference. By the count of Yosys, with 4 issues:
+
+| | Option off | Option on |
+|---|---|---|
+| `LV_RF_LUTRAM=1`: registers in LUT RAM | 140,000 LUTs | 29,000 LUTs |
+| `LV_MUL_DSP=1`: multipliers in DSP slices | 22,000 LUTs | 30 DSPs |
+
+Smaller queues save more, see the options in [interfaces.md](interfaces.md#options).
