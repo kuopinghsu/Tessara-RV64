@@ -77,6 +77,8 @@ switch $step {
     boot 64                                           ;# less memory to test than on the board
     file copy -force $out/boot.mem $work/boot.mem
     set n [mem_file $out/selftest.bin $work/selftest.mem 1]
+    compile $out/debug.elf rv64gc lp64d ddr.ld $here/sim/debug.S
+    set n6 [mem_file $out/debug.bin $work/debug.mem 1]
     boot                                              ;# and leave the normal one behind
     cd $work
     # options in files: the batch files of Vivado on Windows would break them at the equals signs
@@ -100,12 +102,13 @@ switch $step {
     run xvlog -nolog -sv --relax -f compile.f              ;# the core uses some signals before their declaration
     run xelab -nolog -timescale 1ns/1ps -O3 -debug off tb_soc -s tb_soc
     say "simulate, the parts of the test at the same time"
-    set parts {1 2 3 4 5}
+    set parts {1 2 3 4 5 6}
     foreach p $parts {                                ;# each in a folder of its own, with a copy of the program xelab has made
       file delete -force part$p
       file mkdir part$p
-      file copy xsim.dir boot.mem selftest.mem part$p
-      set f [open part$p/run.f w]; puts $f "-testplusarg prog=selftest.mem\n-testplusarg bytes=$n\n-testplusarg part=$p"; close $f
+      lassign [expr {$p == 6 ? "debug.mem $n6" : "selftest.mem $n"}] mem bytes
+      file copy xsim.dir boot.mem $mem part$p
+      set f [open part$p/run.f w]; puts $f "-testplusarg prog=$mem\n-testplusarg bytes=$bytes\n-testplusarg part=$p"; close $f
       cd part$p
       set ch($p) [open "|[auto_execok xsim] tb_soc -nolog -R -f run.f > sim.log 2>@1" w]
       cd ..

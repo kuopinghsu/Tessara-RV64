@@ -133,7 +133,7 @@ DDR4-2400, CL 17, CWL 12) are those of the test project of the board.
 | `fpga/rtl/` | the system without anything of a board: `lv_soc.sv` with bus, UART, PLIC, CLINT, boot memory, loader; `lvram_fpga.sv`: the memories of the core as block RAM and LUT RAM |
 | `fpga/xcku5p/` | everything of this board: top level, DDR4 controller, pins, timing, bitstream |
 | `fpga/boot/` | boot program and self test |
-| `fpga/sim/tb_soc.sv` | test of the system |
+| `fpga/sim/` | `tb_soc.sv`: test of the system; `debug.S`: the program for its breakpoints and single steps |
 | `fpga/run.tcl`, `load.ps1` | loaders for JTAG and UART |
 
 Another board needs a folder like `xcku5p/` and `BOARD=`.
@@ -141,9 +141,16 @@ Another board needs a folder like `xcku5p/` and `BOARD=`.
 ## What is tested
 
 `make sim`, for 1, 2 and 4 issues: the boot program; IDCODE, halt, registers, memory access and reset over the debug port; loading over the UART;
-loading over the JTAG of the FPGA while another program runs; 12 resets in the middle of memory transfers; the self test with time, all
+loading over the JTAG of the FPGA while another program runs; breakpoints and single steps over the debug port;
+12 resets in the middle of memory transfers; the self test with time, all
 interrupts, floating point, atomic instructions and memory. The simulation has a model in place of the DDR4 and its controller, and starts at
 the AXI side of the JTAG to AXI Master.
+
+For the breakpoints and steps a debugger controls the small program `fpga/sim/debug.S`: a breakpoint in a loop, hit in two turns, with a step over
+it in between; one at an instruction of 16 bits; and 22 single steps through memory, atomic, multiply, divide and floating-point instructions,
+branches, a call, `ecall` with its handler, `fence.i` and `wfi`, at first with an interrupt pending, which must wait. After every stop the address and
+the reason of the halt are compared, and registers at the important places. These are software breakpoints: the debugger writes `ebreak`
+into the program, as GDB does by default. The core has no hardware breakpoints and no watchpoints.
 
 Two properties of the simulator (Vivado 2024.1) need changed copies of the sources, which `flow.tcl` makes: registers without a reset
 start with X instead of the 0 of an FPGA, and `WIDTH'(x)` in an `assign` statement does not cut off the upper bits when `WIDTH` is a name.

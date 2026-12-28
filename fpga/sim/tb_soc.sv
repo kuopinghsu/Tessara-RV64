@@ -1,11 +1,12 @@
 // ============================================================================
-// Test of lv_soc without a board: the boot program runs, a debugger halts the core over JTAG, reads registers and memory and
-// resets the system, and a program is loaded and started, over the UART and with lv_soc_load.  Runs in the simulator of Vivado
-// (make sim).
+// Test of lv_soc without a board: the boot program runs, a debugger halts the core over JTAG, reads registers and memory, sets
+// breakpoints, steps through a program and resets the system, and a program is loaded and started, over the UART and with
+// lv_soc_load.  Runs in the simulator of Vivado (make sim).
 //
 // The DDR4 with its controller is a simple AXI memory that answers after LAT cycles and stops now and then.
 // +prog=file: bytes of the program for DDR4 as hexadecimal numbers, +bytes=n of them
-// +part=n: 1 debugger, 2 UART, 3 and 4 resets, 5 loader; they do not depend on each other and can run at the same time
+// +part=n: 1 debugger, 2 UART, 3 and 4 resets, 5 loader, 6 breakpoints and single steps with sim/debug.S; they do not depend
+// on each other and can run at the same time
 // ============================================================================
 `timescale 1ns / 1ps
 module tb_soc;
@@ -95,6 +96,8 @@ module tb_soc;
     rsp.wready  <= wq.size() != 0;
   end
 
+  logic [7:0] prog[0:262143];  // the program
+
   // ------------------------------------------------------------ UART
   string line = "", text = "";
   initial
@@ -143,14 +146,16 @@ module tb_soc;
     text = "";
   endtask
 
-  // ------------------------------------------------------------ JTAG, TCK with a twentieth of clk
+  // ------------------------------------------------------------ JTAG, TCK with a twentieth of clk; the shortest phase of TCK is
+  // a little more than 4 clk
+  int th = 10;
   task automatic jclk(input logic m, input logic d, output logic q);
     tms = m;
     tdi = d;
-    repeat (10) @(posedge clk);
+    repeat (th) @(posedge clk);
     q   = tdo;
     tck = 1;
-    repeat (10) @(posedge clk);
+    repeat (th) @(posedge clk);
     tck = 0;
   endtask
   task automatic scan(input logic ir, input logic [40:0] d, input int n, output logic [40:0] q);
@@ -191,6 +196,78 @@ module tb_soc;
     end
     if (!x[9]) $fatal(1, "JTAG: the core does not halt, dmstatus %h", x);
   endtask
+
+  // ---- the same with scans that overlap: each one brings the result of the one before
+  task automatic dm(input logic [1:0] op, input logic [6:0] a, input logic [31:0] d, output logic [31:0] q);
+    logic [40:0] r;
+    scan(0, {a, d, op}, 41, r);
+    if (r[1:0] != 0) $fatal(1, "JTAG: status %0d of an access to the debug module", r[1:0]);
+    q = r[33:2];
+  endtask
+  // a register of the core: number of a CSR, 0x1000 + x
+  task automatic reg_rd(input logic [15:0] n, output logic [63:0] v);
+    logic [31:0] x;
+    dm(2, 7'h17, {16'h0032, n}, x);
+    dm(1, 7'h16, 0, x);
+    dm(1, 7'h04, 0, x);
+    if (x[12] || x[10:8] != 0) $fatal(1, "JTAG: read of register %h: abstractcs %h", n, x);
+    dm(1, 7'h05, 0, x);
+    v[31:0] = x;
+    dm(0, 0, 0, x);
+    v[63:32] = x;
+  endtask
+  task automatic reg_wr(input logic [15:0] n, input logic [63:0] v, input logic pb = 0);  // pb: then the program buffer
+    logic [31:0] x;
+    dm(2, 7'h04, v[31:0], x);
+    dm(2, 7'h05, v[63:32], x);
+    dm(2, 7'h17, {13'h0006, pb, 2'b11, n}, x);
+    dm(1, 7'h16, 0, x);
+    dm(0, 0, 0, x);
+    if (x[12] || x[10:8] != 0) $fatal(1, "JTAG: write of register %h: abstractcs %h", n, x);
+  endtask
+  task automatic expect_reg(input string s, input logic [15:0] n, input logic [63:0] want);
+    logic [63:0] v;
+    reg_rd(n, v);
+    if (v != want) $fatal(1, "JTAG: %s is %h instead of %h", s, v, want);
+  endtask
+  // let the core run until it halts again: at which address, and why (1 ebreak, 3 request, 4 single step)
+  localparam logic [15:0] DCSR = 16'h07b0, DPC = 16'h07b1;
+  task automatic run_to(input string s, input logic [63:0] pc, input int cause);
+    logic [31:0] x;
+    logic [63:0] v;
+    dm(2, 7'h10, 32'h4000_0001, x);
+    dm(1, 7'h11, 0, x);
+    for (int i = 0; i < 20; i++) begin
+      dm(1, 7'h11, 0, x);
+      if (x[17] && x[9]) break;
+    end
+    if (!x[17] || !x[9]) $fatal(1, "JTAG: %s: the core does not halt, dmstatus %h", s, x);
+    expect_reg({"dpc at ", s}, DPC, pc);
+    reg_rd(DCSR, v);
+    if (v[8:6] != 3'(cause)) $fatal(1, "JTAG: %s: halted with cause %0d instead of %0d", s, v[8:6], cause);
+  endtask
+  // memory: x8 has the address, x9 the data; fence.i makes the core fetch a changed instruction
+  task automatic poke(input logic [63:0] a, input logic [63:0] d, input logic [31:0] store);
+    logic [31:0] x;
+    dm(2, 7'h20, store, x);
+    dm(2, 7'h21, 32'h0000_100f, x);
+    dm(2, 7'h22, 32'h0010_0073, x);
+    reg_wr(16'h1009, d);
+    reg_wr(16'h1008, a, 1);
+  endtask
+  localparam logic [31:0] SH = 32'h0094_1023, SW = 32'h0094_2023;  // sh x9, 0(x8)   sw x9, 0(x8)
+  // a breakpoint is a c.ebreak in the first half of an instruction, as from GDB and OpenOCD
+  task automatic set_bp(input logic [63:0] a);
+    poke(a, 64'h9002, SH);
+  endtask
+  task automatic clear_bp(input logic [63:0] a);
+    poke(a, {48'd0, prog[a[17:0]+1], prog[a[17:0]]}, SH);
+  endtask
+  function automatic logic [63:0] prog_d(input int i);
+    logic [63:0] d;
+    for (int j = 0; j < 8; j++) d[j*8+:8] = prog[i+j];
+    return d;
+  endfunction
 
   // ------------------------------------------------------------ the port of the JTAG to AXI bridge
   task automatic ld_write(input logic [31:0] a, input logic [63:0] d[$], input logic [1:0] resp);
@@ -243,7 +320,6 @@ module tb_soc;
   endtask
 
   // ------------------------------------------------------------ test
-  logic [7:0] prog[0:262143];
   string file;
   int bytes, part;
   logic [40:0] q;
@@ -300,7 +376,7 @@ module tb_soc;
     // Contents of the memory from before the start, the check of the boot program does not change them.  Later the memory cannot
     // be changed here, the core may have it in its cache.  Only the beginning comes over the UART, the rest would take long.
     if (part == 2) preload(256);
-    if (part == 5) preload(0);
+    if (part >= 5) preload(0);
     for (int i = 0; i < 8; i++) mem[26'h100_0000+i] = '1;
     repeat (20) @(posedge clk);
     por_n = 1;
@@ -336,6 +412,78 @@ module tb_soc;
       dmi_wr(7'h10, 32'h0000_0001);
       expect_text("1024 MiB ok", 60000);
       expect_text("waiting for a program", 20000);
+    end
+
+    // ---- a debugger with breakpoints and single steps in a program of its own, sim/debug.S
+    if (part == 6) begin
+      logic [63:0] loop, seq, after, trap, pc;
+      loop  = prog_d(8);
+      seq   = prog_d(16);
+      after = prog_d(24);
+      trap  = prog_d(32);
+      n     = int'(prog_d(40));
+      th    = 6;
+      dmi_wr(7'h10, 32'h0000_0001);
+      halt();
+      reg_rd(DCSR, pc);
+      if (pc[8:6] != 3) $fatal(1, "JTAG: halted with cause %0d instead of 3", pc[8:6]);
+      reg_wr(DPC, 64'h8000_0000);
+      reg_wr(DCSR, 64'h0000_8003);  // ebreak in machine mode halts; machine mode
+
+      // in a loop: stop, step over the breakpoint, stop again in the next turn
+      set_bp(loop);
+      run_to("the breakpoint", loop, 1);
+      expect_reg("a0", 16'h100a, 0);
+      expect_reg("a1", 16'h100b, 4);
+      clear_bp(loop);
+      reg_wr(DCSR, 64'h0000_8007);  // with single step
+      run_to("the step from the breakpoint", loop + 4, 4);
+      expect_reg("a0", 16'h100a, 3);
+      reg_wr(DCSR, 64'h0000_8003);
+      set_bp(loop);
+      run_to("the breakpoint, second turn", loop, 1);
+      expect_reg("a0", 16'h100a, 3);
+      expect_reg("a1", 16'h100b, 3);
+      // without it the loop runs to its end
+      clear_bp(loop);
+      set_bp(seq);
+      run_to("the breakpoint behind the loop", seq, 1);
+      expect_reg("a0", 16'h100a, 12);
+      expect_reg("a1", 16'h100b, 0);
+      expect_reg("mcause", 16'h0342, 0);  // a breakpoint is no exception for the program
+      clear_bp(seq);
+      $display("[%0d] JTAG: breakpoints ok", cyc);
+
+      // instruction for instruction, at first with an interrupt pending
+      poke(64'h0200_0000, 1, SW);
+      expect_reg("mip", 16'h0344, 8);
+      reg_wr(DCSR, 64'h0000_8007);
+      for (int i = 0; i < n; i++) begin
+        if (i == 4) poke(64'h0200_0000, 0, SW);
+        pc = prog_d(48 + 8 * i);
+        run_to($sformatf("step %0d", i + 1), pc, 4);
+        if (pc == trap) expect_reg("mcause", 16'h0342, 11);
+      end
+      expect_reg("t2", 16'h1007, 7);
+      expect_reg("t3", 16'h101c, 56);
+      expect_reg("t4", 16'h101d, 8);
+      expect_reg("t5", 16'h101e, 113);
+      $display("[%0d] JTAG: %0d single steps ok", cyc, n);
+
+      // at an instruction of 16 bits; then the program runs to its end
+      reg_wr(DCSR, 64'h0000_8003);
+      set_bp(after + 2);
+      run_to("the breakpoint at 16 bits", after + 2, 1);
+      clear_bp(after + 2);
+      reg_wr(16'h100c, 41);
+      reg_wr(DCSR, 64'h0000_8007);
+      run_to("the step of 16 bits", after + 4, 4);
+      expect_reg("a2", 16'h100c, 42);
+      reg_wr(DCSR, 64'h0000_8003);
+      dm(2, 7'h10, 32'h4000_0001, lo);
+      for (int i = 0; i < 2000 && !off; i++) @(posedge clk);
+      if (!off || fail) $fatal(1, "JTAG: the program does not end after the last breakpoint");
+      $display("[%0d] JTAG: the program has ended", cyc);
     end
 
     // ---- a program over the UART, every command as soon as the answer to the one before is there
