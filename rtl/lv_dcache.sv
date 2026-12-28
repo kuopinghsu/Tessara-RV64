@@ -477,8 +477,8 @@ module lv_dcache
           else $error("line in the cache and in a miss register");
         for (int e = 0; e < WB_N; e++)
         if (m3_v[c])
-          a_wm :
-          assert (wmh[c][e] == ({2{wv[e] && wadr[e] == m3_pa[c][PAW-1:4]}} & {m3_pa[c][3], ~m3_pa[c][3]}))
+          a_wm :  // an entry that a bus error has just emptied may match: it has no bytes
+          assert (wmh[c][e] == ({2{wv[e] && wadr[e] == m3_pa[c][PAW-1:4]}} & {m3_pa[c][3], ~m3_pa[c][3]}) || wmsk[e] == '0)
           else $error("early look at the write buffer");
       end
 `endif
@@ -721,7 +721,9 @@ module lv_dcache
     // and a store marks its line dirty one cycle after it was scheduled
     pwait = ((i0.fill | i1.fill | i2.fill | i3.fill | uv[0]) & (pset == fset)) | i0.w_v;
     pkeep = pown[pway];
-    evict_now = (fst == FE_PICK) & ~perr & ~pwait & ~pkeep & (~pdirty | ev_free);
+    // cb_busy: the line may have been written back by cbo.clean, which keeps it, and a store has changed it since.  The bus does not
+    // keep the order of two writes with different IDs, so the first one has to end before a dirty line goes.
+    evict_now = (fst == FE_PICK) & ~perr & ~pwait & ~pkeep & (~pdirty | (ev_free & ~cb_busy));
     evict_go = evict_now & pdirty;
     evict_set = pset;
     evict_way = pway;
@@ -1106,12 +1108,16 @@ module lv_dcache
     end
   end
 `ifndef SYNTHESIS
-  always_ff @(posedge clk)
+  logic [WB_N-1:0] wbad;  // after a bus error: the entry has waited for a line that has not come, and wown is wrong until it is probed again
+  always_ff @(posedge clk) begin
+    for (int e = 0; e < WB_N; e++)
+    if (wst[e] == W_WAITM && !ms_v[wmid[e]]) wbad[e] <= merr[wmid[e]];
     if (rst_n && evict_now)
       for (int e = 0; e < WB_N; e++)
-        a_own :
-        assert (!(wown[e] && wset[e] == evict_set && wptg[e] == ptg[evict_way][evict_set]))
-        else $error("a line leaves the cache before the store that has waited for it");
+      a_own :
+      assert (!(wown[e] && !wbad[e] && wset[e] == evict_set && wptg[e] == ptg[evict_way][evict_set]))
+      else $error("a line leaves the cache before the store that has waited for it");
+  end
 `endif
   always_ff @(posedge clk)
     if (enq_v && enq_rdy) begin
@@ -1175,4 +1181,11 @@ module lv_dcache
     end
   end
   always_ff @(posedge clk) if (i3.ev) ev_dat[i3.eb][i3.beat] <= dq[0][i3.way];
+`ifndef SYNTHESIS
+  always_ff @(posedge clk)
+    if (rst_n && (&(ev_v & ev_tok)))
+      a_ev2 :
+      assert (ev_line[0] != ev_line[1])
+      else $error("a line is written back before its last write has ended");
+`endif
 endmodule
