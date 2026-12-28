@@ -26,8 +26,8 @@ The default core with 4 issues, simulated with 60 cycles from a read request to 
 
 | Program | Instructions per cycle | Note |
 |---------|------------------------|------|
-| CoreMark, `-O2` | 1.76 | 5.89 CoreMark/MHz |
-| CoreMark, tuned `-O3` | 1.73 | 6.16 CoreMark/MHz, flags in `sw/coremark.mk` |
+| CoreMark, `-O2` | 2.49 | 8.37 CoreMark/MHz |
+| CoreMark, tuned `-O3` | 2.44 | 8.66 CoreMark/MHz, flags in `sw/coremark.mk` |
 | Dhrystone | 2.56 | 5.05 DMIPS/MHz, see below |
 | rsort, multiply, vvadd | 1.94, 3.44, 3.77 | |
 | mm (double-precision matrix multiply) | 1.55 | 1.82 flops per cycle |
@@ -39,8 +39,8 @@ correct. It is not an official score: the rules ask for a run of at least 10 sec
 would take hours in simulation. 10 iterations, as in [docs/benchmarks.md](docs/benchmarks.md), give up
 to 2 % less, because the branch predictor is still learning.
 
-The small programs start with zeros in all memories, as in [docs/benchmarks.md](docs/benchmarks.md). `make bench` starts the branch predictor with random
-contents instead, which changes the shortest ones by up to 10 %.
+All memories start with zeros here, as in [docs/benchmarks.md](docs/benchmarks.md). `make coremark` and `make bench` start the branch predictor with random
+contents instead. That changes CoreMark by less than 0.5 % (8.34 and 8.63) and the shortest programs by up to 10 %.
 
 Dhrystone uses the `strcmp` and `strcpy` in `sw/bench/rt.c`, which are written with the
 Zbb instruction `orc.b`. Do not compare the number with results from a plain C library.
