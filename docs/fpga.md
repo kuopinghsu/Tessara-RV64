@@ -21,19 +21,21 @@ core, `BTB= SQ= SB= ROB= OOO=` as for the simulator in the main Makefile, `VIVAD
 
 After placement and routing, for 100 MHz (Vivado 2024.1, speed grade -1):
 
-| | 1 issue | 2 issues | XCKU5P has |
-|---|--:|--:|--:|
-| LUTs | 83,684 (39 %) | 145,190 (67 %) | 216,960 |
-| of these the core with its memories | 66,503 | 127,969 | |
-| of these the DDR4 controller | 8,170 | 8,187 | |
-| Registers | 67,034 (15 %) | 86,355 (20 %) | 433,920 |
-| Block RAMs (36 Kb) | 78 | 86 | 480 |
-| DSP slices | 30 | 30 | 1,824 |
-| Slack of the core clock, 10 ns | 1.651 ns | 1.127 ns | |
-| Slack of all clocks: setup, hold | 0.418, 0.010 ns | 0.226, 0.010 ns | |
-| Power, estimate of Vivado | 1.8 W | 2.0 W | |
+| | 1 issue | 2 issues | 4 issues, smaller sizes | XCKU5P has |
+|---|--:|--:|--:|--:|
+| LUTs | 83,566 (39 %) | 144,385 (67 %) | 179,377 (83 %) | 216,960 |
+| of these the core with its memories | 66,379 | 127,174 | 168,144 | |
+| of these the DDR4 controller | 8,185 | 8,177 | 7,993 | |
+| CLBs, also those in part | 17,148 (63 %) | 25,415 (94 %) | 26,813 (99 %) | 27,120 |
+| Registers | 67,198 (15 %) | 86,406 (20 %) | 82,980 (19 %) | 433,920 |
+| Block RAMs (36 Kb) | 78 | 86 | 101.5 | 480 |
+| DSP slices | 30 | 30 | 30 | 1,824 |
+| Slack of the core clock, 10 ns | 1.971 ns | 1.223 ns | 1.077 ns | |
+| Slack of all clocks: setup, hold | 0.484, 0.010 ns | 0.294, 0.010 ns | 0.349, 0.011 ns | |
+| Power, estimate of Vivado | 1.7 W | 1.9 W | 2.1 W | |
 
-The clock with the least slack is the 300 MHz of the DDR4 controller. A build takes 25 to 40 minutes and up to 15 GB of memory.
+The clock with the least slack is the 300 MHz of the DDR4 controller. A build takes about 35 minutes, with 4 issues an hour, and up to 15 GB
+of memory. Now and then Vivado cannot read one of its own files while it generates the DDR4 PHY; `make bit` then repeats this step.
 
 ### 4 issues
 
