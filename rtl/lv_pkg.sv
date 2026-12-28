@@ -147,7 +147,7 @@ package lv_pkg;
 `ifndef LV_NLP
   `define LV_NLP by_w(1, 2, 2)
 `endif
-  localparam int unsigned NLP     = `LV_NLP;     // load ports, 1 or 2; page walks and replays use port 0
+  localparam int unsigned NLP = `LV_NLP;  // load ports, 1 or 2; page walks and replays use port 0
   // 1: store addresses have a port of their own, so that a store starts beside the loads.  0: they use port 0 as well.
   // Not with in-order issue, which starts at most DW instructions in a cycle.
 `ifndef LV_NSP

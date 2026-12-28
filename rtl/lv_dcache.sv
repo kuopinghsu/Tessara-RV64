@@ -152,11 +152,11 @@ module lv_dcache
     W_WAITM,
     W_FULL
   } wb_e;
-  wb_e            wst [0:WB_N-1];
+  wb_e wst[0:WB_N-1];
   logic [PAW-1:4] wadr[0:WB_N-1];  // see mline
-  logic [   15:0] wmsk[0:WB_N-1];
-  logic [  127:0] wdat[0:WB_N-1];
-  logic [ WW-1:0] wway[0:WB_N-1];
+  logic [15:0] wmsk[0:WB_N-1];
+  logic [127:0] wdat[0:WB_N-1];
+  logic [WW-1:0] wway[0:WB_N-1];
   logic [MSW-1:0] wmid[0:WB_N-1];
   logic [WB_N-1:0] wown;  // the line has come for this store and must not leave before the store is written
   logic wkeep;  // the fill engine has met such a line and waits
@@ -766,10 +766,10 @@ module lv_dcache
         else if (evict_now) begin
           fst   <= pdirty ? FE_EV : FE_FILL;
           wkeep <= 1'b0;
-          fcnt <= '0;
-          fset <= pset;
-          fway <= pway;
-          feb  <= ev_sel;
+          fcnt  <= '0;
+          fset  <= pset;
+          fway  <= pway;
+          feb   <= ev_sel;
         end else if (pkeep) begin  // no store is written during FE_PICK: leave, and try again
           fst   <= FE_IDLE;
           wkeep <= 1'b1;
@@ -1032,7 +1032,8 @@ module lv_dcache
         wjl <= 1'b0;
       end else begin
         wjv <= enq_v & i1.w_v & em[i1.w_e];
-        for (int b = 0; b < 16; b++) wjm[b] <= enq_v & i1.w_v & em[i1.w_e] & (enq_pa[3] == b[3]) & enq_mask[b[2:0]];
+        for (int b = 0; b < 16; b++)
+        wjm[b] <= enq_v & i1.w_v & em[i1.w_e] & (enq_pa[3] == b[3]) & enq_mask[b[2:0]];
         wjl <= evict_now & i1.w_v & (wset[i1.w_e] == evict_set) & (wway[i1.w_e] == evict_way);
       end
   end else begin : g_wait
@@ -1085,7 +1086,8 @@ module lv_dcache
       end
       if (i2.w_v) begin
         if (!wjb) wst[i2.w_e] <= W_IDLE;
-        else if (wjl || (evict_now && wset[i2.w_e] == evict_set && wway[i2.w_e] == evict_way)) wst[i2.w_e] <= W_VALID;
+        else if (wjl || (evict_now && wset[i2.w_e] == evict_set && wway[i2.w_e] == evict_way))
+          wst[i2.w_e] <= W_VALID;
         else wst[i2.w_e] <= W_HIT;
         wmsk[i2.w_e] <= wjm;  // and the bytes of this cycle, see below
       end
