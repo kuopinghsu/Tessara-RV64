@@ -1,8 +1,9 @@
 # Stores that meet an entry of the store buffer while it is being written into the D-cache: they join it, and the entry is
 # written once more.  Two blocks of 16 bytes take turns, so that each store lets the entry of the other block go.  The distance
 # between the stores changes from group to group, so they arrive in every step of the write.
-# In the second part a load needs the way of this line and throws it out at any moment of such a write.  In the third one
-# cbo.flush does that, right after the stores.  All bytes are read back every time, by loads of another size as well.
+# In the second part a load needs the way of this line and throws it out, some time before or after such writes (join_evict.S does it in
+# the middle of them).  In the third one cbo.flush comes right after the stores: it has to wait until the entries have been written, also
+# for the second time.  All bytes are read back every time, by loads of another size as well.
   .option norelax
   .option norvc
   .globl _start

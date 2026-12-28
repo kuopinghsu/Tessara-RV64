@@ -149,7 +149,8 @@ package lv_pkg;
 `endif
   localparam int unsigned NLP = `LV_NLP;  // load ports, 1 or 2; page walks and replays use port 0
   // 1: store addresses have a port of their own, so that a store starts beside the loads.  0: they use port 0 as well.
-  // Not with in-order issue, which starts at most DW instructions in a cycle.
+  // Not with in-order issue, which starts at most DW instructions in a cycle.  With the port a store can also join an entry of the
+  // store buffer that is just being written (WJOIN in lv_dcache.sv).
 `ifndef LV_NSP
   `define LV_NSP by_w(0, 0, 1)
 `endif

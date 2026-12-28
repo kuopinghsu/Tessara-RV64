@@ -17,9 +17,9 @@ DIR_OWN  := $(BUILD)/tests/bus_err.elf $(BUILD)/tests/superpage.elf $(BUILD)/tes
 $(BUILD)/tests/svpbmt_own.elf: sw/tests/svpbmt.S sw/stress/link.ld
 	@mkdir -p $(@D)
 	@$(CROSS)gcc -march=rv64gc_zba_zbb_zicsr_zifencei -mabi=lp64d -nostdlib -static -DOWN -Tsw/stress/link.ld $< -o $@
-# lines that share a way of the D-cache, and stores that meet an entry just being written: what happens depends on the time that the memory needs
+# lines that share a way of the D-cache, stores that meet an entry just being written, and both at once: what happens depends on the time that the memory needs
 SAME_LAT := 1 5 10 15 20 25 40
-SAME_BIN := $(BUILD)/tests/same_way.elf $(BUILD)/tests/store_join.elf
+SAME_BIN := $(BUILD)/tests/same_way.elf $(BUILD)/tests/store_join.elf $(BUILD)/tests/join_evict.elf
 directed: $(SIM) $(DIR_BIN) $(DIR_OWN) $(BUILD)/tests/bus_retry.elf $(SAME_BIN)
 	@python3 sim/run_tests.py $(SIM) $(BUILD)/tests/results "--cosim" $(DIR_BIN)
 	@for l in $(SAME_LAT); do python3 sim/run_tests.py $(SIM) $(BUILD)/tests/results_lat$$l "--cosim --lat $$l" $(SAME_BIN) || exit 1; done

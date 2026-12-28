@@ -166,8 +166,8 @@ made are in [docs/benchmarks.md](docs/benchmarks.md).
 ## Verification
 
 **The results in this table are from the version before Zicboz, Svpbmt, Svnapot, Zfa and Sscofpmf were added, and before the port for store addresses of the core with 4 issues.**
-The complete run of the present version is not finished yet. It has more tests than the table says: `cboz.S`, `svnapot.S`, `svpbmt.S`, `hpm.S`, `zkt.S`, `eight.S` and `mem3.S` in
-`sw/tests`, random programs with all sizes and types of pages, and `linux/hwtest.c` in the Linux self test.
+The complete run of the present version is not finished yet. It has more tests than the table says: `cboz.S`, `svnapot.S`, `svpbmt.S`, `hpm.S`, `zkt.S`, `eight.S`, `mem3.S`,
+`store_join.S` and `join_evict.S` in `sw/tests`, random programs with all sizes and types of pages, and `linux/hwtest.c` in the Linux self test.
 
 | Check | Command | Result |
 |-------|---------|--------|
