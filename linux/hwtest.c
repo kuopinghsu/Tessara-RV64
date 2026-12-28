@@ -23,10 +23,10 @@ static int counter(uint32_t type, uint64_t config, uint64_t period) {
 }
 static uint64_t value(int fd) { uint64_t v = 0; return read(fd, &v, 8) == 8 ? v : ~0ull; }
 
-/* 6 instructions, one of them a load and one a branch, in each pass */
+/* 6 instructions, among them a load, a store and a branch, in each pass */
 static __attribute__((noinline)) uint64_t loop(uint64_t *p, long n) {
   uint64_t s = 0, t;
-  asm volatile("1: ld %1, 0(%2)\n add %0, %0, %1\n addi %3, %3, -1\n nop\n nop\n bnez %3, 1b" : "+r"(s), "=&r"(t), "+r"(p), "+r"(n));
+  asm volatile("1: ld %1, 0(%2)\n add %0, %0, %1\n addi %3, %3, -1\n sd %1, 8(%2)\n nop\n bnez %3, 1b" : "+&r"(s), "=&r"(t), "+&r"(p), "+&r"(n) :: "memory");
   return s;
 }
 /* one load in every page of 4 KiB, again and again */
@@ -65,7 +65,7 @@ int main(void) {
   for (int i = 0; i < 192; i++) z &= line[i] == (i / 64 == 1 ? 0 : 0x5a);
   check("cbo.zero", z);
   double a, b = -2.5, c = 4294967301.7; long w;
-  asm volatile("fli.d %0, 0.625\n fround.d %1, %1, rne\n fcvtmod.w.d %2, %3, rtz" : "=f"(a), "+f"(b), "=r"(w) : "f"(c));
+  asm volatile("fli.d %0, 0.625\n fround.d %1, %1, rne\n fcvtmod.w.d %2, %3, rtz" : "=&f"(a), "+&f"(b), "=r"(w) : "f"(c));
   check("Zfa", a == 0.625 && b == -2.0 && w == 5);
   check("misaligned loads and stores", misaligned());
 
@@ -87,19 +87,23 @@ int main(void) {
   }
   printf("hwtest: 5120 loads in 1 MiB: %lu page walks with pages of 64 KiB, %lu with 4 KiB\n", walks[0], walks[1]);
 
-  /* event counters */
+  /* event counters.  With a filter for the mode, cycles and instructions need one of the counters for events, too, and there may be only four
+     of these: three events at a time */
   static uint64_t x[8] = {1};
   static const struct { const char *name; uint32_t type; uint64_t config; } ev[] = {
       {"cycles", PERF_TYPE_HARDWARE, PERF_COUNT_HW_CPU_CYCLES}, {"instructions", PERF_TYPE_HARDWARE, PERF_COUNT_HW_INSTRUCTIONS},
       {"branches", PERF_TYPE_HARDWARE, PERF_COUNT_HW_BRANCH_INSTRUCTIONS}, {"branch misses", PERF_TYPE_HARDWARE, PERF_COUNT_HW_BRANCH_MISSES},
       {"loads", PERF_TYPE_HW_CACHE, PERF_COUNT_HW_CACHE_L1D}, {"stores (raw event 9)", PERF_TYPE_RAW, 9}};
-  int f[6]; uint64_t v[6];
-  for (int i = 0; i < 6; i++) f[i] = counter(ev[i].type, ev[i].config, 0);
-  for (int i = 0; i < 6; i++) ioctl(f[i], PERF_EVENT_IOC_ENABLE, 0);
-  uint64_t s = loop(x, 100000);
-  for (int i = 0; i < 6; i++) ioctl(f[i], PERF_EVENT_IOC_DISABLE, 0);
-  for (int i = 0; i < 6; i++) { v[i] = value(f[i]); printf("hwtest: %lu %s\n", v[i], ev[i].name); }
-  check("counters", s == 100000 && v[0] != ~0ull && v[0] > 100000 && v[1] >= 600000 && v[1] < 620000 && v[2] >= 100000 && v[4] >= 100000 && v[4] < 110000);
+  int f[6]; uint64_t v[6], s = 0;
+  for (int k = 0; k < 6; k += 3) {
+    for (int i = k; i < k + 3; i++) f[i] = counter(ev[i].type, ev[i].config, 0);
+    for (int i = k; i < k + 3; i++) ioctl(f[i], PERF_EVENT_IOC_ENABLE, 0);
+    s += loop(x, 100000);
+    for (int i = k; i < k + 3; i++) ioctl(f[i], PERF_EVENT_IOC_DISABLE, 0);
+    for (int i = k; i < k + 3; i++) { v[i] = value(f[i]); close(f[i]); printf("hwtest: %lu %s\n", v[i], ev[i].name); }
+  }
+  check("counters", s == 200000 && v[0] != ~0ull && v[0] > 100000 && v[1] >= 600000 && v[1] < 620000 && v[2] >= 100000 && v[2] < 120000
+        && v[3] < 10000 && v[4] >= 100000 && v[4] < 110000 && v[5] >= 100000 && v[5] < 110000);
 
   /* samples: the kernel writes one for every overflow */
   int g = counter(PERF_TYPE_HARDWARE, PERF_COUNT_HW_INSTRUCTIONS, 50000);
