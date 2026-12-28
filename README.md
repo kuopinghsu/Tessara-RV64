@@ -105,7 +105,7 @@ Estimated from the table above, at the same voltage:
 | Linux, or programs that mostly wait for memory and branches | **2 issues** | 4 issues are only 13 % faster in the Linux test, for the same extra power and area as above |
 | The smallest die | **1 issue** | 23 % smaller than with 2 issues, for 45 % less CoreMark |
 | The lowest power at a fixed clock | **1 issue** | 28 % less than with 2 issues while it runs. If you can lower the clock instead, 2 issues are better |
-| An FPGA of the size of an XCKU5P | **2 issues** | The whole system takes 67 % of its LUTs at 100 MHz, with 1 issue 39 %. 4 issues with their normal sizes do not fit, see [docs/fpga.md](docs/fpga.md) |
+| An FPGA of the size of an XCKU5P | **2 issues** | The whole system takes 67 % of its LUTs at 100 MHz, with 1 issue 39 %. 4 issues fit only with smaller queues: 83 % of the LUTs and 18 % faster than 2 issues in seven small programs, but little room for anything else, see [docs/fpga.md](docs/fpga.md) |
 
 ### Changing single structures
 
