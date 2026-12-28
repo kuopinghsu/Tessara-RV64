@@ -47,6 +47,20 @@ proc mem_file {bin mem n} {
   close $f
   return $size
 }
+# For the simulator, see below: a check with WIDTH'(x) or with "and" as ordinary code at the clock edge instead of a concurrent assertion
+proc plain_checks {l} {
+  set at [regexp -all -inline -indices {\m\w+\s*:\s*(?://[^\n]*\n\s*)?assert property\s*\(@\(posedge clk\) disable iff \(!rst_n\)([^;]*);} $l]
+  foreach {body all} [lreverse $at] {
+    set t [string range $l {*}$body]
+    if {![regexp {(\m[A-Za-z_]\w*|\))'\(|\)\s*and\s*\(} $t] || [regexp {\|=>|##} $t]} continue
+    if {![regexp {^(.*)\)\s*(else\M.*)$} $t - cond msg]} { set msg ""; regexp {^(.*)\)\s*$} $t - cond }
+    if {![regsub {^\s*\((.*?)\|->(.*?)\)\s*and\s*\((.*?)\|->(.*)\)\s*$} $cond {(!(\1) || (\2)) \&\& (!(\3) || (\4))} cond]} {
+      regsub {^(.*?)\|->(.*)$} $cond {!(\1) || (\2)} cond
+    }
+    set l [string replace $l {*}$all "always @(posedge clk) if (rst_n) assert ($cond) $msg;"]
+  }
+  return $l
+}
 proc boot {{kb 1024}} {
   global here out
   file mkdir $out
@@ -87,13 +101,14 @@ switch $step {
     # The registers without a reset start with 0 in an FPGA, but with X in the simulator.  So it gets copies of the sources with
     # the type bit, which has no X, in place of logic.
     # And xsim 2024.1 does not cut off the upper bits of WIDTH'(x) in an assign statement if WIDTH is a name; it does in
-    # always_comb.  Synthesis is right in both.
+    # always_comb.  In a concurrent assertion it does not either, so such checks become ordinary code.  Synthesis is right.
+    # Concurrent assertions with "and" make it slower and slower: they become ordinary code, too.
     file mkdir rtl
     foreach x [concat [files $root/rtl] $root/rtl/lv_top.sv [files $here/rtl]] {
       set i [open $x]; set l [read $i]; close $i
       regsub -all {\mlogic\M} $l bit l
       regsub -all {\massign(\M[^;]*[\w)]'\([^;]*;)} $l {always_comb\1} l
-      set i [open rtl/[file tail $x] w]; puts -nonewline $i $l; close $i
+      set i [open rtl/[file tail $x] w]; puts -nonewline $i [plain_checks $l]; close $i
       puts $f rtl/[file tail $x]
     }
     puts $f $here/sim/tb_soc.sv

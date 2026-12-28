@@ -152,8 +152,9 @@ branches, a call, `ecall` with its handler, `fence.i` and `wfi`, at first with a
 the reason of the halt are compared, and registers at the important places. These are software breakpoints: the debugger writes `ebreak`
 into the program, as GDB does by default. The core has no hardware breakpoints and no watchpoints.
 
-Two properties of the simulator (Vivado 2024.1) need changed copies of the sources, which `flow.tcl` makes: registers without a reset
-start with X instead of the 0 of an FPGA, and `WIDTH'(x)` in an `assign` statement does not cut off the upper bits when `WIDTH` is a name.
-Synthesis does: the netlist of the double-precision multiply-add unit gave 20,000 correct results.
+Some properties of the simulator (Vivado 2024.1) need changed copies of the sources, which `flow.tcl` makes: registers without a reset
+start with X instead of the 0 of an FPGA, and `WIDTH'(x)` in an `assign` statement or an `assert property` does not cut off the upper bits when
+`WIDTH` is a name. Synthesis does: the netlist of the double-precision multiply-add unit gave 20,000 correct results. An `assert property`
+with `and` makes the simulation slower and slower. The checks with one of the two are therefore ordinary code in the copies.
 
 **Not tested on a board yet**: the DDR4, the JTAG to AXI Master with `make run`, the UART loader, and a debugger on J2.
