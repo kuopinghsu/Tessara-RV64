@@ -1,0 +1,9 @@
+lv_soc_pkg.sv
+lvram_fpga.sv
+lv_uart.sv
+lv_plic.sv
+lv_soc_bus.sv
+lv_soc_boot.sv
+lv_soc_io.sv
+lv_soc_load.sv
+lv_soc.sv

@@ -1,0 +1,425 @@
+// ============================================================================
+// Test of lv_soc without a board: the boot program runs, a debugger halts the core over JTAG, reads registers and memory and
+// resets the system, and a program is loaded and started, over the UART and with lv_soc_load.  Runs in the simulator of Vivado
+// (make sim).
+//
+// The DDR4 with its controller is a simple AXI memory that answers after LAT cycles and stops now and then.
+// +prog=file: bytes of the program for DDR4 as hexadecimal numbers, +bytes=n of them
+// +part=n: 1 debugger, 2 UART, 3 and 4 resets, 5 loader; they do not depend on each other and can run at the same time
+// ============================================================================
+`timescale 1ns / 1ps
+module tb_soc;
+  import lv_soc_pkg::*;
+  localparam int unsigned MHZ = `TB_MHZ;
+  localparam realtime T = 1000.0 / MHZ;
+  localparam int unsigned BIT = 16;  // cycles per bit: the baud rate generator runs with the full clock
+  localparam int unsigned LAT = 30;
+
+  logic clk = 0, por_n = 0;
+  always #(T / 2) clk = ~clk;
+  logic ddr_ready = 0, rxd = 1, txd, tck = 0, tms = 1, tdi = 0, trst_n = 1, tdo, tdo_oe, running, off, fail;
+  axi_req_t req;
+  axi_rsp_t rsp;
+  ld_req_t lq = '0;
+  ld_rsp_t ls;
+  lv_soc #(
+      .MHZ(MHZ),
+      .UART_BASE(MHZ * 1_000_000)
+  ) dut (
+      .clk, .por_n, .ddr_ready, .ddr_req(req), .ddr_rsp(rsp), .ld_req(lq), .ld_rsp(ls), .uart_rxd(rxd), .uart_txd(txd), .jtag_tck(tck), .jtag_tms(tms),
+      .jtag_tdi(tdi), .jtag_trst_n(trst_n), .jtag_tdo(tdo), .jtag_tdo_oe(tdo_oe), .running, .off, .fail);
+
+  // ------------------------------------------------------------ memory
+  logic [127:0] mem[logic [25:0]];
+  ax_t rq[$], wq[$];
+  longint due[$];
+  logic [3:0] bq[$];
+  longint cyc = 0;
+  int beat = 0, wbeat = 0, nrd = 0, nwr = 0;
+  function automatic logic [25:0] word(input ax_t x, input int b);
+    logic [39:0] n;
+    n = x.addr + 40'(16 * b);
+    if (x.burst == 2'b10) n = {x.addr[39:6], n[5:4], 4'd0};
+    return n[29:4];
+  endfunction
+  function automatic logic [127:0] peek(input logic [25:0] w);
+    return mem.exists(w) ? mem[w] : {4{32'hdeadbeef}};
+  endfunction
+  initial rsp = '0;
+  always @(posedge clk) begin
+    logic st;
+    st = $urandom_range(7) == 0;
+    cyc <= cyc + 1;
+    if (rsp.arready && req.arvalid) begin
+      rq.push_back(req.ar);
+      due.push_back(cyc + LAT);
+      nrd++;
+    end
+    if (rsp.awready && req.awvalid) begin
+      wq.push_back(req.aw);
+      nwr++;
+    end
+    if (rsp.bvalid && req.bready) rsp.bvalid <= 1'b0;
+    if (rsp.wready && req.wvalid) begin
+      logic [127:0] d;
+      d = peek(word(wq[0], wbeat));
+      for (int i = 0; i < 16; i++) if (req.w.strb[i]) d[i*8+:8] = req.w.data[i*8+:8];
+      mem[word(wq[0], wbeat)] = d;
+      wbeat++;
+      if (req.w.last != (wbeat == wq[0].len + 1)) $fatal(1, "wlast does not match awlen");
+      if (req.w.last) begin
+        bq.push_back(wq[0].id);
+        void'(wq.pop_front());
+        wbeat = 0;
+      end
+    end
+    if ((!rsp.bvalid || req.bready) && bq.size() != 0) begin
+      rsp.bvalid <= 1'b1;
+      rsp.b      <= '{id: bq.pop_front(), resp: 2'b00};
+    end
+    if (rsp.rvalid && req.rready) begin
+      rsp.rvalid <= 1'b0;
+      beat++;
+      if (rsp.r.last) begin
+        void'(rq.pop_front());
+        void'(due.pop_front());
+        beat = 0;
+      end
+    end
+    if ((!rsp.rvalid || req.rready) && rq.size() != 0 && due[0] <= cyc && !st) begin
+      rsp.rvalid <= 1'b1;
+      rsp.r      <= '{data: peek(word(rq[0], beat)), id: rq[0].id, resp: 2'b00, last: beat == rq[0].len};
+    end
+    rsp.arready <= rq.size() < 8 && !st;
+    rsp.awready <= wq.size() < 4 && !st;
+    rsp.wready  <= wq.size() != 0;
+  end
+
+  // ------------------------------------------------------------ UART
+  string line = "", text = "";
+  initial
+    forever begin
+      logic [7:0] c;
+      @(negedge txd);
+      repeat (BIT / 2) @(posedge clk);
+      if (!txd) begin
+        for (int i = 0; i < 8; i++) begin
+          repeat (BIT) @(posedge clk);
+          c[i] = txd;
+        end
+        repeat (BIT) @(posedge clk);
+        if (!txd) $fatal(1, "UART: no stop bit");
+        if (c == "\n") begin
+          $display("[%0d] %s", cyc, line);
+          text = {text, line, "\n"};
+          line = "";
+        end else if (c != 8'h0d) line = {line, string'(c)};
+      end
+    end
+  task automatic send(input logic [7:0] c);
+    rxd = 0;
+    repeat (BIT) @(posedge clk);
+    for (int i = 0; i < 8; i++) begin
+      rxd = c[i];
+      repeat (BIT) @(posedge clk);
+    end
+    rxd = 1;
+    repeat (BIT) @(posedge clk);
+  endtask
+  task automatic send_n(input logic [63:0] v, input int n);
+    for (int i = 0; i < n; i++) send(v[i*8+:8]);
+  endtask
+  function automatic bit has(input string s);
+    for (int i = 0; i + s.len() <= text.len(); i++) if (text.substr(i, i + s.len() - 1) == s) return 1;
+    return 0;
+  endfunction
+  task automatic expect_text(input string s, input int limit);
+    longint t;
+    t = cyc;
+    while (!has(s)) begin
+      repeat (100) @(posedge clk);
+      if (cyc - t > limit) $fatal(1, "no \"%s\" from the UART after %0d cycles; last line: %s", s, limit, line);
+    end
+    text = "";
+  endtask
+
+  // ------------------------------------------------------------ JTAG, TCK with a twentieth of clk
+  task automatic jclk(input logic m, input logic d, output logic q);
+    tms = m;
+    tdi = d;
+    repeat (10) @(posedge clk);
+    q   = tdo;
+    tck = 1;
+    repeat (10) @(posedge clk);
+    tck = 0;
+  endtask
+  task automatic scan(input logic ir, input logic [40:0] d, input int n, output logic [40:0] q);
+    logic x;
+    q = '0;
+    jclk(1, 0, x);
+    if (ir) jclk(1, 0, x);
+    jclk(0, 0, x);
+    jclk(0, 0, x);
+    for (int i = 0; i < n; i++) jclk(i == n - 1, d[i], q[i]);
+    jclk(1, 0, x);
+    jclk(0, 0, x);
+  endtask
+  task automatic dmi(input logic [1:0] op, input logic [6:0] a, input logic [31:0] d, output logic [31:0] q);
+    logic [40:0] r;
+    scan(0, {a, d, op}, 41, r);
+    repeat (40) @(posedge clk);
+    scan(0, '0, 41, r);
+    q = r[33:2];
+  endtask
+  task automatic dmi_wr(input logic [6:0] a, input logic [31:0] d);
+    logic [31:0] x;
+    dmi(2'd2, a, d, x);
+  endtask
+  task automatic abstract_cmd(input logic [31:0] c);
+    logic [31:0] x;
+    dmi_wr(7'h17, c);
+    repeat (400) @(posedge clk);
+    dmi(2'd1, 7'h16, 0, x);
+    if (x[12] || x[10:8] != 0) $fatal(1, "JTAG: abstract command %h: abstractcs %h", c, x);
+  endtask
+  task automatic halt();
+    logic [31:0] x;
+    dmi_wr(7'h10, 32'h8000_0001);
+    for (int i = 0; i < 20; i++) begin
+      dmi(2'd1, 7'h11, 0, x);
+      if (x[9]) break;
+    end
+    if (!x[9]) $fatal(1, "JTAG: the core does not halt, dmstatus %h", x);
+  endtask
+
+  // ------------------------------------------------------------ the port of the JTAG to AXI bridge
+  task automatic ld_write(input logic [31:0] a, input logic [63:0] d[$], input logic [1:0] resp);
+    lq.awvalid <= 1;
+    lq.awaddr  <= a;
+    lq.awlen   <= 8'(d.size() - 1);
+    do @(posedge clk); while (!ls.awready);
+    lq.awvalid <= 0;
+    foreach (d[i]) begin
+      if ($urandom_range(3) == 0) repeat (3) @(posedge clk);
+      lq.wvalid <= 1;
+      lq.wdata  <= d[i];
+      lq.wstrb  <= '1;
+      lq.wlast  <= i == d.size() - 1;
+      do @(posedge clk); while (!ls.wready);
+      lq.wvalid <= 0;
+    end
+    lq.bready <= 1;
+    do @(posedge clk); while (!ls.bvalid);
+    lq.bready <= 0;
+    if (ls.bresp != resp) $fatal(1, "loader: write to %h answered with %0d", a, ls.bresp);
+  endtask
+  task automatic ld_read(input logic [31:0] a, input int n, output logic [63:0] d[$]);
+    d = {};
+    lq.arvalid <= 1;
+    lq.araddr  <= a;
+    lq.arlen   <= 8'(n - 1);
+    do @(posedge clk); while (!ls.arready);
+    lq.arvalid <= 0;
+    lq.rready  <= 1;
+    while (d.size() < n) begin
+      @(posedge clk);
+      if (ls.rvalid) begin
+        d.push_back(ls.rdata);
+        if (ls.rlast != (d.size() == n)) $fatal(1, "loader: rlast");
+      end
+    end
+    lq.rready <= 0;
+  endtask
+  task automatic wait_end(input int limit);
+    longint t;
+    t = cyc;
+    while (!off) begin
+      @(posedge clk);
+      if (cyc - t > limit) $fatal(1, "the program does not end; last line: %s", line);
+    end
+    repeat (20) @(posedge clk);
+    if (fail) $fatal(1, "the program reports an error");
+    if (!has("self test passed")) $fatal(1, "the self test did not pass");
+  endtask
+
+  // ------------------------------------------------------------ test
+  logic [7:0] prog[0:262143];
+  string file;
+  int bytes, part;
+  logic [40:0] q;
+  logic [31:0] lo, hi;
+  logic x;
+  logic [15:0] s1, s2;
+  logic [63:0] v[$];
+  string con;
+  int n;
+  // the program into the memory without the help of the system, from byte i on
+  task automatic preload(input int i);
+    for (; i < bytes; i++) begin
+      logic [127:0] m;
+      m = peek(26'(i / 16));
+      m[i%16*8+:8] = prog[i];
+      mem[26'(i/16)] = m;
+    end
+  endtask
+  // the memory as the core sees it, with the debugger
+  task automatic core_mem(input logic [63:0] a, input logic [63:0] want);
+    dmi_wr(7'h10, 32'h0000_0001);
+    halt();
+    dmi_wr(7'h20, 32'h0004_3483);  // ld x9, 0(x8)
+    dmi_wr(7'h21, 32'h0010_0073);
+    dmi_wr(7'h04, a[31:0]);
+    dmi_wr(7'h05, a[63:32]);
+    abstract_cmd(32'h0037_1008);  // x8 = a, then the program buffer
+    abstract_cmd(32'h0032_1009);  // x9
+    dmi(2'd1, 7'h04, 0, lo);
+    dmi(2'd1, 7'h05, 0, hi);
+    if ({hi, lo} != want) $fatal(1, "JTAG: %h at %h instead of %h", {hi, lo}, a, want);
+  endtask
+  // the commands of the boot program
+  task automatic cmd(input string c, input logic [63:0] a, input logic [63:0] b, input int n);
+    send(c[0]);
+    send_n(a, 8);
+    send_n(b, n);
+  endtask
+  task automatic load(input int at, input int n);
+    s1 = 1;
+    s2 = 0;
+    cmd("L", 64'h8000_0000 + 64'(at), 64'(n), 4);
+    for (int i = at; i < at + n; i++) begin
+      send(prog[i]);
+      s1 += 16'(prog[i]);
+      s2 += s1;
+    end
+    expect_text($sformatf("K%h%h", s2, s1), 50000);
+  endtask
+
+  initial begin
+    if (!$value$plusargs("prog=%s", file) || !$value$plusargs("bytes=%d", bytes) || !$value$plusargs("part=%d", part)) $fatal(1, "+prog=, +bytes= or +part= is missing");
+    $readmemh(file, prog, 0, bytes - 1);
+    // Contents of the memory from before the start, the check of the boot program does not change them.  Later the memory cannot
+    // be changed here, the core may have it in its cache.  Only the beginning comes over the UART, the rest would take long.
+    if (part == 2) preload(256);
+    if (part == 5) preload(0);
+    for (int i = 0; i < 8; i++) mem[26'h100_0000+i] = '1;
+    repeat (20) @(posedge clk);
+    por_n = 1;
+    repeat (3000) @(posedge clk);
+    ddr_ready = 1;
+
+    // ---- the boot program
+    expect_text($sformatf("%0d-issue core, %0d MHz", lv_pkg::DW, MHZ), 60000);
+    expect_text("1024 MiB ok", 60000);
+    expect_text("waiting for a program", 20000);
+
+    // ---- the JTAG port: the instruction register keeps the access to the debug module from here on
+    for (int i = 0; i < 6; i++) jclk(1, 0, x);
+    jclk(0, 0, x);
+    scan(0, '0, 32, q);
+    if (q[31:0] != 32'h1646_4001) $fatal(1, "JTAG: IDCODE %h", q[31:0]);
+    scan(1, 41'h11, 5, q);
+
+    // ---- a debugger while the boot program waits
+    if (part == 1) begin
+      dmi_wr(7'h10, 32'h0000_0001);
+      halt();
+      abstract_cmd(32'h0032_07b1);  // dpc
+      dmi(2'd1, 7'h04, 0, lo);
+      dmi(2'd1, 7'h05, 0, hi);
+      $display("[%0d] JTAG: IDCODE ok, halted at %h%h", cyc, hi, lo);
+      if ({hi, lo[31:15]} != {32'd0, 17'h18000}) $fatal(1, "JTAG: this is not the boot program");
+      core_mem(64'h0010_1000, {32'(MHZ), 32'd1});
+      $display("[%0d] JTAG: memory access ok", cyc);
+      // reset of the system: the boot program starts again
+      dmi_wr(7'h10, 32'h0000_0003);
+      if (running) $fatal(1, "JTAG: ndmreset does not reset the core");
+      dmi_wr(7'h10, 32'h0000_0001);
+      expect_text("1024 MiB ok", 60000);
+      expect_text("waiting for a program", 20000);
+    end
+
+    // ---- a program over the UART, every command as soon as the answer to the one before is there
+    if (part == 2) begin
+      load(0, 100);
+      load(100, 1);
+      load(101, 155);
+      cmd("Z", 64'h9000_0003, 64'd9, 8);
+      expect_text("K", 50000);
+      $display("[%0d] UART: loaded", cyc);
+      cmd("G", 64'h8000_0000, 64'h0, 8);
+      wait_end(3000000);
+      core_mem(64'h9000_0000, 64'h0000_0000_00ff_ffff);
+      core_mem(64'h9000_0008, 64'hffff_ffff_0000_0000);
+      $display("[%0d] UART: zeros ok", cyc);
+    end
+
+    // ---- resets of the core while it uses the bus: no transfer may be lost or left over
+    if (part == 3 || part == 4) begin
+      dmi_wr(7'h10, 32'h0000_0001);
+      for (int i = part - 3; i < 12; i += 2) begin
+        text = "";
+        dmi_wr(7'h10, 32'h0000_0003);
+        dmi_wr(7'h10, 32'h0000_0001);
+        if (rq.size() != 0 || wq.size() != 0) $fatal(1, "transfers left over from before the reset");
+        repeat (9000 + 1777 * i + $urandom_range(400)) @(posedge clk);
+      end
+      text = "";
+      dmi_wr(7'h10, 32'h0000_0003);
+      dmi_wr(7'h10, 32'h0000_0001);
+      expect_text("1024 MiB ok", 60000);
+      $display("[%0d] resets ok", cyc);
+    end
+
+    // ---- the same program with the loader, while another one uses the memory
+    if (part == 5) begin
+      v = '{64'd1, 64'd2};
+      ld_write(32'h8000_0000, v, 2'b11);  // not without hold
+      cmd("G", 64'h8000_0000, 64'h0, 8);
+      expect_text("atomic: ok", 600000);
+      repeat (20000) @(posedge clk);
+      v = '{64'd1};
+      ld_write(32'h0, v, 2'b00);
+      for (int i = 0; i < 32; i++) mem[26'(i)] = '1;
+      for (int i = 0; i < bytes; i += 8 * v.size()) begin
+        v = {};
+        n = (i == 0) ? 3 : 32;  // the second burst does not start with a multiple of 16
+        for (int k = 0; k < n && i + 8 * k < bytes; k++) begin
+          logic [63:0] d;
+          for (int j = 0; j < 8; j++) d[j*8+:8] = (i + 8 * k + j < bytes) ? prog[i+8*k+j] : 8'd0;
+          v.push_back(d);
+        end
+        ld_write(32'h8000_0000 + i, v, 2'b00);
+      end
+      for (int i = 0; i < bytes; i++) if (mem[26'(i/16)][i%16*8+:8] != prog[i]) $fatal(1, "loader: byte %0d is wrong", i);
+      $display("[%0d] loader: %0d bytes loaded", cyc, bytes);
+      v = '{64'h8000_0000, 64'h1234, 64'h9000_0008, 64'd100};  // start, a1, zeros
+      ld_write(32'h8, v, 2'b00);
+      ld_read(32'h8, 4, v);
+      if (v[0] != 64'h8000_0000 || v[3] != 64'd100) $fatal(1, "loader: registers %h %h", v[0], v[3]);
+      text = "";
+      v = '{64'd0};
+      ld_write(32'h0, v, 2'b00);
+      expect_text("start 0000000080000000", 60000);
+      wait_end(3000000);
+      con = "";
+      do begin
+        ld_read(32'h1000, 64, v);
+        foreach (v[i]) if (v[i][8]) con = {con, string'(v[i][7:0])};
+      end while (v[63][8]);
+      text = con;
+      if (!has("self test passed") || !has("Tessara")) $fatal(1, "loader: the console has %0d characters: %s", con.len(), con);
+      ld_read(32'h0, 1, v);
+      if (v[0][4:0] != 5'b01100) $fatal(1, "loader: status %b", v[0][4:0]);
+      ld_read(32'h8, 1, v);
+      if (v[0] != 0) $fatal(1, "loader: the start address is still there");
+      core_mem(64'h9000_0000, '1);
+      core_mem(64'h9000_0008, '0);
+      core_mem(64'h9000_0060, '0);
+      core_mem(64'h9000_0068, 64'hffff_ffff_0000_0000);
+      $display("[%0d] loader: program started, console and status ok", cyc);
+    end
+
+    $display("PASS: part %0d, %0d issues, %0d cycles, %0d reads and %0d writes of the memory", part, lv_pkg::DW, cyc, nrd, nwr);
+    $finish;
+  end
+endmodule

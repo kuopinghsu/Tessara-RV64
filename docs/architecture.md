@@ -362,7 +362,10 @@ everywhere, and faster memories first.
 
 ## Size on an FPGA
 
-The core is made for a standard cell library, and this repository has no FPGA build. An estimate with the default options for `lv_core` with its memories, next to a Kintex UltraScale+ XCKU5P:
+The core is made for a standard cell library. [fpga.md](fpga.md) has a complete system for a Kintex UltraScale+ XCKU5P with 1 or 2 issues. There
+Vivado needs 66,503 LUTs for the core with 1 issue and 127,969 with 2 issues, with the two options at the end of this section.
+
+The estimate from before that, with the default options for `lv_core` with its memories:
 
 | | LUTs | Registers |
 |---|---|---|
@@ -378,7 +381,7 @@ are adder trees, and about 47 block RAMs (36 Kb) with 2 issues. The largest part
 
 Yosys' own FPGA flow (`synth_xilinx`) needs far more: 183,000, 317,000 and more than 639,000 LUTs. It does not see that an index
 such as `bank * 36 + column * 4` into a packed array has few possible values, and builds a selector for every bit position. With 4
-issues the instruction buffer grows from 7,100 to 53,000 LUTs that way. Whether Vivado does better has not been tried.
+issues the instruction buffer grows from 7,100 to 53,000 LUTs that way. Vivado does better, see above.
 
 Two options make the core smaller on an FPGA without any other difference. By the count of Yosys, with 4 issues:
 

@@ -37,7 +37,7 @@ memories, made with OpenRAM; it has the same ports without the SRAM and trace po
 | `LV_RF_LUTRAM` | 0 | 1, for an FPGA: physical registers in LUT RAM instead of flip-flops |
 | `LV_MUL_DSP` | 0 | 1, for an FPGA: multipliers in DSP slices instead of adder trees |
 
-The last two change neither the results nor the number of cycles. What the sizes are worth: [benchmarks.md](benchmarks.md). The widths
+The last two change neither the results nor the number of cycles; [fpga.md](fpga.md) uses them. What the sizes are worth: [benchmarks.md](benchmarks.md). The widths
 in `lv_top` fit the default shapes of the memories; with other values of `LV_BTB_N` or `LV_IC_WAYS` they have to be changed there.
 
 ## SRAM ports

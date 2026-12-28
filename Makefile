@@ -17,6 +17,8 @@ make linux-image    kernel and root file system (Docker);  make linux-test: boot
 make gate-sim       simulator with the synthesized gates beside the RTL
 make synth          synthesis, ISSUE=1|2|4 (Docker);  make pnr: layout;  make compare: layout against synthesis
 make syn-check      does this computer have what synthesis and layout need?   make -C syn: all of their targets
+make fpga           bitstream for the XCKU5P board, ISSUE=1|2|4 (Vivado, also on Windows);  make fpga-sim: test it in Vivado's simulator
+make fpga-prog      load the bitstream;  make fpga-run PROG=x.elf: load and start a program over the same JTAG cable;  see docs/fpga.md
 make clean          remove the simulators
 Options of the core: ISSUE= BTB= SQ= SB= ROB= OOO=;  FAST=1 TRACE=1 TOP=1 DDR5=4800B ...: see README.md
 endef
@@ -26,7 +28,7 @@ ifeq ($(OS),Windows_NT)
 # Spike and the RISC-V compiler of a Linux system, so in WSL2
 help:
 	$(info $(HELP))
-	$(info On Windows outside WSL2 only synth, pnr, compare and syn-check work here; the rest in WSL2, see README.md)
+	$(info On Windows outside WSL2 only synth, pnr, compare, syn-check and the fpga targets work here; the rest in WSL2, see README.md)
 	@exit 0
 synth pnr compare:
 	@$(MAKE) --no-print-directory -C syn $@
@@ -37,7 +39,7 @@ LINUX_ONLY := all sim lint fpu clean ddr5-test ramulator-test decode gate-sim st
 .PHONY: help synth syn pnr compare syn-check $(LINUX_ONLY)
 # syn is also the name of a folder: without a rule make would call it up to date
 syn: synth
-WINDOWS_NO = $(error make $@ needs Linux or macOS: on Windows run it in WSL2.  Here: make help, synth, pnr, compare, syn-check)
+WINDOWS_NO = $(error make $@ needs Linux or macOS: on Windows run it in WSL2.  Here: make help, synth, pnr, compare, syn-check, fpga, fpga-sim, fpga-prog, fpga-run)
 $(LINUX_ONLY):
 	$(WINDOWS_NO)
 %:
@@ -185,3 +187,11 @@ stress: $(SIM)
 	@GEN=gen_cbo JOBS=$(JOBS) python3 sw/stress/stress.py $(SIM) $(CROSS)gcc $(STRESS_SEED) $(STRESS_N)
 .PHONY: stress
 endif
+
+# The FPGA system in fpga/ has its own Makefile, for Linux and Windows
+FPGA := fpga-sim fpga-prog fpga-run fpga-run-uart fpga-gui fpga-clean
+.PHONY: fpga $(FPGA)
+fpga:
+	@$(MAKE) --no-print-directory -C fpga bit
+$(FPGA):
+	@$(MAKE) --no-print-directory -C fpga $(@:fpga-%=%) $(if $(PROG),"PROG=$(abspath $(PROG))")

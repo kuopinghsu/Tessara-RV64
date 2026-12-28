@@ -1,0 +1,152 @@
+# Tessara-RV64 on an FPGA
+
+`fpga/` has a complete system for a board with an AMD Kintex UltraScale+ XCKU5P (`xcku5p-ffvb676-1-e`) and one DDR4 chip of 1 GiB: the
+core with one, two or four issues, DDR4 controller, UART, JTAG port for a debugger, timer, interrupt controller and a boot program. It
+needs only Vivado, on Windows (PowerShell) or Linux: Vivado also has the simulator and the RISC-V compiler.
+
+```powershell
+cd fpga
+make                    # list of the targets
+make sim ISSUE=2        # test the system in the simulator of Vivado, about 5 minutes
+make bit ISSUE=2        # bitstream build/xcku5p_i2/xcku5p_i2.bit;  ISSUE=1: build/xcku5p_i1/;  ISSUE=4: see below
+make prog ISSUE=2       # load it into the FPGA, over the JTAG connector J4
+make run ISSUE=2        # load the self test over the same cable, start it, show what it prints
+make run PROG=x.elf     # the same with another program; a binary needs ADDR=
+```
+
+From the main folder: `make fpga`, `fpga-sim`, `fpga-prog`, `fpga-run`, with the same options. Other options: `MHZ=` for the clock of the
+core, `BTB= SQ= SB= ROB= OOO=` as for the simulator in the main Makefile, `VIVADO=` for the path of Vivado.
+
+## Results
+
+After placement and routing, for 100 MHz (Vivado 2024.1, speed grade -1):
+
+| | 1 issue | 2 issues | XCKU5P has |
+|---|--:|--:|--:|
+| LUTs | 83,684 (39 %) | 145,190 (67 %) | 216,960 |
+| of these the core with its memories | 66,503 | 127,969 | |
+| of these the DDR4 controller | 8,170 | 8,187 | |
+| Registers | 67,034 (15 %) | 86,355 (20 %) | 433,920 |
+| Block RAMs (36 Kb) | 78 | 86 | 480 |
+| DSP slices | 30 | 30 | 1,824 |
+| Slack of the core clock, 10 ns | 1.651 ns | 1.127 ns | |
+| Slack of all clocks: setup, hold | 0.418, 0.010 ns | 0.226, 0.010 ns | |
+| Power, estimate of Vivado | 1.8 W | 2.0 W | |
+
+The clock with the least slack is the 300 MHz of the DDR4 controller. A build takes 25 to 40 minutes and up to 15 GB of memory.
+
+### 4 issues
+
+With its normal sizes the core with 4 issues is larger than the FPGA. `ISSUE=4` therefore takes smaller ones: 64 instructions in the
+reorder buffer, 96 integer registers, 16 checkpoints, 12 entries in the memory queue and 16 loads. The build also puts size before speed.
+**`make sim` passes with 4 issues, but there is no finished bitstream yet, and it is open whether the system fits.**
+
+Synthesis of the core alone with its memories, before placement, for 100 MHz and without the settings for size; the speed is the mean of
+seven small programs in the simulator, at the same clock:
+
+| | LUTs | of the XCKU5P | Speed |
+|---|--:|--:|--:|
+| 2 issues | 122,234 | 56 % | 1.00 |
+| 4 issues, normal sizes | 257,621 | 119 % | 1.26 |
+| 4 issues, smaller sizes | 194,290 | 90 % | 1.23 |
+
+The rest of the system needs up to 17,000 LUTs more.
+
+## Two JTAG ports
+
+| Port | For | Cable |
+|------|-----|-------|
+| J4, the configuration port of the FPGA | `make prog`; `make run`: programs go directly into the DDR4, and their output comes back | the programmer of the board |
+| J2, pins 21 to 25 | a debugger such as OpenOCD or GDB, connected to the debug module of the core | any JTAG adapter with 3.3 V |
+
+`make run` needs no debugger. It uses the *JTAG to AXI Master* of Vivado: it holds the core in reset, writes the program into the memory,
+writes the start address into a register, and lets the core run. The boot program then jumps to the program, and `make run` prints a copy
+of what goes to the UART until the program ends (see *Test finisher* below) or Ctrl-C is pressed.
+
+## Connections
+
+UART and debugger are on the header J2, with 3.3 V. **J2 has no ground**: take it from J1 (pins 1 to 6, 13, 14) or J3 (pins 1 to 4). Do
+not connect 5 V signals or the supply of an adapter.
+
+| J2 pin | FPGA | Signal | Connect with |
+|--------|------|--------|--------------|
+| 19 | AF15 | `uart_txd` | RXD of a USB serial adapter with 3.3 V |
+| 20 | AD15 | `uart_rxd` | TXD of the adapter |
+| 21 | AF13 | `jtag_tck` | TCK of a debug adapter |
+| 22 | AF14 | `jtag_tms` | TMS |
+| 23 | AE13 | `jtag_tdi` | TDI |
+| 24 | AE15 | `jtag_tdo` | TDO |
+| 25 | AD13 | `jtag_trst_n` | TRST, may stay open |
+
+UART: 115200 baud, 8 data bits, no parity, 1 stop bit. The core samples TCK with its own clock, so TCK must not be faster than a twentieth of it:
+5 MHz with a core clock of 100 MHz. The instruction register has 5 bits, the IDCODE is `0x16464001`.
+
+| LED | Meaning |
+|-----|---------|
+| V1 | the DDR4 is ready |
+| V2 | blinks: the core is running |
+| V3 | on: the program has ended without an error; blinks: with an error |
+
+The board has no reset button. `make prog` starts everything again, a debugger can reset the system with `ndmreset`, a program with the finisher.
+
+## Programs
+
+The boot program checks the DDR4, reports on the UART and waits:
+
+```
+Tessara-RV64 on XCKU5P: 2-issue core, 100 MHz
+DDR4: 1024 MiB ok
+waiting for a program: make run
+```
+
+A program starts in machine mode with `a0` = hart number 0 and `a1` = `A1=` of the command line. `fpga/boot/ddr.ld`, `crt.S` and `soc.h` are a
+starting point for programs without an operating system, `selftest.c` is an example.
+
+`make run-uart PORT=COM5 PROG=x.elf` loads over the UART instead (`fpga/load.ps1`, about 11 KB per second) and then connects the terminal with the
+program; Ctrl-] ends it. The commands are described in `fpga/boot/boot.c`.
+
+| Address | Device |
+|---------|--------|
+| `0x0010_0000` | Test finisher: `0x5555` ends the program, `0x3333` with an error, `0x7777` resets the system |
+| `0x0010_1000` | Information: DDR4 ready, clock in MHz, issues, start address from `make run` |
+| `0x0200_0000` | CLINT: software and timer interrupt, `mtime` with 10 MHz |
+| `0x0c00_0000` | PLIC: the UART is source 10 |
+| `0x1000_0000` | UART, compatible with the 16550, input clock 1.8432 MHz |
+| `0x8000_0000` | DDR4, 1 GiB |
+| `0xc000_0000` | Boot memory, 32 KiB, the lower half cannot be written |
+
+The addresses are the same as in the testbench (`sim/tb.cpp`), only the boot memory is new.
+
+## Clocks
+
+The oscillator of the board (100 MHz) feeds the DDR4 controller. Its user clock (300 MHz) feeds an MMCM, which makes the clock of the core. The AXI bus of
+the core has 128 bits and passes into the clock of the controller through an asynchronous FIFO. The settings of the DDR4 (one x16 chip,
+DDR4-2400, CL 17, CWL 12) are those of the test project of the board.
+
+`make bit` ends with an error if a clock is not met. The bitstream is written anyway, with `MHZ=` another clock can be tried.
+
+## Files
+
+| Path | Content |
+|------|---------|
+| `fpga/Makefile`, `flow.tcl` | targets and the steps behind them |
+| `fpga/rtl/` | the system without anything of a board: `lv_soc.sv` with bus, UART, PLIC, CLINT, boot memory, loader; `lvram_fpga.sv`: the memories of the core as block RAM and LUT RAM |
+| `fpga/xcku5p/` | everything of this board: top level, DDR4 controller, pins, timing, bitstream |
+| `fpga/boot/` | boot program and self test |
+| `fpga/sim/tb_soc.sv` | test of the system |
+| `fpga/run.tcl`, `load.ps1` | loaders for JTAG and UART |
+
+Another board needs a folder like `xcku5p/` and `BOARD=`.
+
+## What is tested
+
+`make sim`, for 1, 2 and 4 issues: the boot program; IDCODE, halt, registers, memory access and reset over the debug port; loading over the UART;
+loading over the JTAG of the FPGA while another program runs; 12 resets in the middle of memory transfers; the self test with time, all
+interrupts, floating point, atomic instructions and memory. The simulation has a model in place of the DDR4 and its controller, and starts at
+the AXI side of the JTAG to AXI Master.
+
+Two properties of the simulator (Vivado 2024.1) need changed copies of the sources, which `flow.tcl` makes: registers without a reset
+start with X instead of the 0 of an FPGA, and `WIDTH'(x)` in an `assign` statement does not cut off the upper bits when `WIDTH` is a name.
+Synthesis does: the netlist of the double-precision multiply-add unit gave 20,000 correct results.
+
+**Not tested on a board yet**: the DDR4, the JTAG to AXI Master with `make run`, the UART loader, and a debugger on J2.

@@ -3,3 +3,4 @@ syn/build/
 *.fst
 *.vcd
 obj_dir/
+.Xil/

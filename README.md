@@ -17,6 +17,7 @@ A RV64GC core in SystemVerilog, simulated with Verilator. It boots Linux 6.12 to
 | [docs/interfaces.md](docs/interfaces.md) | use in a system on a chip, options, SRAM ports, floating-point interface, AXI, other ports |
 | [docs/benchmarks.md](docs/benchmarks.md) | performance for 1, 2 and 4 issues, in order and out of order, for all sizes; clock and area |
 | [docs/layout.md](docs/layout.md) | placement, routing and rule check in 45 nm |
+| [docs/fpga.md](docs/fpga.md) | a system with DDR4, UART and JTAG on an XCKU5P board, for 1 and 2 issues, and 4 as a trial |
 
 ## Results
 
@@ -97,10 +98,11 @@ the framework picks the tests that apply to it. Differences from the original te
 
 Needed: Verilator 5, a `riscv64-unknown-elf` GCC, Spike with its libraries in `RV`
 (default `~/opt/riscv`), Python 3, `dtc`. For the Linux image and for synthesis also Docker. On Windows all of this needs WSL2, which has not
-been tried yet; synthesis and layout need less and also run from PowerShell with Docker Desktop, see [docs/layout.md](docs/layout.md#computers).
+been tried yet; synthesis and layout need less and also run from PowerShell with Docker Desktop, see [docs/layout.md](docs/layout.md#computers);
+the FPGA system needs only Vivado and also runs from PowerShell, see [docs/fpga.md](docs/fpga.md).
 
 ```bash
-make help           # this list; on Windows outside WSL2 only synthesis and layout
+make help           # this list; on Windows outside WSL2 only synthesis, layout and the FPGA
 make sim            # build the simulator
 make bench          # benchmarks
 make coremark       # CoreMark in lockstep, 10 iterations (CM_ITER=100 for more)
@@ -120,6 +122,7 @@ make synth ISSUE=4  # synthesis and timing report of the core with 1, 2 or 4 iss
 make gate-sim       # simulator with the synthesized gates beside the RTL, stops at the first difference; same options
 make pnr ISSUE=4    # placement, clock tree, routing, layout and design rule check (docs/layout.md)
 make -C syn sram    # SRAM macros with OpenRAM (slow); then make -C syn lib puts them into syn/lib
+make fpga ISSUE=2   # bitstream for the XCKU5P board with Vivado, also on Windows; fpga-sim, fpga-prog, fpga-run: docs/fpga.md
 ```
 
 * `FAST=1` leaves out assertions. `TRACE=1` adds waveforms (`--wave file.fst`).
@@ -171,5 +174,6 @@ Third-party sources are not part of this directory tree. They are expected in `b
 | `syn/openram/` | makes the SRAM macros with OpenRAM, simulates their circuits and exports them to `syn/lib` |
 | `syn/lib/` | the SRAM macros of `lv_top.sv`: layouts, outlines, timing |
 | `syn/build/` | results of synthesis and layout, not in the repository |
+| `fpga/` | system for an XCKU5P board: RTL, DDR4 controller, boot program, test, its own Makefile; see [docs/fpga.md](docs/fpga.md) |
 
 The devices in the testbench (UART, PLIC, CLINT, a DMA device that copies lines, memory with its DDR5 controller) are C++ models. They are not RTL.
