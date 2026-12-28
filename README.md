@@ -1,9 +1,10 @@
-# Tessara-RV64: a 64-bit dual-issue out-of-order RISC-V core
+# Tessara-RV64: a 64-bit four-issue out-of-order RISC-V core
 
 A RV64GC core in SystemVerilog, simulated with Verilator. It boots Linux 6.12 to a shell.
 
-* RV64IMAFDC, Zba/Zbb/Zbs/Zicond, Zicbom, Sstc; M/S/U mode; Sv39 MMU; physical memory protection with 16 entries
-* Two instructions fetched, renamed and committed per cycle, up to five issued; 64-entry reorder buffer
+* RV64IMAFDC, Zba/Zbb/Zbs/Zicond, Zcb, Zimop/Zcmop, Zawrs, Zicbom, Sstc, Svinval; M/S/U mode; Sv39 MMU; physical memory protection with 16 entries
+* Four instructions renamed and committed per cycle, up to seven issued; 128-entry reorder buffer. `ISSUE=2` and `ISSUE=1` build smaller cores, see
+  [Choosing a core](#choosing-a-core-power-performance-and-area)
 * Two loads, or a load and a store, per cycle
 * 32 KiB I-cache, 16 KiB D-cache (non-blocking, with prefetcher), BTB, TAGE branch predictor, instruction buffer, write buffer, two TLB levels
 * All memories are SRAM ports on the top level
@@ -21,55 +22,155 @@ A RV64GC core in SystemVerilog, simulated with Verilator. It boots Linux 6.12 to
 
 ## Results
 
-Simulated with 60 cycles from a read request to the first data beat.
+The default core with 4 issues, simulated with 60 cycles from a read request to the first data beat. The other widths are in the next section.
 
 | Program | Instructions per cycle | Note |
 |---------|------------------------|------|
 | CoreMark, `-O2` | 1.76 | 5.89 CoreMark/MHz |
 | CoreMark, tuned `-O3` | 1.73 | 6.16 CoreMark/MHz, flags in `sw/coremark.mk` |
-| Dhrystone | 1.80 | 3.55 DMIPS/MHz, see below |
-| rsort, multiply, vvadd | 1.68, 1.99, 1.96 | |
-| mm (double-precision matrix multiply) | 1.52 | 1.78 flops per cycle |
-| qsort, median | 0.67, 1.07 | limited by unpredictable branches |
-| Linux boot and self test | 0.72 | 94.6 million instructions, 131 million cycles; limited by cache misses and branches |
+| Dhrystone | 2.56 | 5.05 DMIPS/MHz, see below |
+| rsort, multiply, vvadd | 1.94, 3.44, 3.77 | |
+| mm (double-precision matrix multiply) | 1.55 | 1.82 flops per cycle |
+| qsort, median | 0.74, 1.43 | limited by unpredictable branches |
+| Linux boot and self test | 0.82 | 94.8 million instructions, 116 million cycles; limited by cache misses and branches |
 
 CoreMark is the 2K performance run with 100 iterations (GCC 15.2); all check values are
 correct. It is not an official score: the rules ask for a run of at least 10 seconds, which
 would take hours in simulation. 10 iterations, as in [docs/benchmarks.md](docs/benchmarks.md), give up
 to 2 % less, because the branch predictor is still learning.
 
+The small programs start with zeros in all memories, as in [docs/benchmarks.md](docs/benchmarks.md). `make bench` starts the branch predictor with random
+contents instead, which changes the shortest ones by up to 10 %.
+
 Dhrystone uses the `strcmp` and `strcpy` in `sw/bench/rt.c`, which are written with the
 Zbb instruction `orc.b`. Do not compare the number with results from a plain C library.
 
-**Clock.** Synthesis of `rtl/lv_top.sv` with Yosys for the open Nangate 45 nm library gives 1.57 to 1.61 ns (621 to 637 MHz) at 1570 kGE
-without the SRAMs; the range comes from the random search of the gate sizing. The SRAM macros come from OpenRAM and have the timing of
-circuit simulations. The layout, up to the clock tree and the repair of all late paths, meets 600 MHz with 7 ps to spare. Its wires are
-estimated from the placement, it is not routed, and it was made before Zicbom was added: see [docs/layout.md](docs/layout.md). These are
-numbers for comparing versions of the RTL, not for a sign-off: typical corner only.
+## Choosing a core: power, performance and area
 
-![Floorplan and placement of the 2-issue core in 45 nm](docs/floorplan.png)
+One source builds three cores: `ISSUE=1`, `2` or `4` sets how many instructions the core renames and commits per cycle. The default is 4, the fastest one
+(2 for the system in `fpga/`, where 4 issues do not fit).
 
-The layout of the 2-issue core, 1.55 × 3.23 mm: left the memories and pins, right every standard cell in the colour of its unit.
+* **4 issues** (default): the most speed from one program.
+* **2 issues:** the most work per watt and per mm², the best choice when power or area count as much as speed.
+* **1 issue:** the smallest die, for control tasks and simple devices.
 
-**Other sizes.** The core can be built for 1, 2 or 4 issues, in order or out of order, and with other sizes of the BTB, the store
-queue, the store buffer and the reorder buffer. With 4 issues it reaches 8.37 CoreMark/MHz with `-O2` and 8.66 with `-O3`,
-with 1 issue 3.29 and 3.49. All measurements are in [docs/benchmarks.md](docs/benchmarks.md).
+| | 1 issue | 2 issues | 4 issues, default |
+|---|--:|--:|--:|
+| Clock after the layout, MHz | **612** | **620** | **608** |
+| CoreMark/MHz, `-O2` | 3.28 | 5.84 | 8.23 |
+| CoreMark at this clock | **2,010** | **3,620** | **5,000** |
+| Speed over 12 programs at the same clock, 2 issues = 1.00 | 0.62 | 1.00 | 1.27 |
+| Linux boot and self test, instructions per cycle | 0.55 | 0.72 | 0.82 |
+| Power with CoreMark at 600 MHz, mW | **642** | **895** | **1,408** |
+| of it logic / clock tree / memories, mW | 364 / 214 / 65 | 532 / 273 / 89 | 839 / 417 / 152 |
+| Die, mm² | **3.88** | **5.00** | **8.49** |
+| of it standard cells / memories, mm² | 0.91 / 2.07 | 1.27 / 2.53 | 1.97 / 3.79 |
+| CoreMark per mW at 600 MHz, more is better | 3.06 | 3.92 | 3.51 |
+| CoreMark per mm² of the die, more is better | 518 | 724 | 589 |
+| Energy for one CoreMark iteration at 600 MHz, µJ, less is better | 326 | 255 | 285 |
+
+### What the numbers say
+
+* **Performance.** All three cores reach about the same clock, so the width decides the speed. The second issue brings 80 % more CoreMark, the step from 2 to 4 issues
+  another 38 %. CoreMark computes in its caches and likes a wide core. Programs that wait for memory or for hard branches gain less: over 12 programs 4 issues are 27 %
+  faster than 2, and Linux boots 13 % faster, both at the same clock. `memcpy`, `mm` and `towers` gain 2 % at most.
+* **Power.** The clock tree and the registers together need 61 to 73 % of the power, the memories only 10 to 11 %. A wider core has more registers, larger queues
+  and longer wires. From 2 to 4 issues its power therefore grows faster than its speed: 57 % more power for 41 % more CoreMark at the same clock.
+* **Area.** Memories take about half of each die (45 to 53 %). The caches have the same size at every width, so 1 issue saves less area than you might expect. With 2 issues
+  the D-cache has a second copy for the second load per cycle. With 4 issues the I-cache data, the BTB and the branch predictor need twice as many macros. Only half of
+  the words in those I-cache data macros are used, so a macro of the right size would make that die smaller.
+* **Efficiency.** 2 issues lead in both respects. 1 issue draws less power but takes longer, so it needs 28 % more energy for the same work. 4 issues need 12 % more.
+
+**Power for a given performance.** Nearly all of the power follows the clock (leakage is about 3 %), so a wide core with a slower clock can beat a narrow one at full speed.
+Estimated from the table above, at the same voltage:
+
+| CoreMark needed | 1 issue | 2 issues | 4 issues, default |
+|--:|--:|--:|--:|
+| 1,000 | 337 mW at 305 MHz | 276 mW at 171 MHz | 323 mW at 122 MHz |
+| 2,000 | 653 mW at 610 MHz | 523 mW at 342 MHz | 598 mW at 243 MHz |
+| 3,500 | – | 894 mW at 599 MHz | 1,012 mW at 425 MHz |
+| 5,000 | – | – | 1,425 mW at 608 MHz |
+
+2 issues need the least power for every performance that they reach. Above about 3,620 CoreMark, only 4 issues are fast enough.
+
+### Which one to take
+
+| You want | Take | What you get and what it costs |
+|---|---|---|
+| The most speed from one program that computes | **4 issues** | 38 % more CoreMark than with 2 issues, for 57 % more power at the same clock and a die 70 % larger |
+| The least energy for a given task | **2 issues** | 22 % less energy than with 1 issue and 10 % less than with 4 while it works |
+| A good balance of speed, power and area | **2 issues** | 80 % more CoreMark than with 1 issue, for 39 % more power at the same clock and a die 29 % larger |
+| Linux, or programs that mostly wait for memory and branches | **2 issues** | 4 issues are only 13 % faster in the Linux test, for the same extra power and area as above |
+| The smallest die | **1 issue** | 23 % smaller than with 2 issues, for 45 % less CoreMark |
+| The lowest power at a fixed clock | **1 issue** | 28 % less than with 2 issues while it runs. If you can lower the clock instead, 2 issues are better |
+| An FPGA of the size of an XCKU5P | **2 issues** | The whole system takes 67 % of its LUTs at 100 MHz, with 1 issue 39 %. 4 issues with their normal sizes do not fit, see [docs/fpga.md](docs/fpga.md) |
+
+### Changing single structures
+
+Every size can be set on its own. This is what the 4-issue core loses with smaller structures, per MHz:
+
+| Option | CoreMark/MHz, `-O2` | Change | Speed over 12 programs | When it makes sense |
+|---|--:|--:|--:|---|
+| default: `ROB=128 BTB=2048 SQ=16 SB=8` | **8.23** | | | |
+| `ROB=64` | 7.99 | -3 % | not measured | Yes, if area counts: half the reorder buffer for a small loss |
+| `ROB=32` | 6.54 | -21 % | not measured | No: only 12 % faster than the much smaller core with 2 issues and 64 entries |
+| `BTB=1024` | 8.24 | 0 % | 0 % | For small programs. Large ones have more branches than these tests, so keep 2048 |
+| `SQ=8` | 8.22 | 0 % | -6 % | Rarely: Dhrystone loses 24 %, sorting and copying about 13 % |
+| `SB=4` | 8.24 | 0 % | -3 % | Possible, the loss is small |
+| `SB=0` | 5.54 | -33 % | -49 % | No |
+| `BTB=0` | 2.02 | -75 % | -56 % | No: without it a wide core has no use for its width |
+| `OOO=0`, in order | 3.90 | -53 % | -32 % | For comparisons only: it saves 3 % of the logic with 2 issues, and the synthesis reaches 435 instead of 631 MHz |
+
+Larger structures than the default bring 1 % at most for CoreMark and over the 12 programs; Dhrystone alone gains 13 % with `SQ=32`. Only the three default cores have been through the layout, so the power and area that smaller structures save have not
+been measured in 45 nm. On an FPGA, half the reorder buffer and other smaller sizes bring the core with 4 issues from 257,621 to 194,290 LUTs for about 2 % less speed. Another size of the BTB also needs other memory macros in `rtl/lv_top.sv`. Example: `make coremark ISSUE=4 ROB=64`, and `make synth` with the same options.
+
+### How far to trust the numbers
+
+They come from layouts in the open Nangate 45 nm library, up to the clock tree and the repair of all late paths. The layouts are **not routed**: wire lengths are estimated
+from the placement, and the reserve at 600 MHz is small (34, 54 and 21 ps with 1, 2 and 4 issues). Clock and power are for the typical corner only (1.1 V, 25 °C). The power while the core
+is idle has not been measured. A newer process gives other values, but the three cores should compare in a similar way. The steps are in [docs/layout.md](docs/layout.md).
+
+There is no cache coherence, so several small cores cannot replace a wide one: this is a single-core design.
+
+![Floorplan and placement of the cores with 1, 2 and 4 issues in 45 nm](docs/floorplan.png)
+
+The layouts of the three cores at one scale: every standard cell as a dot in the colour of its unit, the memories as boxes.
+
+### Performance matrix
+
+CoreMark/MHz with `-O2` / with `-O3` and unrolling, 10 iterations:
+
+| | 1 issue | 2 issues | 4 issues, default |
+|---|--:|--:|--:|
+| Out of order, with BTB and store buffer | **3.28 / 3.47** | **5.84 / 6.07** | **8.23 / 8.46** |
+| In order, `OOO=0` | 2.68 / 2.93 | 3.53 / 3.91 | 3.90 / 4.42 |
+| No store buffer, `SB=0` | 3.23 / 3.12 | 4.75 / 4.39 | 5.54 / 5.46 |
+| No BTB, `BTB=0` | 1.56 / 1.68 | 1.84 / 2.00 | 2.02 / 2.20 |
+
+How to read the picture: the top table is the PPA table from above. In the blue tables darker means faster, and a black frame marks the default size of each width. If the
+cells next to the frame have the same colour, the smaller size costs little. The orange table shows which programs use a wide core and which do not.
+Click on it for the full size.
+
+[![Performance matrix: clock, power and area, CoreMark/MHz for all sizes, and instructions per cycle of each program](docs/performance_matrix.png)](docs/performance_matrix.png)
+
+With 100 iterations 1, 2 and 4 issues reach 3.29, 5.89 and 8.37 CoreMark/MHz with `-O2`, and 3.49, 6.16 and 8.66 with `-O3`. All measurements and how they were
+made are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Verification
 
 | Check | Command | Result |
 |-------|---------|--------|
 | riscv-tests, bare metal and with virtual memory | `make isa` | 324 of 324, with four memory timings |
-| Random programs with page faults and interrupts; devices mixed with memory; page tables that change during page walks; cache operations with a DMA device | `make stress STRESS_N=300` | 1200 of 1200, 39 million instructions, 543,000 traps |
+| Random programs with page faults and interrupts; devices mixed with memory; page tables that change during page walks; cache operations with a DMA device | `make stress STRESS_N=300` | 1200 of 1200, 39 million instructions, 548,000 traps |
 | Decoders against Spike: 55 million encodings in 6 machine states, all compressed instructions | `make decode` | 57 million cases, no difference |
 | All 4096 CSR addresses in M, S and U mode | `make csr` | 16 of 16, 12 million instructions |
 | Floating-point units against SoftFloat | `make fpu FPU_N=10000000` | 10 million results, no difference |
-| Directed tests: bugs found with Linux, Zephyr, random programs, the architecture tests and a review; memory protection, also with random regions; cache operations; bus errors | `make directed` | 28 of 28, and one more with 7 memory delays |
+| Directed tests: bugs found with Linux, Zephyr, random programs, the architecture tests and a review; memory protection, also with random regions; cache operations; Svinval and Zawrs; bus errors | `make directed` | 29 of 29, and one more with 7 memory delays |
 | Debugger over JTAG: registers, memory, steps, breakpoints, reset, stopped clock; random programs stopped at any place | `make jtag` | 14 of 14 |
-| RISC-V architecture tests (riscv-arch-test, ACT4) | `make archtest` | 498 of 498, 6.9 million instructions; see below |
+| RISC-V architecture tests (riscv-arch-test, ACT4) | `make archtest` | 563 of 563, 7.0 million instructions; see below |
 | FreeRTOS, four programs | `make freertos` | 4 of 4, 12 million instructions |
 | Zephyr, 24 of its own tests for the kernel, user mode and memory protection | `make zephyr` | 24 of 24, 150 million instructions, about 1 hour |
-| Linux boot and self test | `make linux-test COSIM=1` | passes, 94.6 million instructions compared |
+| Linux boot and self test | `make linux-test COSIM=1` | passes, 94.7 million instructions compared |
 
 The table is for the default core with 2 issues. With 1 and 4 issues, the architecture tests, riscv-tests, directed tests, CSR and debugger
 tests pass as well, and 400 random programs each. Linux also passes with 4 issues; that run was made before the options
@@ -90,6 +191,7 @@ the framework picks the tests that apply to it. Differences from the original te
 * `sw/archtest/fix_tests.py` corrects tests that do not work with memory protection regions of 4 KiB, and lets `Sm-00` expect that the
   counters go on, because Tessara-RV64 has no `mcountinhibit`. `Sm-00` also gets a `fence` between a store to `mtime` and a read of `time`.
 * Left out: `pmpsm_cfg_A_tor_zero`. It stores to address 0, where Tessara-RV64 has nothing and ignores the error, but Spike has its debug module.
+* The suite has no tests for Zawrs and Svinval. `sw/tests/svinval.S` and the random programs cover them.
 * `Zicbom-cbo.inval` runs without Spike and only checks itself. It invalidates lines that it has just written, and Spike has no cache that
   could lose them.
 * Left out: `InterruptsSm`. The generator of this version cannot make it, and the project leaves it out as well.
@@ -118,9 +220,9 @@ make linux-test     # boot Linux, run a self test, power off
 make linux          # boot Linux to a shell on this terminal, leave with Ctrl-]
 make -C syn         # list of the targets for memories, synthesis and layout, all in Docker
 make -C syn check   # does this computer have what synthesis and layout need? (macOS, Linux, Windows)
-make synth ISSUE=4  # synthesis and timing report of the core with 1, 2 or 4 issues (needs the Nangate library in PDK)
+make synth          # synthesis and timing report (needs the Nangate library in PDK); ISSUE=1 or 2 for the smaller cores, here and everywhere
 make gate-sim       # simulator with the synthesized gates beside the RTL, stops at the first difference; same options
-make pnr ISSUE=4    # placement, clock tree, routing, layout and design rule check (docs/layout.md)
+make pnr            # placement, clock tree, routing, layout and design rule check (docs/layout.md)
 make -C syn sram    # SRAM macros with OpenRAM (slow); then make -C syn lib puts them into syn/lib
 make fpga ISSUE=2   # bitstream for the XCKU5P board with Vivado, also on Windows; fpga-sim, fpga-prog, fpga-run: docs/fpga.md
 ```
@@ -142,7 +244,7 @@ make fpga ISSUE=2   # bitstream for the XCKU5P board with Vivado, also on Window
   OpenOCD). With `--jtag-wait` time only passes while the debugger sends something, so runs can be repeated exactly.
   `sim/jtag.py` is a small debugger library in Python. `sw/openocd.cfg` is meant for OpenOCD, but has not been tried with it.
 * `--gate` stops the clock of the core in WFI while no interrupt, bus transfer or debugger needs it, as a system may do.
-* A Linux boot simulates 131 million cycles and takes 15 to 20 minutes.
+* A Linux boot simulates 116 million cycles and takes 20 to 30 minutes, with `ISSUE=2` 131 million and 15 to 20 minutes.
 
 Third-party sources are not part of this directory tree. They are expected in `build/dl`:
 

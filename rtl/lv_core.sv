@@ -88,8 +88,27 @@ module lv_core
   bpupd_t           bp_upd;
   bptrn_t [NBR-1:0] bp_trn;
   logic   [NLP-1:0] cancel;  // the load that entered M1 three cycles ago on this port has no result
-  rob_t             rob_head;
-  logic             rob_head_v;
+  // Its readers are all over the core.  With 4 issues they are too far apart for one register, so each group has a copy:
+  // integer queues, memory queue, FP queue, register state, dispatch, execution, FP execution.
+  localparam int unsigned CN_M = NIQ, CN_F = NIQ + 1, CN_T = NIQ + 2, CN_D = NIQ + 3, CN_X = NIQ + 4, CN_FX = NIQ + 5;
+  logic [NLP-1:0] cancel_n;
+  logic [NIQ+5:0][NLP-1:0] cnq;
+  for (genvar c = 0; c < NIQ + 6; c++) begin : g_cn
+    if (DW > 2) begin : g_c
+      lv_dup #(
+          .W(NLP)
+      ) u_cn (
+          .clk,
+          .rst_n,
+          .d(cancel_n),
+          .q(cnq[c])
+      );
+    end else begin : g_1
+      assign cnq[c] = cancel;
+    end
+  end
+  rob_t rob_head;
+  logic rob_head_v;
   assign killing = kill.all | kill.valid;
 
   logic [1:0] prv;
@@ -294,16 +313,19 @@ module lv_core
   logic [DW-1:0][PRW-1:0] c_pd, c_pold, rnc_pd, rnc_po;
   logic [DW-1:0] rnc_v, rnc_fp;
   logic [DW-1:0][4:0] rnc_rd;
-  logic rnc_fl, rn_nv;
+  logic rnc_fl, rn_nv, rn_ok;
+  logic [DW-1:0] rn_fit;
   logic [DW-1:0][PRW-1:0] rn_ni, rn_nf;
   lv_rename u_rn (
       .clk,
       .rst_n,
       .v       (rn_vr),
       .d       (rn_dx),
-      .out_rdy (ds_rdy & ~killing),
+      .out_rdy (ds_rdy & ~kill.all),
       .blk     (rn_blk),
       .take    (rn_take),
+      .fit     (rn_fit),
+      .ok      (rn_ok),
       .o       (rn_o),
       .nx_v    (rn_nv),
       .nx_i    (rn_ni),
@@ -336,10 +358,10 @@ module lv_core
     rnc_po <= c_pold;
   end
 
-  assign rn_empty = &(~rn_v | rn_take);
+  assign rn_empty = (&(~rn_v | rn_fit)) & (rn_ok | ~(|rn_v));  // &(~rn_v | rn_take) with the late rn_ok at the end
   // every redirect flushes the instruction buffer, so what is taken from it in
   // that cycle does not matter
-  assign d_take   = d_v & {DW{rn_empty}};
+  assign d_take = d_v & {DW{rn_empty}};
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
       rn_v <= '0;
@@ -357,14 +379,25 @@ module lv_core
   always_ff @(posedge clk) if (rn_empty) rn_d <= d_o;
 
   // ============================================================= DS: dispatch
-  logic [DW-1:0] ds_v, dp_go;
+  logic [DW-1:0] ds_v, dp_go, cgo;  // cgo: dp_go without killing
   ren_t [DW-1:0] ds;
-  assign ds_rdy = &(~ds_v | dp_go);
+  // A mispredicted branch (kill.valid) is late and stays out of ds_rdy, and with it out of what RN takes and what leaves the
+  // decode queue: in that cycle DS and RN become empty, rename goes back to a checkpoint, and the redirect empties the queue.
+  // The group leaves when each kind of instruction finds room for all it has: from a copy of ds_v that stands near the rename,
+  // while cgo stands near the queues.
+  logic [DW-1:0] ds_vn, ds_vr;
+  assign ds_vn = killing ? '0 : ds_rdy ? rn_take : ds_v & ~dp_go;
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) ds_v <= '0;
-    else if (killing) ds_v <= '0;
-    else if (ds_rdy) ds_v <= rn_take;
-    else ds_v <= ds_v & ~dp_go;
+    else ds_v <= ds_vn;
+  lv_dup #(
+      .W(DW)
+  ) u_dsv (
+      .clk,
+      .rst_n,
+      .d(ds_vn),
+      .q(ds_vr)
+  );
   always_ff @(posedge clk) if (ds_rdy) ds <= rn_o;
   // steering classes, decoded ahead
   // sys, br, md: only queues with this unit; any: every integer queue
@@ -412,7 +445,7 @@ module lv_core
       irdy_n[i] = irdy[i];
       ildv_n[i] = ldv_age(ildv[i]);
       iwr_n[i]  = iwr[i];
-      if (ldv_hit(ildv[i], cancel)) begin
+      if (ldv_hit(ildv[i], cnq[CN_T])) begin
         irdy_n[i] = 1'b0;
         ildv_n[i] = '0;
       end
@@ -421,7 +454,7 @@ module lv_core
       for (int k = 0; k < NWK; k++)
       if (wkq[k].v && wkq[k].tag == {1'b0, PRW'(i)}) begin
         h = 1'b1;
-        x |= wk_age(wkq[k], cancel);
+        x |= wk_age(wkq[k], cnq[CN_T]);
       end
       if (h) {irdy_n[i], ildv_n[i]} = x;
       for (int k = 0; k < NWI; k++) if (wbi[k].v && wbi[k].p == PRW'(i)) iwr_n[i] = 1'b1;
@@ -433,7 +466,7 @@ module lv_core
       frdy_n[i] = frdy[i];
       fldv_n[i] = ldv_age(fldv[i]);
       fwr_n[i]  = fwr[i];
-      if (ldv_hit(fldv[i], cancel)) begin
+      if (ldv_hit(fldv[i], cnq[CN_T])) begin
         frdy_n[i] = 1'b0;
         fldv_n[i] = '0;
       end
@@ -442,7 +475,7 @@ module lv_core
       for (int k = 0; k < NWK; k++)
       if (wkq[k].v && wkq[k].tag == {1'b1, PRW'(i)}) begin
         h = 1'b1;
-        x |= wk_age(wkq[k], cancel);
+        x |= wk_age(wkq[k], cnq[CN_T]);
       end
       if (h) {frdy_n[i], fldv_n[i]} = x;
       for (int k = 0; k < NWF; k++) if (wbf[k].v && wbf[k].p == PRW'(i)) fwr_n[i] = 1'b1;
@@ -531,7 +564,27 @@ module lv_core
 
   // steering and resource checks
   localparam logic [2:0] Q_NONE = 3'd7, Q_M = 3'd4, Q_F = 3'd5;  // 0 .. NIQ-1: integer queues
+  typedef logic [DW-1:0] dcnt_t;  // [k]: exactly k
+  function automatic logic fits(
+      input logic [DW-1:0] v, input logic [DW-1:0] room
+  );  // room[n]: for n + 1; is there room for all of v?
+    logic [DW-1:0] n;  // [i]: more than i of them
+    n = '0;
+    for (int k = 0; k < DW; k++) if (v[k]) n = (n << 1) | DW'(1);
+    return &(~n | room);
+  endfunction
+  function automatic dcnt_t n_older(input logic [DW-1:0] v,
+                                    input int unsigned s);  // how many of v are older than slot s
+    dcnt_t c;
+    n_older = DW'(1);
+    for (int unsigned k = 0; k < DW; k++)
+    if (k < s) begin
+      c = n_older << 1;
+      n_older = v[k] ? c : n_older;
+    end
+  endfunction
   logic [DW-1:0][2:0] q, stq;
+  logic [DW-1:0][NIQ-1:0] sto;  // stq, one-hot
   logic [DW-1:0] isld, isst, can, done0;
   logic [DW-1:0] rrdy, lrdy, srdy, mfree, ffree;  // room for one, two ...
   logic [NIQ-1:0][DW-1:0] ifree;
@@ -543,6 +596,7 @@ module lv_core
   // Which integer queue: every instruction of a group gets another one if possible, those that can go anywhere the emptiest.
   if (NIQ == 1) begin : g_st1
     assign stq = '0;
+    assign sto = '1;
   end else if (NIQ == 2) begin : g_st2
     logic pref;  // which queue was emptier in the last cycle
     always_ff @(posedge clk or negedge rst_n)
@@ -556,102 +610,114 @@ module lv_core
       if (dc[0].any) stq[0] = (ds_v[1] & f0) ? 3'd1 : (ds_v[1] & f1) ? 3'd0 : {2'b00, pref};
       f0 = ds_v[0] & (dc[0].any | dc[0].sys | dc[0].br | dc[0].md);  // slot 0 uses an integer queue
       if (dc[1].any) stq[1] = f0 ? {2'b00, ~stq[0][0]} : {2'b00, pref};
+      for (int s = 0; s < 2; s++) sto[s] = {stq[s][0], ~stq[s][0]};
     end
   end else begin : g_st4
-    // Chosen one stage ahead, in the cycle of the rename.  rk: the queues, the emptiest first (one cycle old)
-    logic [3:0][1:0] rk;
-    logic [DW-1:0][2:0] st_n;
+    // Chosen one stage ahead, in the cycle of the rename.  rk: the queues, the emptiest first (one cycle old), one-hot
+    // Instructions with a fixed queue come first, branches take queues 0 and 1 in turn; the others get the queues that are left,
+    // the emptiest first, and then the emptiest of all.
+    logic [3:0][3:0] rk;
+    logic bq0;  // the emptier one of queues 0 and 1
+    logic [DW-1:0][NIQ-1:0] st_n;
     always_ff @(posedge clk or negedge rst_n)
-      if (!rst_n) rk <= {2'd3, 2'd2, 2'd1, 2'd0};
-      else begin
-        logic [3:0][1:0] n;        // how many queues are emptier; ties: the higher number first, it has fewer special instructions
-        n = '0;
+      if (!rst_n) begin
+        rk  <= {4'b1000, 4'b0100, 4'b0010, 4'b0001};
+        bq0 <= 1'b0;
+      end else begin
+        logic [3:0][3:0] le;  // [a][b]: b is emptier than a; ties: the higher number first, it has fewer special instructions
         for (int a = 0; a < 4; a++)
         for (int b = 0; b < 4; b++)
-        if ((a != b) && ((occ[b] < occ[a]) || ((occ[b] == occ[a]) && (b > a)))) n[a] = n[a] + 1'b1;
-        for (int a = 0; a < 4; a++) rk[n[a]] <= 2'(a);
+        le[a][b] = (a != b) && ((occ[b] < occ[a]) || ((occ[b] == occ[a]) && (b > a)));
+        for (int n = 0; n < 4; n++) for (int a = 0; a < 4; a++) rk[n][a] <= $countones(le[a]) == n;
+        bq0 <= le[0][1];
       end
+    logic [DW-1:0] sy, br, md, an;
+    logic [3:0] u, fr;  // queues with a fixed instruction; ranks that are left
     always_comb begin
-      logic [3:0] u;  // queues used by this group
-      logic       bq;
-      logic [1:0] c;
-      c  = '0;
-      u  = '0;
-      bq = 1'b0;  // first branch: the emptier one of queues 0 and 1
-      for (int k = 3; k >= 0; k--) if (rk[k] < 2'd2) bq = rk[k][0];
+      logic b1, b2;  // one branch, two of them
+      dcnt_t [DW-1:0] ac;
+      dcnt_t [4:0] fc;
       for (int s = 0; s < DW; s++) begin
         fu_e fu;
-        fu = rn_o[s].d.fu;
-        st_n[s] = 3'd0;
-        if (rn_vr[s])
-          case (fu)
-            FU_CSR, FU_SYS: begin
-              st_n[s] = 3'd0;
-              u[0] = 1'b1;
-            end
-            FU_MUL, FU_DIV: begin
-              st_n[s] = 3'(QMD);
-              u[QMD]  = 1'b1;
-            end
-            FU_BRU: begin
-              st_n[s] = {2'b00, bq};
-              u[{1'b0, bq}] = 1'b1;
-              bq = ~bq;
-            end
-            FU_ALU:
-            if (rn_o[s].d.use_pc) begin
-              st_n[s] = {2'b00, bq};
-              u[{1'b0, bq}] = 1'b1;
-              bq = ~bq;
-            end
-            default: ;
-          endcase
+        fu = rn_d[s].fu;
+        sy[s] = rn_vr[s] & ((fu == FU_CSR) | (fu == FU_SYS));
+        md[s] = rn_vr[s] & ((fu == FU_MUL) | (fu == FU_DIV));
+        br[s] = rn_vr[s] & ((fu == FU_BRU) | ((fu == FU_ALU) & rn_d[s].use_pc));
+        an[s] = rn_vr[s] & (fu == FU_ALU) & ~rn_d[s].use_pc;
       end
-      for (int s = 0; s < DW; s++)
-      if (rn_vr[s] & (rn_o[s].d.fu == FU_ALU) & ~rn_o[s].d.use_pc) begin
-        c = rk[0];
-        for (int k = 3; k >= 0; k--) if (~u[rk[k]]) c = rk[k];
-        st_n[s] = {1'b0, c};
-        u[c] = 1'b1;
+      b1 = |br;
+      b2 = 1'b0;
+      for (int s = 1; s < DW; s++) b2 |= br[s] & (|(br & DW'((1 << s) - 1)));
+      u = '0;
+      u[0] = (|sy) | b2 | (b1 & ~bq0);
+      u[1] = b2 | (b1 & bq0);
+      u[QMD] |= |md;
+      for (int k = 0; k < 4; k++) fr[k] = ~(|(rk[k] & u));
+      for (int unsigned k = 0; k < 5; k++) fc[k] = n_older(fr, k);
+      for (int unsigned s = 0; s < DW; s++) ac[s] = n_older(an, s);
+      st_n = '0;
+      for (int s = 0; s < DW; s++) begin
+        logic x;  // no queue left
+        st_n[s][0] = sy[s] | (br[s] & (bq0 == ^(br & DW'((1 << s) - 1))));
+        st_n[s][1] = br[s] & (bq0 != ^(br & DW'((1 << s) - 1)));
+        st_n[s][QMD] |= md[s];
+        x = 1'b1;
+        for (int k = 0; k < 4; k++) begin
+          logic y;
+          y = fr[k] & (|(fc[k] & ac[s]));  // as many ranks are free before this one as such instructions are older
+          x &= ~y;
+          st_n[s] |= {4{an[s] & y}} & rk[k];
+        end
+        st_n[s] |= {4{an[s] & x}} & rk[0];
       end
     end
-    always_ff @(posedge clk) if (ds_rdy) stq <= st_n;
+    always_ff @(posedge clk) if (ds_rdy) sto <= st_n;
+    always_comb
+      for (int s = 0; s < DW; s++) stq[s] = {1'b0, sto[s][3] | sto[s][2], sto[s][3] | sto[s][1]};
   end
+  // Slot s needs room behind the older ones of its group; they all go before it or with it.  Everything except killing comes
+  // from registers, and the slots do not wait for each other.
+  localparam int unsigned NQ = NIQ + 2;  // integer queues, memory, FP
+  logic [NQ-1:0][DW-1:0] qs;  // slots for this queue
   always_comb begin
-    logic all;
     for (int s = 0; s < DW; s++) begin
+      logic iq;
       isld[s] = dc[s].ld;
       isst[s] = dc[s].st;
       done0[s] = dc[s].none;
-      q[s] = (dc[s].sys | dc[s].br | dc[s].md | dc[s].any) ? stq[s] : dc[s].m ? Q_M : dc[s].f ? Q_F : Q_NONE;
+      iq = dc[s].sys | dc[s].br | dc[s].md | dc[s].any;
+      q[s] = iq ? stq[s] : dc[s].m ? Q_M : dc[s].f ? Q_F : Q_NONE;
+      for (int k = 0; k < NIQ; k++) qs[k][s] = ds_v[s] & iq & sto[s][k];
+      qs[NIQ][s]   = ds_v[s] & dc[s].m;
+      qs[NIQ+1][s] = ds_v[s] & dc[s].f;
     end
-    // Slot s needs room behind the older ones of its group; they all go before it or with it.
-    all = 1'b1;
+    for (int unsigned s = 0; s < DW; s++) begin
+      can[s] = |(n_older(ds_v, s) & rrdy);
+      can[s] &= ~isld[s] | (|(n_older(ds_v & isld, s) & lrdy));
+      can[s] &= ~isst[s] | (|(n_older(ds_v & isst, s) & srdy));
+      for (int k = 0; k < NIQ; k++) can[s] &= ~qs[k][s] | (|(n_older(qs[k], s) & ifree[k]));
+      can[s] &= ~qs[NIQ][s] | (|(n_older(qs[NIQ], s) & mfree));
+      can[s] &= ~qs[NIQ+1][s] | (|(n_older(qs[NIQ+1], s) & ffree));
+    end
+    ds_rdy = fits(ds_vr, rrdy) & fits(ds_vr & isld, lrdy) & fits(ds_vr & isst, srdy);
+    for (int k = 0; k < NIQ; k++) begin
+      logic [DW-1:0] c;
+      for (int s = 0; s < DW; s++)
+      c[s] = ds_vr[s] & (dc[s].sys | dc[s].br | dc[s].md | dc[s].any) & sto[s][k];
+      ds_rdy &= fits(c, ifree[k]);
+    end
+    begin
+      logic [DW-1:0] m, f;
+      for (int s = 0; s < DW; s++) begin
+        m[s] = ds_vr[s] & dc[s].m;
+        f[s] = ds_vr[s] & dc[s].f;
+      end
+      ds_rdy &= fits(m, mfree) & fits(f, ffree);
+    end
     for (int s = 0; s < DW; s++) begin
-      int unsigned nr, nq, nl, ns;
-      logic [DW-1:0] fq;
-      nr = 0;
-      nq = 0;
-      nl = 0;
-      ns = 0;
-      for (int k = 0; k < s; k++)
-      if (ds_v[k]) begin
-        nr = nr + 1;
-        if (q[k] == q[s]) nq = nq + 1;
-        if (isld[k]) nl = nl + 1;
-        if (isst[k]) ns = ns + 1;
-      end
-      fq = (q[s] == Q_M) ? mfree : (q[s] == Q_F) ? ffree : '1;
-      for (int k = 0; k < NIQ; k++) if (q[s] == 3'(k)) fq = ifree[k];
-      can[s] = 1'b1;
-      for (int unsigned k = 0; k < DW; k++) begin
-        if (nr == k) can[s] &= rrdy[k];
-        if (nq == k) can[s] &= (q[s] == Q_NONE) | fq[k];
-        if (nl == k) can[s] &= ~isld[s] | lrdy[k];
-        if (ns == k) can[s] &= ~isst[s] | srdy[k];
-      end
-      dp_go[s] = ds_v[s] & can[s] & ~killing & all;
-      all      = all & (dp_go[s] | ~ds_v[s]);
+      cgo[s] = ds_v[s];
+      for (int k = 0; k <= s; k++) cgo[s] &= can[k] | ~ds_v[k];
+      dp_go[s] = cgo[s] & ~killing;
     end
   end
 
@@ -686,8 +752,8 @@ module lv_core
         r = tf[s][k][PRW] ? frdy[tf[s][k][FPW-1:0]] : irdy[tf[s][k][IPW-1:0]];
         l = tf[s][k][PRW] ? fldv[tf[s][k][FPW-1:0]] : ildv[tf[s][k][IPW-1:0]];
         {rf[s][k], lf[s][k]} =
-            tag_state(tf[s][k], r, l, wk, wkq, cancel, ent_all(tf[s][k], qg, qp, ql));
-        {ff[s][k], lff[s][k]} = tag_state(tf[s][k], r, l, wk, wkq, cancel, '0);
+            tag_state(tf[s][k], r, l, wk, wkq, cnq[CN_D], ent_all(tf[s][k], qg, qp, ql));
+        {ff[s][k], lff[s][k]} = tag_state(tf[s][k], r, l, wk, wkq, cnq[CN_D], '0);
       end
       for (int k = 0; k < 2; k++) begin
         ri[s][k] = rf[s][k];
@@ -762,9 +828,9 @@ module lv_core
   logic [DW-1:0] en_m, en_f;
   always_comb
     for (int s = 0; s < DW; s++) begin
-      for (int k = 0; k < NIQ; k++) en_i[k][s] = dp_go[s] & (q[s] == 3'(k));
-      en_m[s] = dp_go[s] & (q[s] == Q_M);
-      en_f[s] = dp_go[s] & (q[s] == Q_F);
+      for (int k = 0; k < NIQ; k++) en_i[k][s] = dp_go[s] & qs[k][s];
+      en_m[s] = dp_go[s] & qs[NIQ][s];
+      en_f[s] = dp_go[s] & qs[NIQ+1][s];
     end
   // In-order issue (OOO = 0).  Each queue offers what it could issue and names the oldest entry that has to wait.  An offer
   // is taken if nothing older waits and if it is among the DW oldest ones.
@@ -815,6 +881,7 @@ module lv_core
         .kill,
         .free     (ifree[k]),
         .occ      (occ[k]),
+        .enq_c    (qs[k]),
         .enq_v    (en_i[k]),
         .enq_pl   (pi),
         .enq_rob  (dp_rob),
@@ -824,7 +891,7 @@ module lv_core
         .enq_rdy  (ri),
         .enq_ldv  (li),
         .wk,
-        .cancel,
+        .cancel   (cnq[k]),
         .rob_head,
         .head_wait((k == 0) & (fen_wait | rob_stp)),
         .stall    (1'b0),
@@ -869,6 +936,7 @@ module lv_core
       .kill,
       .free     (mfree),
       .occ      (occm_u),
+      .enq_c    (qs[NIQ]),
       .enq_v    (en_m),
       .enq_pl   (pm),
       .enq_rob  (dp_rob),
@@ -878,7 +946,7 @@ module lv_core
       .enq_rdy  (rm),
       .enq_ldv  (lm),
       .wk,
-      .cancel,
+      .cancel   (cnq[CN_M]),
       .rob_head,
       .head_wait(1'b0),
       .stall    (iq_stall),
@@ -908,7 +976,7 @@ module lv_core
     wkf = wk;
     for (int k = 0; k < NIQ; k++) begin
       wkf[k].tag             = wkq[k].tag;
-      {wkf[k].v, wkf[k].ldv} = wk_age(wkq[k], cancel);
+      {wkf[k].v, wkf[k].ldv} = wk_age(wkq[k], cnq[CN_F]);
       wkf[k].v               = wkf[k].v & wkq[k].v;
     end
   end
@@ -923,6 +991,7 @@ module lv_core
       .kill,
       .free     (ffree),
       .occ      (occf_u),
+      .enq_c    (qs[NIQ+1]),
       .enq_v    (en_f),
       .enq_pl   (pf),
       .enq_rob  (dp_rob),
@@ -932,7 +1001,7 @@ module lv_core
       .enq_rdy  (ff),
       .enq_ldv  (lff),
       .wk       (wkf),
-      .cancel,
+      .cancel   (cnq[CN_F]),
       .rob_head,
       .head_wait(1'b0),
       .stall    (1'b0),
@@ -1062,7 +1131,8 @@ module lv_core
   brinfo_t           bitab                                  [0:NSNAP-1];
   always_ff @(posedge clk)
     for (int s = 0; s < DW; s++)
-      if (dp_go[s] && ds[s].d.snap) bitab[ds[s].snap] <= ds[s].d.bi;
+      if (ds_v[s] && ds[s].d.snap)
+        bitab[ds[s].snap] <= ds[s].d.bi;  // from the first cycle in DS on: the checkpoint is its own, and dp_go is late
 
   // ================================================================ EX stage
   logic [NIQ-1:0] e_v, x_ok;
@@ -1178,11 +1248,11 @@ module lv_core
       ag_l <= '0;
     end else begin
       for (int k = 0; k < NIQ; k++) begin
-        e_v[k] <= live(r_v[k], kill, r_r[k], cancel, r_l[k]);
+        e_v[k] <= live(r_v[k], kill, r_r[k], cnq[CN_X], r_l[k]);
         e_l[k] <= ldv_age(r_l[k]);
       end
       for (int p = 0; p < NLP; p++) begin
-        ag_v[p] <= live(rm_v[p], kill, rm_r[p], cancel, rm_l[p]);
+        ag_v[p] <= live(rm_v[p], kill, rm_r[p], cnq[CN_X], rm_l[p]);
         ag_l[p] <= ldv_age(rm_l[p]);
       end
     end
@@ -1203,7 +1273,7 @@ module lv_core
   vpc_t [NBR-1:0] btgt, blink, bbrpc;
   for (genvar k = 0; k < NIQ; k++) begin : g_alu
     logic [63:0] y, lnk;
-    assign x_ok[k] = live(e_v[k], kill, e_r[k], cancel, e_l[k]);
+    assign x_ok[k] = live(e_v[k], kill, e_r[k], cnq[CN_X], e_l[k]);
     if (k < NBR) begin : g_l
       assign lnk = {{24{blink[k][VAW-1]}}, blink[k]};
     end else begin : g_n
@@ -1518,7 +1588,7 @@ module lv_core
       fx_v <= 1'b0;
       fx_l <= '0;
     end else begin
-      fx_v <= live(rf_v, kill, rf_r, cancel, rf_l);
+      fx_v <= live(rf_v, kill, rf_r, cnq[CN_FX], rf_l);
       fx_l <= ldv_age(rf_l);
     end
   always_ff @(posedge clk) begin
@@ -1534,7 +1604,7 @@ module lv_core
     rf_isdiv <= (fp_class(sf_p.op) == FPC_DIV);
     fx_isdiv <= rf_isdiv;
   end
-  assign fx_ok         = live(fx_v, kill, fx_r, cancel, fx_l);
+  assign fx_ok         = live(fx_v, kill, fx_r, cnq[CN_FX], fx_l);
   assign fpif.req      = fx_isdiv ? fx_ok : fx_v;
   assign fpif.op       = fx_p.op;
   assign fpif.fmt      = fx_p.fmt;
@@ -1559,7 +1629,7 @@ module lv_core
     fsr_n = '0;
     for (int k = 0; k < FP_LAT_MAX + 2; k++) begin
       fsr_n[k]     = fsr[k+1];
-      fsr_n[k].v   = live(fsr[k+1].v, kill, fsr[k+1].rob, cancel, fsr[k+1].ldv);
+      fsr_n[k].v   = live(fsr[k+1].v, kill, fsr[k+1].rob, cnq[CN_FX], fsr[k+1].ldv);
       fsr_n[k].ldv = ldv_age(fsr[k+1].ldv);
     end
     for (int k = 2; k <= FP_LAT_MAX; k++)
@@ -1608,7 +1678,7 @@ module lv_core
     end
   // wakeups ignore kills everywhere: all consumers are younger and die as well
   assign wk[X_FP] = '{
-          v: fsr[2].v & ~ldv_hit(fsr[2].ldv, cancel) & ~fsr[2].isint,
+          v: fsr[2].v & ~ldv_hit(fsr[2].ldv, cnq[CN_FX]) & ~fsr[2].isint,
           tag: {1'b1, fsr[2].p},
           ldv: ldv_age(fsr[2].ldv)
       };
@@ -1616,8 +1686,9 @@ module lv_core
   logic [63:0] fres;
   logic [ 4:0] ffl;
   logic        f0_ok;
-  assign fres  = fsr[0].isdiv ? fpif.div_data : fpif.rsp_data;
-  assign ffl   = fsr[0].isdiv ? fpif.div_flags : fpif.rsp_flags;
+  assign fpif.div_sel = fsr[0].isdiv;
+  assign fres = fpif.rsp_data;
+  assign ffl = fsr[0].isdiv ? fpif.div_flags : fpif.rsp_flags;
   assign f0_ok = fsr[0].v & ~is_killed(kill, fsr[0].rob);
   assign xf[0] = '{v: fsr[0].v & ~fsr[0].isint, p: fsr[0].p, data: fres};
   logic wbf_cp, wbf_ff;
@@ -1645,40 +1716,39 @@ module lv_core
     logic [63:0] d;
   } f2i_t;
   f2i_t [3:0] f2i;
-  logic [1:0] f2i_h, f2i_t2;
   logic [2:0] f2i_cnt;
-  logic f2i_pop, f2i_take;
-  assign f2i_pop = (f2i_cnt != 0) & (~f2i[f2i_h].v | f2i_take);
+  logic f2i_pop, f2i_take, f2i_push;
+  // The oldest result is always in f2i[0], so that the bypass network does not wait for a selection.
+  assign f2i_push = fsr[0].v & fsr[0].isint;
+  assign f2i_pop  = (f2i_cnt != 0) & (~f2i[0].v | f2i_take);
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
       f2i <= '0;
-      f2i_h <= '0;
-      f2i_t2 <= '0;
       f2i_cnt <= '0;
     end else begin
-      for (int i = 0; i < 4; i++) if (is_killed(kill, f2i[i].rob)) f2i[i].v <= 1'b0;
-      if (fsr[0].v & fsr[0].isint) begin
-        f2i[f2i_t2] <= '{
-            v: f0_ok,
-            rdv: (fsr[0].p != '0),
-            rob: fsr[0].rob,
-            p: fsr[0].p,
-            d: fres
-        };
-        f2i_t2 <= f2i_t2 + 1'b1;
+      f2i_t [4:0] y;
+      y = {f2i_t'('0), f2i};
+      for (int i = 0; i < 4; i++) y[i].v = f2i[i].v & ~is_killed(kill, f2i[i].rob);
+      for (int i = 0; i < 4; i++) begin
+        if (f2i_pop) f2i[i] <= y[i+1];
+        else f2i[i] <= y[i];
+        if (f2i_push && f2i_cnt == 3'(i) + 3'(f2i_pop))
+          f2i[i] <= '{
+              v: f0_ok,
+              rdv: (fsr[0].p != '0),
+              rob: fsr[0].rob,
+              p: fsr[0].p,
+              d: fpif.rsp_int
+          };
       end
-      if (f2i_pop) begin
-        f2i_h <= f2i_h + 1'b1;
-        f2i[f2i_h].v <= 1'b0;
-      end
-      f2i_cnt <= f2i_cnt + 3'(fsr[0].v & fsr[0].isint) - 3'(f2i_pop);
+      f2i_cnt <= f2i_cnt + 3'(f2i_push) - 3'(f2i_pop);
     end
 
   // ================================================= long-latency result port
   logic lg_ok;
   assign lg_ok    = ~m3_v & ~e1_mul;
   // a result killed in this cycle still takes the port, but is not written
-  assign f2i_take = lg_ok & (f2i_cnt != 0) & f2i[f2i_h].v;
+  assign f2i_take = lg_ok & (f2i_cnt != 0) & f2i[0].v;
   assign cq_take  = lg_ok & ~f2i_take & cq_v;
   assign dv_take  = lg_ok & ~f2i_take & ~cq_v & dv_done;
   rob_t lg_r, wbl_r;
@@ -1696,8 +1766,8 @@ module lv_core
       lg_x = '{v: m3_rdv, p: m3_p, data: mul_y};
     end else if (f2i_take) begin
       lg_v = 1'b1;
-      lg_x = '{v: f2i[f2i_h].rdv, p: f2i[f2i_h].p, data: f2i[f2i_h].d};
-      lg_r = f2i[f2i_h].rob;
+      lg_x = '{v: f2i[0].rdv, p: f2i[0].p, data: f2i[0].d};
+      lg_r = f2i[0].rob;
     end else if (cq_take) begin
       lg_v = 1'b1;
       lg_x = '{v: cq_rdv, p: cq_p, data: cq_d};
@@ -1708,7 +1778,8 @@ module lv_core
       lg_r = dv_r;
     end
     if (is_killed(kill, lg_r)) lg_v = 1'b0;
-    if (e1_mul) lg_w = '{v: ~ldv_hit(e1_l, cancel) & e1_p.rd_v, tag: {1'b0, e1_p.pd}, ldv: '0};
+    if (e1_mul)
+      lg_w = '{v: ~ldv_hit(e1_l, cnq[CN_X]) & e1_p.rd_v, tag: {1'b0, e1_p.pd}, ldv: '0};
     else lg_w = '{v: ~m3_v & lg_x.v, tag: {1'b0, lg_x.p}, ldv: '0};
   end
 
@@ -1828,6 +1899,7 @@ module lv_core
       .dp_sqv    (dp_go & isst),
       .dp_ld     (ds_v & isld),
       .dp_st     (ds_v & isst),
+      .dp_stay   (ds_v & ~dp_go),
       .dp_rob,
       .dp_fu     (lfu),
       .dp_op     (lop),
@@ -1852,6 +1924,7 @@ module lv_core
       .wr_v      (wrv),
       .wk        (lwk),
       .cancel,
+      .cancel_n,
       .r3_v,
       .r3_ok,
       .r3_fp,
@@ -2069,6 +2142,8 @@ module lv_core
       .ex_ls,
       .ex_csr,
       .br_kill (|br_misp),
+      .br_killn(br_misp),
+      .br_robn,
       .br_rob,
       .kill,
       .head    (rob_head),
@@ -2203,6 +2278,12 @@ module lv_core
   end
 
 `ifndef SYNTHESIS
+  a_fits :
+  assert property (@(posedge clk) disable iff (!rst_n) (ds_vr == ds_v) && (ds_rdy == &(~ds_v | cgo)));
+  for (genvar c = 0; c < NIQ + 6; c++) begin : g_cnq
+    a_copy :
+    assert property (@(posedge clk) disable iff (!rst_n) cnq[c] == cancel);
+  end
   // OOO = 0: as long as an instruction waits in a queue, or has gone back to it, no younger one may have been issued
   if (!OOO) begin : g_aio
     logic [NIQ+1:0][ROB_N-1:0] uq;  // waits in this queue, for each ROB entry
@@ -2312,7 +2393,7 @@ module lv_core
   assign perf = {
     (NLP > 1) & ag_v[NLP-1],
     (|(ds_v & ~dp_go)),
-    (rn_v != 0 && !(|rn_take)),
+    (rn_v != 0 && (killing || !(|rn_take))),
     (d_v == 0),
     |cancel,
     pe_replay,

@@ -11,7 +11,7 @@ module fpu_tb import lv_pkg::*; (
   lv_fpu_if i();
   assign i.req = req; assign i.op = op; assign i.fmt = fmt; assign i.rm = rm;
   assign i.a = a; assign i.b = b; assign i.c = c; assign i.ia = ia;
-  assign i.div_take = take; assign i.div_kill = kill;
+  assign i.div_take = take; assign i.div_kill = kill; assign i.div_sel = 1'b0;
   assign y = i.rsp_data; assign f = i.rsp_flags; assign done = i.div_done; assign dy = i.div_data; assign df = i.div_flags;
   assign cls = fp_class(op); assign lat = fp_latency(cls, fmt);
   lv_fpu u (.clk, .rst_n, .fp(i));

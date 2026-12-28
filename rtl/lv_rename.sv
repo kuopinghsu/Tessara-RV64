@@ -16,6 +16,8 @@ module lv_rename
     input logic out_rdy,
     input logic [DW-1:0] blk,  // slot is cancelled (decode redirect of an older one)
     output logic [DW-1:0] take,
+    output logic [DW-1:0] fit,  // take, if there is room behind (ok)
+    output logic ok,  // late: out_rdy, and enough free registers
     output ren_t [DW-1:0] o,
     output logic nx_v,  // the next DW free registers of each file; they are not in use
     output logic [DW-1:0][PRW-1:0] nx_i,
@@ -56,7 +58,7 @@ module lv_rename
   logic [NSNAP-1:0] sdone;
   logic [SNW:0] sh, st, sn;
 
-  logic ifree, ffree, ok;
+  logic ifree, ffree;
   logic [NSN-1:0] snfree;  // room for one, two checkpoints
   assign ifree = (FLIW+1)'(itl - ihd) >= (FLIW+1)'(DW);
   assign ffree = (FLFW+1)'(ftl - fhd) >= (FLFW+1)'(DW);
@@ -90,17 +92,20 @@ module lv_rename
       logic sok;
       sok = ~d[s].snap;
       for (int k = 0; k < NSN; k++) sok |= (ns[s] == CW'(k)) & snfree[k];
-      take[s] = v[s] & ok & ~blk[s] & all & sok;
-      all     = all & (take[s] | ~v[s]);
+      fit[s] = v[s] & ~blk[s] & all & sok;
+      all    = all & (fit[s] | ~v[s]);
     end
+    take = fit & {DW{ok}};  // out_rdy is late
   end
 
   // allocation
-  logic [DW-1:0] ai, af, tsn;
+  logic [DW-1:0] wi, wf, ai, af, tsn;  // wi, wf: writes an integer or FP register
   always_comb
     for (int s = 0; s < DW; s++) begin
-      ai[s]  = take[s] & d[s].rd_v & ~d[s].rd_fp;
-      af[s]  = take[s] & d[s].rd_v & d[s].rd_fp;
+      wi[s]  = d[s].rd_v & ~d[s].rd_fp;
+      wf[s]  = d[s].rd_v & d[s].rd_fp;
+      ai[s]  = take[s] & wi[s];
+      af[s]  = take[s] & wf[s];
       tsn[s] = take[s] & d[s].snap;
     end
   assign nx_v = ifree & ffree;  // nothing is taken otherwise
@@ -159,9 +164,12 @@ module lv_rename
     for (int s = 0; s < DW; s++) begin
       if (ai[s]) imap_n[d[s].rd] = pd[s];
       if (af[s]) fmap_n[d[s].rd] = pd[s];
-      ihd_n = ihd_n + (FLIW + 1)'(ai[s]);
-      fhd_n = fhd_n + (FLFW + 1)'(af[s]);
-      nsn   = nsn + CW'(tsn[s]);
+      // take is late and only chooses: with slot s, all valid ones before it are taken
+      if (take[s]) begin
+        ihd_n = ihd + (FLIW + 1)'(ni[s]) + (FLIW + 1)'(wi[s]);
+        fhd_n = fhd + (FLFW + 1)'(nf[s]) + (FLFW + 1)'(wf[s]);
+        nsn   = ns[s] + CW'(d[s].snap);
+      end
     end
   end
 
@@ -174,7 +182,9 @@ module lv_rename
   logic [ DW-1:0][PRW-1:0] sq_old;
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) sq_v <= '0;
-    else for (int n = 0; n < NSN; n++) sq_v[n] <= nsn > CW'(n);
+    else
+      for (int n = 0; n < NSN; n++)
+        sq_v[n] <= (nsn > CW'(n)) & ~rec_v;  // what is taken in the cycle of rec_v does not count
   always_ff @(posedge clk) begin
     for (int s = 0; s < DW; s++) begin
       sq_rd[s]  <= d[s].rd;

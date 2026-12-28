@@ -21,6 +21,7 @@ module lv_ibuf
     // push (F2)
     output logic push_rdy,
     output logic push_near,  // low: push_rdy is not going to be set in the next cycle either
+    input logic push_try,  // early: there is a fetch, push_v only comes with it and with push_rdy
     input logic push_v,
     input logic [L-1:0][15:0] push_data,
     input vpc_t push_pc,
@@ -387,8 +388,24 @@ module lv_ibuf
       q[i].bad  <= 1'b0;
       q[i].eob  <= 1'b0;
     end
-    if (push_v) begin
-      for (int l = 0; l < L; l++) q[{prow[l], PSW'(l)}] <= pd[l];
+    // push_v is late, and there is room for the fetch: its data are written without it.  They count when tail and val move on.
+    // Entry by entry: a field of an entry with a variable number would become a shifter over the whole buffer.
+    for (int unsigned i = 0; i < IB_N; i++)
+    if (prow[i%L] == RW'(i / L)) begin
+      if (push_v) begin
+        q[i].last <= pd[i%L].last;
+        q[i].flt  <= pd[i%L].flt;
+        q[i].bad  <= pd[i%L].bad;
+        q[i].eob  <= pd[i%L].eob;
+      end
+      if (push_try & push_rdy) begin
+        q[i].one <= pd[i%L].one;
+        q[i].off <= pd[i%L].off;
+        q[i].blk <= pd[i%L].blk;
+        q[i].d   <= pd[i%L].d;
+      end
+    end
+    if (push_try & push_rdy) begin
       for (int i = 0; i < IBM_N; i++)
       if (mtail[i]) begin
         meta[i]   <= push_meta;

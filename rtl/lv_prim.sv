@@ -51,6 +51,50 @@ module lv_aomux #(
     end
 endmodule
 
+// Selection of the next fetch address for one group of memories.  The prediction (fix) is late and the groups stand far apart: each
+// has a selection of its own, which synthesis maps alone and the placement can move to its group.  d: candidates in the order of f0_sel
+// in lv_frontend.  An access of the memories' owner (own, early) comes first.
+module lv_f0mux #(
+    parameter int unsigned N = 3,  // signals that fix the prediction of F1, one-hot or none
+    parameter int unsigned W = 8
+) (
+    input  logic                own,
+    input  logic [W-1:0]        o,
+    input  logic                rdv,  // redirect
+    input  logic                ok,   // fix counts
+    input  logic                go,   // F1 goes on
+    input  logic [N-1:0]        fix,
+    input  logic [N+2:0][W-1:0] d,
+    output logic [W-1:0]        y
+);
+  logic e;
+  logic [N+2:0] s;
+  assign e = ~rdv & ~own;
+  assign s = {rdv & ~own, fix & {N{ok & e}}, {2{e & ~(|(fix &{N{ok}}))}} & {go, ~go}};
+  always_comb
+    for (int b = 0; b < W; b++) begin
+      logic [N+3:0] t;
+      for (int i = 0; i < N + 3; i++) t[i] = s[i] & d[i][b];
+      t[N+3] = own & o[b];
+      y[b]   = |t;
+    end
+endmodule
+
+// A copy of a register for readers far away from the others.  A module of its own is mapped alone, so synthesis cannot merge
+// the copies again.
+module lv_dup #(
+    parameter int unsigned W = 1
+) (
+    input logic clk,
+    input logic rst_n,
+    input logic [W-1:0] d,
+    output logic [W-1:0] q
+);
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) q <= '0;
+    else q <= d;
+endmodule
+
 // Inverters that stay where they are: a module of its own is mapped alone, so synthesis cannot merge them.  Used to
 // drive a group of loads that will stand together.
 module lv_inv #(
@@ -184,7 +228,7 @@ endmodule
 // Radix-4 Booth recoding; the sign of every row is replaced by its complement
 // and a constant.  LV_MUL_DSP=1: made of DSP slices instead.
 `ifndef LV_MUL_DSP
-  `define LV_MUL_DSP 0
+`define LV_MUL_DSP 0
 `endif
 module lv_mul_csa #(
     parameter int unsigned P = 53,

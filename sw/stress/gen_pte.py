@@ -32,7 +32,11 @@ for _ in range(R.randrange(120, 220)):
             E("lbu x29, %d(x7)" % (R.randrange(0, 32) * 64)); t = lab(); E("beqz x29, %s" % t)
             for _ in range(R.randrange(1, 4)): access(i if R.random() < .7 else R.randrange(NP), True)
             out.append(t + ":")
-        E(R.choice(["sfence.vma", "sfence.vma", "li x30, %d\n  sfence.vma x30" % (0x40000000 + i * 4096)]))
+        if R.random() < .35:  # the same in parts (Svinval), for more than one page: the old entries may be used until sfence.inval.ir
+            E("sfence.w.inval")
+            for j in {i, *(R.randrange(NP) for _ in range(R.randrange(0, 4)))}: E("li x30, %d" % (0x40000000 + j * 4096)); E("sinval.vma x30, x0")
+            E("sfence.inval.ir")
+        else: E(R.choice(["sfence.vma", "sfence.vma", "li x30, %d\n  sfence.vma x30" % (0x40000000 + i * 4096)]))
         access(i, R.random() < .6)
         if R.random() < .5: access(i, R.random() < .6)
     elif k < .7: wrong(R.randrange(NP))

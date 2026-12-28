@@ -74,16 +74,21 @@ module lv_bpu
     // branch), fetch after the one in F1, the one in F1 again
     input logic f0_fire,
     input logic [NT+3:0] f0_sel,
+    input vpc_t [NT+3:0] f0_cand,  // candidates for the next address, as in f0_sel
     input vpc_t f0_pc,
     input redirect_t rd,
     // F1
     input vpc_t f1_pc,
+    input vpc_t f1_pcb,  // a copy of it for the comparison with the targets
     input logic f1_nopred,
+    input logic f1_go,  // block goes to F2 if neither the prediction nor a redirect stops it
     input logic f1_adv,  // block goes to F2
     output vpc_t f1_npc,  // next block according to the next-block table
     // F2
     input vpc_t f2_pc,
+    input vpc_t f2_pcb,  // a copy of it for the comparison with the tags
     input logic f2_replay,  // the block goes back to F1
+    input logic f2_ok,  // f2_fix counts
     input logic f2_done,  // the block leaves F2: update RAS
     output logic [NT:0] f2_sel,           // successor of the block, one-hot: branch t (bit t+1), next block (bit 0)
     output logic [NT:0] f2_fix,  // ... if it is not the one that has been fetched
@@ -133,32 +138,72 @@ module lv_bpu
   // After reset all rows are cleared through the same queue.
   logic tw_v, tw_go, tw_full, tw_q, cl_v;
   // The next address is chosen last: the row is compared with that of every candidate before.
-  logic tw_same, cw_same;
-  logic [ CXW-1:0] cw_row;
-  logic [TG_N-1:0] ww_same;
-  vpc_t [  NT+3:0] f0_cand;
-  assign f0_cand = {rd.pc, f2_tgt, f2_seq, f1_npc, f1_pc};
+  // So is the permission to write, and the memories get their enable signals from selections of their own (lv_f0mux).
+  logic [NT+3:0] tw_ok, cw_ok;  // the pending write may go if candidate i is chosen
+  logic [NT+3:0][TG_N-1:0] ww_ok;
+  logic [CXW-1:0] cw_row;
   logic tw_all;  // write to all banks
   logic [FSB-1:0] tw_bk, cw_bk;
   always_comb begin
-    tw_same = 1'b0;
-    cw_same = 1'b0;
     for (int unsigned b = 0; b < FSB; b++) begin
       tw_bk[b] = tw_all | (bk(tw_idx[0]) == b);
       cw_bk[b] = bk(cw_row[0]) == b;
-      for (int i = 0; i < NT + 4; i++) begin
+    end
+    for (int i = 0; i < NT + 4; i++) begin
+      logic t, w;
+      t = 1'b0;
+      w = 1'b0;
+      for (int unsigned b = 0; b < FSB; b++) begin
         vpc_t c;
         c = bank_pc(f0_cand[i], b);
-        tw_same |= f0_sel[i] & tw_bk[b] & (c[4+FSW+:3] == tw_idx[FSW+:3]);
-        cw_same |= f0_sel[i] & cw_bk[b] & (c[4+FSW+:3] == cw_row[FSW+:3]);
+        t |= tw_bk[b] & (c[4+FSW+:3] == tw_idx[FSW+:3]);
+        w |= cw_bk[b] & (c[4+FSW+:3] == cw_row[FSW+:3]);
       end
+      tw_ok[i] = tw_v & ~(f0_fire & t);
+      cw_ok[i] = cw_v & ~(f0_fire & w);
     end
   end
+  logic [NT+3:0][2*FSB:0] tw_c;
+  logic [NT+3:0][  FSB:0] cw_c;
+  always_comb
+    for (int i = 0; i < NT + 4; i++) begin
+      tw_c[i][0] = tw_ok[i];
+      cw_c[i][0] = cw_ok[i];
+      for (int b = 0; b < FSB; b++) begin
+        for (int w = 0; w < 2; w++) tw_c[i][1+2*b+w] = tw_ok[i] & tw_bk[b] & tw_way[w];
+        cw_c[i][1+b] = cw_ok[i] & cw_bk[b];
+      end
+    end
+  lv_f0mux #(
+      .N(NT + 1),
+      .W(2 * FSB + 1)
+  ) u_twg (
+      .own(1'b0),
+      .o  ('0),
+      .rdv(rd.valid),
+      .ok (f2_ok),
+      .go (f1_go),
+      .fix(f2_fix),
+      .d  (tw_c),
+      .y  ({btb_req.wen, tw_go})
+  );
+  lv_f0mux #(
+      .N(NT + 1),
+      .W(FSB + 1)
+  ) u_cwg (
+      .own(1'b0),
+      .o  ('0),
+      .rdv(rd.valid),
+      .ok (f2_ok),
+      .go (f1_go),
+      .fix(f2_fix),
+      .d  (cw_c),
+      .y  ({bht_req.wen, cw_go})
+  );
   logic  [       1:0] tw_way;
   logic  [   BXW-1:0] tw_idx;
   logic  [BTB_IW-1:0] cl_idx;
   btbe_t              tw_e;
-  assign tw_go = tw_v & ~(f0_fire & tw_same);
   lv_wrbuf #(
       .AW(BXW),
       .DW(BTB_EW + 3)
@@ -182,22 +227,39 @@ module lv_bpu
     we.target = upd.target[VAW-1:1];
   end
   assign btb_req.ren = f0_fire & BTB_ON;
-  always_comb
-    for (int unsigned b = 0; b < FSB; b++) begin
-      vpc_t p;
-      p = bank_pc(f0_pc, b);
-      btb_req.raddr[b] = p[4+FSW+:BTB_IW];
-      bht_req.raddr[b] = p[4+FSW+:BHT_IW];
-      btb_req.wen[b] = {2{tw_go & tw_bk[b]}} & tw_way;
-      bht_req.wen[b] = cw_go & cw_bk[b];
-    end
+  localparam int unsigned RIW = (BTB_IW > BHT_IW) ? BTB_IW : BHT_IW;
+  for (genvar b = 0; b < FSB; b++) begin : g_ra
+    logic [NT+3:0][RIW-1:0] c;
+    logic [RIW-1:0] y;
+    always_comb
+      for (int i = 0; i < NT + 4; i++) begin
+        vpc_t p;
+        p    = bank_pc(f0_cand[i], b);
+        c[i] = p[4+FSW+:RIW];
+      end
+    lv_f0mux #(
+        .N(NT + 1),
+        .W(RIW)
+    ) u_a (
+        .own(1'b0),
+        .o  ('0),
+        .rdv(rd.valid),
+        .ok (f2_ok),
+        .go (f1_go),
+        .fix(f2_fix),
+        .d  (c),
+        .y  (y)
+    );
+    assign btb_req.raddr[b] = y[BTB_IW-1:0];
+    assign bht_req.raddr[b] = y[BHT_IW-1:0];
+  end
   assign btb_req.waddr = tw_idx[FSW+:BTB_IW];
   assign btb_req.wdata = tw_e;
   // outputs of the SRAMs, for the block in F2
   bht_rd_t  ctr;
   tage_rd_t te;
   always_ff @(posedge clk)
-    if (f1_adv) begin
+    if (f1_go) begin
       re  <= BTB_ON ? btb_rd : '0;
       ctr <= bht_rd;
       te  <= tage_rd;
@@ -243,7 +305,6 @@ module lv_bpu
   logic [3:0] cw_mask;
   logic [1:0] cw_ctr, nctr;
   logic cw_v, cw_go, cw_push;
-  assign cw_go = cw_v & ~(f0_fire & cw_same);
   lv_wrbuf #(
       .AW(CXW),
       .DW(6)
@@ -273,6 +334,7 @@ module lv_bpu
   logic [FSB-1:0][TG_N-1:0][TG_IW-1:0] ix, f1_tix, f2_tix;
   logic [TG_N-1:0][TG_IW-1:0] nfx;
   logic [TG_N-1:0][  TXW-1:0] ww_row;  // {row, bank} of the pending writes
+  logic [TG_N-1:0] ww_v, ww_go;
   always_comb begin
     for (int unsigned t = 0; t < TG_N; t++) begin
       f1_fx[t]   = tg_fidx(t, f1_ghr);
@@ -286,14 +348,23 @@ module lv_bpu
     for (int t = 0; t < TG_N; t++) ix_c[i][b][t] = tg_row(bank_pc(f0_cand[i], b), fx_c[i][t]);
     ix_c[0] = f1_tix;
   end
-  lv_aomux #(
-      .N(NT + 4),
-      .W(FSB * TG_N * TG_IW)
-  ) u_ix (
-      .sel(f0_sel),
-      .d  (ix_c),
-      .y  (ix)
-  );
+  for (genvar b = 0; b < FSB; b++) begin : g_ix
+    logic [NT+3:0][TG_N-1:0][TG_IW-1:0] c;
+    always_comb for (int i = 0; i < NT + 4; i++) c[i] = ix_c[i][b];
+    lv_f0mux #(
+        .N(NT + 1),
+        .W(TG_N * TG_IW)
+    ) u_a (
+        .own(1'b0),
+        .o  ('0),
+        .rdv(rd.valid),
+        .ok (f2_ok),
+        .go (f1_go),
+        .fix(f2_fix),
+        .d  (c),
+        .y  (ix[b])
+    );
+  end
   lv_aomux #(
       .N(NT + 4),
       .W(TG_N * TG_IW)
@@ -303,11 +374,10 @@ module lv_bpu
       .y  (nfx)
   );
   always_comb
-    for (int t = 0; t < TG_N; t++) begin
-      ww_same[t] = 1'b0;
-      for (int i = 0; i < NT + 4; i++)
-      ww_same[t] |= f0_sel[i] & (ix_c[i][bk(ww_row[t][0])][t][2:0] == ww_row[t][FSW+:3]);
-    end
+    for (int i = 0; i < NT + 4; i++)
+      for (int t = 0; t < TG_N; t++)
+        ww_ok[i][t] =
+            ww_v[t] & ~(f0_fire & (ix_c[i][bk(ww_row[t][0])][t][2:0] == ww_row[t][FSW+:3]));
 
   // --------------------------------------------------------- next-block table
   // Written with every prediction of F2.  A block without a taken branch only takes an entry away the second
@@ -326,8 +396,22 @@ module lv_bpu
   logic [  PSW-1:0] f2_noff;
   vpc_t             ne_tgt;
   logic [GHR_W-1:0] f1_nghr;
-  assign ne = nb[f1_pc[4+:NB_W]];
-  assign ne_hit = nb_v[f1_pc[4 +: NB_W]] & (ne.tag == f1_pc[4+NB_W +: NB_TW]) & (ne.off >= PSW'(f1_pc[3:1])) & ~f1_nopred & ~init;
+  // The index has a register of its own, inverted so that synthesis keeps it apart from f1_pc: the table is a heavy load,
+  // and f1_pc has to be quick at the comparison with the targets of F2.
+  logic [NB_W-1:0] f1_nx, f1_ix;
+  assign f1_ix = ~f1_nx;
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) f1_nx <= '1;
+    else f1_nx <= (rd.valid | ~f2_replay) ? ~f0_pc[4+:NB_W] : ~f2_pc[4+:NB_W];
+`ifndef SYNTHESIS
+  always_ff @(posedge clk)
+    if (rst_n)
+      a_index :
+      assert (f1_ix == f1_pc[4+:NB_W])
+      else $error("index of the next-block table");
+`endif
+  assign ne = nb[f1_ix];
+  assign ne_hit = nb_v[f1_ix] & (ne.tag == f1_pc[4+NB_W +: NB_TW]) & (ne.off >= PSW'(f1_pc[3:1])) & ~f1_nopred & ~init;
   assign ne_tgt = ne.ret ? rtop : {f1_pc[VAW-1:NB_LW+1], ne.target, 1'b0};
   assign f1_npc = ne_hit ? ne_tgt : fetch_seq(f1_pc);
   assign f1_nghr = ne_hit ? hist_tk(f1_ghr, fetch_pos(f1_pc, ne.off), ne_tgt) : f1_ghr;
@@ -356,17 +440,19 @@ module lv_bpu
   logic [GHR_W-1:0]            f2_nghr;
   assign f2_seq = fetch_seq(f2_pc);
   assign f2_two = (FSB == 2) & ~(&f2_pc[5:4]);
-  assign eq_ret = f1_pc == rtop;
+  assign eq_ret = f1_pcb == rtop;
   always_comb begin
     for (int unsigned b = 0; b < FSB; b++) begin
-      vpc_t p;
+      vpc_t p, pb;
       p      = bank_pc(f2_pc, b);
+      pb     = bank_pc(f2_pcb, b);
       fst[b] = bk(f2_pc[4]) == b;
       bv[b]  = fst[b] | f2_two;
       for (int w = 0; w < 2; w++) begin
         logic [TG_N-1:0] tv, td;
         logic dir;
-        hit[b][w] = re[b][w].v & (re[b][w].tag == p[4+BXW +: BTB_TW]) & (~fst[b] | (re[b][w].off >= f2_pc[3:1])) & ~f2_np & bv[b];
+        hit[b][w] = re[b][w].v & (re[b][w].tag == pb[4+BXW+:BTB_TW]) &
+            ((bk(f2_pcb[4]) != b) | (re[b][w].off >= f2_pcb[3:1])) & ~f2_np & bv[b];
         for (int t = 0; t < TG_N; t++)
         tv[t] = tm[b][t] & tuse[b][t] & (te[b][t].slot == re[b][w].off);
         for (int t = 0; t < TG_N; t++) begin  // the longest history wins
@@ -379,7 +465,7 @@ module lv_bpu
         f2_off[2*b+w] = PSW'({~fst[b], re[b][w].off});
         brpc[2*b+w] = {p[VAW-1:4], re[b][w].off, 1'b0};
         // The block in F1 is the successor of this one.  It is right if the table chose the same branch and target.
-        same[2*b+w]    = f2_ntk & (f2_noff == f2_off[2*b+w]) & ((re[b][w].ty == BT_RET) ? eq_ret : (f1_pc == {re[b][w].target, 1'b0}));
+        same[2*b+w]    = f2_ntk & (f2_noff == f2_off[2*b+w]) & ((re[b][w].ty == BT_RET) ? eq_ret : (f1_pcb == {re[b][w].target, 1'b0}));
         gc[2*b+w+1] = hist_tk(f2_ghr, brpc[2*b+w], f2_tgt[2*b+w]);
       end
       first1[b] = re[b][1].off < re[b][0].off;
@@ -456,7 +542,7 @@ module lv_bpu
       end else if (|f0_sel[NT+2:2]) f1_ghr <= f2_nghr;
       else if (f1_adv) f1_ghr <= f1_nghr;
       // ---- F2
-      if (f1_adv) begin
+      if (f1_go) begin
         f2_ghr  <= f1_ghr;
         f2_tix  <= f1_tix;
         f2_tfx  <= f1_tfx;
@@ -557,7 +643,8 @@ module lv_bpu
       end
     always_ff @(posedge clk) begin
       if (a) tq[twp] <= trn_i[0];
-      if (c) tq[twp+2'(a)] <= trn_i[NBR-1];
+      if (c)
+        tq[2'(twp+2'(a))] <= trn_i[NBR-1];  // the outer cast: sv2v would let the sum grow beyond 3
     end
     always_comb begin
       trn = tq[trp];
@@ -626,17 +713,44 @@ module lv_bpu
 
   assign tage_req.ren   = f0_fire;
   assign tage_req.raddr = ix;
+  lv_f0mux #(
+      .N(NT + 1),
+      .W(TG_N)
+  ) u_wwg (
+      .own(1'b0),
+      .o  ('0),
+      .rdv(rd.valid),
+      .ok (f2_ok),
+      .go (f1_go),
+      .fix(f2_fix),
+      .d  (ww_ok),
+      .y  (ww_go)
+  );
+  for (genvar b = 0; b < FSB; b++) begin : g_we
+    logic [NT+3:0][TG_N-1:0] c;
+    always_comb
+      for (int i = 0; i < NT + 4; i++)
+        for (int t = 0; t < TG_N; t++) c[i][t] = ww_ok[i][t] & (bk(ww_row[t][0]) == b);
+    lv_f0mux #(
+        .N(NT + 1),
+        .W(TG_N)
+    ) u_g (
+        .own(1'b0),
+        .o  ('0),
+        .rdv(rd.valid),
+        .ok (f2_ok),
+        .go (f1_go),
+        .fix(f2_fix),
+        .d  (c),
+        .y  (tage_req.wen[b])
+    );
+  end
   for (genvar t = 0; t < TG_N; t++) begin : g_tw
-    logic w_v, go;
     logic [TXW-1:0] pa;
     if (FSB == 1) begin : g_b1
       assign pa = tg_row(trn.pc, trn.tfx[t]);
     end else begin : g_b2
       assign pa = TXW'({tg_row(trn.pc, trn.tfx[t]), trn.pc[4]});
-    end
-    assign go = w_v & ~(f0_fire & ww_same[t]);
-    for (genvar b = 0; b < FSB; b++) begin : g_b
-      assign tage_req.wen[b][t] = go & (bk(ww_row[t][0]) == b);
     end
     assign tage_req.waddr[t] = ww_row[t][FSW+:TG_IW];
     lv_wrbuf #(
@@ -649,8 +763,8 @@ module lv_bpu
         .full (),
         .paddr(pa),
         .pdata(wd[t]),
-        .go,
-        .v    (w_v),
+        .go   (ww_go[t]),
+        .v    (ww_v[t]),
         .addr (ww_row[t]),
         .data (tage_req.wdata[t])
     );

@@ -1,5 +1,5 @@
 // ============================================================================
-// RV64C -> 32-bit instruction expander (combinational)
+// RV64C, Zcb and Zcmop -> 32-bit instruction expander (combinational)
 // ============================================================================
 module lv_rvc (
     input  logic [15:0] c,
@@ -32,6 +32,8 @@ module lv_rvc (
   assign jimm   = {{10{c[12]}}, c[8], c[10:9], c[6], c[7], c[2], c[11], c[5:3], 1'b0};
   assign bimm   = {{5{c[12]}}, c[6:5], c[2], c[11:10], c[4:3], 1'b0};
   logic [11:0] sdspx;
+  logic imm0;
+  assign imm0  = ({c[12], c[6:2]} == 6'd0);
   assign sdspx = {3'b0, c[9:7], c[12:10], 3'b0};
 
   always_comb begin
@@ -48,6 +50,18 @@ module lv_rvc (
       5'b00_001: x = {ld, rs1p, 3'b011, rdp, FLD};
       5'b00_010: x = {lw, rs1p, 3'b010, rdp, LD};
       5'b00_011: x = {ld, rs1p, 3'b011, rdp, LD};
+      5'b00_100: begin  // Zcb: bytes and halfwords, offsets 0 to 3; c[6] of a halfword load chooses c.lh
+        case (c[12:10])
+          3'b000:  x = {10'd0, c[5], c[6], rs1p, 3'b100, rdp, LD};
+          3'b001:  x = {10'd0, c[5], 1'b0, rs1p, ~c[6], 2'b01, rdp, LD};
+          3'b010:  x = {7'd0, rs2p, rs1p, 3'b000, 3'd0, c[5], c[6], ST};
+          3'b011: begin
+            x   = {7'd0, rs2p, rs1p, 3'b001, 3'd0, c[5], 1'b0, ST};
+            ill = c[6];
+          end
+          default: ill = 1'b1;
+        endcase
+      end
       5'b00_101: x = {ld[11:5], rs2p, rs1p, 3'b011, ld[4:0], FST};
       5'b00_110: x = {lw[11:5], rs2p, rs1p, 3'b010, lw[4:0], ST};
       5'b00_111: x = {ld[11:5], rs2p, rs1p, 3'b011, ld[4:0], ST};
@@ -62,9 +76,9 @@ module lv_rvc (
         if (rd == 5'd2) begin
           x = {addi16, 5'd2, 3'b000, 5'd2, OPI};
         end else begin
-          x = {{15{c[12]}}, c[6:2], rd, LUI};
+          x = {{15{c[12]}}, c[6:2], rd & {5{~imm0}}, LUI};
         end
-        ill = ({c[12], c[6:2]} == 6'd0);
+        ill = imm0 & ~(rd[0] & ~rd[4]);  // Zcmop: c.lui x1, x3 ... x15 with 0 is c.mop.n and writes no register
       end
       5'b01_100: begin
         case (c[11:10])
@@ -75,13 +89,24 @@ module lv_rvc (
             case ({
               c[12], c[6:5]
             })
-              3'b000:  x = {7'b0100000, rs2p, rs1p, 3'b000, rs1p, OPR};
-              3'b001:  x = {7'b0000000, rs2p, rs1p, 3'b100, rs1p, OPR};
-              3'b010:  x = {7'b0000000, rs2p, rs1p, 3'b110, rs1p, OPR};
-              3'b011:  x = {7'b0000000, rs2p, rs1p, 3'b111, rs1p, OPR};
-              3'b100:  x = {7'b0100000, rs2p, rs1p, 3'b000, rs1p, OPRW};
-              3'b101:  x = {7'b0000000, rs2p, rs1p, 3'b000, rs1p, OPRW};
-              default: ill = 1'b1;
+              3'b000: x = {7'b0100000, rs2p, rs1p, 3'b000, rs1p, OPR};
+              3'b001: x = {7'b0000000, rs2p, rs1p, 3'b100, rs1p, OPR};
+              3'b010: x = {7'b0000000, rs2p, rs1p, 3'b110, rs1p, OPR};
+              3'b011: x = {7'b0000000, rs2p, rs1p, 3'b111, rs1p, OPR};
+              3'b100: x = {7'b0100000, rs2p, rs1p, 3'b000, rs1p, OPRW};
+              3'b101: x = {7'b0000000, rs2p, rs1p, 3'b000, rs1p, OPRW};
+              3'b110: x = {7'b0000001, rs2p, rs1p, 3'b000, rs1p, OPR};  // Zcb: c.mul
+              default: begin  // Zcb: one operand
+                case (c[4:2])
+                  3'd0: x = {12'h0ff, rs1p, 3'b111, rs1p, OPI};  // c.zext.b: andi
+                  3'd1: x = {12'h604, rs1p, 3'b001, rs1p, OPI};  // c.sext.b
+                  3'd2: x = {12'h080, rs1p, 3'b100, rs1p, OPRW};  // c.zext.h
+                  3'd3: x = {12'h605, rs1p, 3'b001, rs1p, OPI};  // c.sext.h
+                  3'd4: x = {12'h080, rs1p, 3'b000, rs1p, OPRW};  // c.zext.w: add.uw with x0
+                  3'd5: x = {12'hfff, rs1p, 3'b100, rs1p, OPI};  // c.not: xori
+                  default: ill = 1'b1;
+                endcase
+              end
             endcase
           end
         endcase

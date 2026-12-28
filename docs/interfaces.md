@@ -9,7 +9,7 @@ memories, made with OpenRAM; it has the same ports without the SRAM and trace po
 2. Provide the memories: `lv_top` uses modules with the names and pins of the OpenRAM macros, `lvram_ic_tag`, `lvram_dc_tag`,
    `lvram_dc_dat`, `lvram_stlb`, `lvram_btb`, `lvram_bht` and `lvram_tage`. For an FPGA they can be made of block RAM. The rules
    for them are below. Or connect other memories to the SRAM ports of `lv_core`.
-3. Set the options as macros of the whole compilation, for example `+define+LV_ISSUE=4 +define+LV_ROB_N=64`. No file has to be
+3. Set the options as macros of the whole compilation, for example `+define+LV_ISSUE=2 +define+LV_ROB_N=32`. No file has to be
    changed. An option that is not set has its default, and illegal values of most options stop the build with a message.
 4. Define `SYNTHESIS` for synthesis.
 
@@ -17,7 +17,7 @@ memories, made with OpenRAM; it has the same ports without the SRAM and trace po
 
 | Macro | Default with 1, 2, 4 issues | Meaning |
 |---|---|---|
-| `LV_ISSUE` | 2 | instructions per cycle: 1, 2, 4. All other defaults follow from it |
+| `LV_ISSUE` | 4 without the macro | instructions per cycle: 1, 2, 4. All other defaults follow from it |
 | `LV_OOO` | 1 | 1: out of order, 0: issue in program order |
 | `LV_ROB_N` | 32, 64, 128 | reorder buffer: a power of two from 4 to 256, at least twice `LV_ISSUE` |
 | `LV_NPI` | 64, 96, 128 | integer physical registers: a multiple of 16 from 48 to 128 |

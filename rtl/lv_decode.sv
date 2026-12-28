@@ -392,8 +392,22 @@ module lv_decode
               d.flush = 1;
               ill = (prv == PRV_U) | (prv == PRV_S & tw);
             end
+            // Zawrs: wrs.nto and wrs.sto may end at any time and do so at once, so they never time out either (mstatus.TW).
+            // Nobody else writes to the caches of this core, so only an interrupt could end the wait.
+            12'h00D, 12'h01D: ;
+            // Svinval: a sinval.vma has to have an effect only behind the next sfence.inval.ir, which empties the TLBs for all of
+            // them at once.  It also waits for all stores, so sfence.w.inval has nothing to do.
+            12'h180: ill = (prv == PRV_U);
+            12'h181: begin
+              d.fu = FU_SYS;
+              d.op = SYS_SFENCE;
+              d.flush = 1;
+              ill = (prv == PRV_U);
+            end
             default: begin
-              if (f7 == 7'b0001001) begin
+              if (f7 == 7'b0001011) begin
+                ill = (prv == PRV_U) | (prv == PRV_S & tvm);
+              end else if (f7 == 7'b0001001) begin
                 d.fu = FU_SYS;
                 d.op = SYS_SFENCE;
                 d.flush = 1;
@@ -401,13 +415,20 @@ module lv_decode
               end else ill = 1;
             end
           endcase
-          if (rd != 5'd0 || (f7 != 7'b0001001 && rs1 != 5'd0)) ill = 1;
+          // only sfence.vma and sinval.vma have a register rs1
+          if (rd != 5'd0 || ({f7[6:2], f7[0]} != 6'b000101 && rs1 != 5'd0)) ill = 1;
           if (ill) begin
             d.exc = 0;
             d.is_xret = 0;
           end
         end else if (f3 == 3'd4) begin
-          ill = 1;
+          // Zimop: mop.r.n and mop.rr.n write zero.  The result does not depend on rs1 and rs2, also not for the memory order.
+          d.fu = FU_ALU;
+          d.op = ALU_LUI;
+          d.rd_v = 1;
+          d.use_imm = 1;
+          d.imm = '0;
+          ill = ~i[31] | (|i[29:28]) | (~i[25] & (i[24:22] != 3'b111));
         end else begin
           d.fu      = FU_CSR;
           d.op      = {3'b0, f3};

@@ -6,17 +6,25 @@
 // ============================================================================
 module lv_icache
   import lv_pkg::*;
-(
+#(
+    localparam int unsigned NT = 2 * FSB  // branches in a fetch block
+) (
     input logic clk,
     input logic rst_n,
     input logic inval,  // FENCE.I
     // F0: array read
     input logic f0_fire,
     input logic f0_idle,  // no fetch wants the arrays in this cycle
-    input logic [11:4] f0_idx,
+    input logic [NT+3:0][7:0] f0_cix,  // address bits 11:4 of the candidates; what selects one of them, as in lv_frontend
+    input logic rdv,
+    input logic f2_ok,
+    input logic [NT:0] f2_fix,
+    input logic f1_go,
     output logic arr_busy,  // arrays used internally this cycle
     // F1 -> F2: tags and data are registered; the physical address is already compared with the fill buffers
     input logic f1_adv,
+    input logic f1_cap,  // the tags read for F1 may be taken; always set with f1_adv
+    input logic f1_dcap,  // the data may be taken: early, also set if F2 waits for a miss
     input logic [PAW-1:6] f1_pa,
     // F2: hit
     input logic f2_lookup,  // valid, translated, no fault
@@ -96,9 +104,52 @@ module lv_icache
   logic [5:0] vset;  // set of the last read
   logic       rd_en;
 
-  assign arr_busy      = inst_v | pf_rd;
-  assign rd_en         = f0_fire;
-  assign aset          = inst_v ? fa_i[11:6] : pf_rd ? pf_line[11:6] : f0_idx[11:6];
+  assign arr_busy = inst_v | pf_rd;
+  assign rd_en    = f0_fire;
+  // The next fetch address is late and has a long way to the memories.  Tags and each data bank select it on their own.
+  logic [NT+3:0][SET_W-1:0] ct;
+  logic [NT+3:0][FSB-1:0][SET_W+1-FSW:0] cd;
+  always_comb
+    for (int i = 0; i < NT + 4; i++) begin
+      logic [7:0] c;
+      c     = f0_cix[i];
+      ct[i] = c[7:2];
+      for (int unsigned b = 0; b < FSB; b++) begin
+        vpc_t p;
+        p        = bank_pc(VAW'({c, 4'b0}), b);
+        cd[i][b] = (SET_W + 2 - FSW)'({c[7:2], p[5:4]} >> FSW);
+      end
+    end
+  lv_f0mux #(
+      .N(NT + 1),
+      .W(SET_W)
+  ) u_at (
+      .own(arr_busy),
+      .o  (inst_v ? fa_i[11:6] : pf_line[11:6]),
+      .rdv,
+      .ok (f2_ok),
+      .go (f1_go),
+      .fix(f2_fix),
+      .d  (ct),
+      .y  (aset)
+  );
+  for (genvar b = 0; b < FSB; b++) begin : g_ad
+    logic [NT+3:0][SET_W+1-FSW:0] c;
+    always_comb for (int i = 0; i < NT + 4; i++) c[i] = cd[i][b];
+    lv_f0mux #(
+        .N(NT + 1),
+        .W(SET_W + 2 - FSW)
+    ) u_a (
+        .own(inst_v),
+        .o  ((SET_W + 2 - FSW)'({fa_i[11:6], inst_c} >> FSW)),
+        .rdv,
+        .ok (f2_ok),
+        .go (f1_go),
+        .fix(f2_fix),
+        .d  (c),
+        .y  (dat_req.addr[b])
+    );
+  end
 
   assign tag_req.en    = (inst_v & inst_l) | pf_rd | rd_en;
   assign tag_req.we    = inst_v;
@@ -110,12 +161,8 @@ module lv_icache
   assign fd_i          = fdata[inst_b];
   assign dat_req.wdata = fd_i[inst_c];
   always_comb
-    for (int unsigned b = 0; b < FSB; b++) begin
-      vpc_t p;
-      p = bank_pc(VAW'({f0_idx, 4'b0}), b);
-      dat_req.addr[b] = (SET_W + 2 - FSW)'({aset, inst_v ? inst_c : p[5:4]} >> FSW);
-      dat_req.en[b]   = ({W{inst_v & ((FSB == 1) | (inst_c[0] == (b == 1)))}} & iway) | {W{rd_en}};       // never both: f0_fire waits for arr_busy
-    end
+    for (int unsigned b = 0; b < FSB; b++)
+      dat_req.en[b] = ({W{inst_v & ((FSB == 1) | (inst_c[0] == (b == 1)))}} & iway) | {W{rd_en}};  // never both: f0_fire waits for arr_busy
 
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
@@ -137,10 +184,8 @@ module lv_icache
   // The outputs of the macros go straight into registers.  Tags of the prefetch have their own, because
   // the instruction in F2 still needs the others.
   always_ff @(posedge clk) begin
-    if (f1_adv) begin
-      f2_dq <= dat_rd;
-      tag_q <= tag_rd;
-    end
+    if (f1_dcap) f2_dq <= dat_rd;
+    if (f1_cap) tag_q <= tag_rd;
     if (pfs == PF_CAP) begin
       pf_tag <= tag_rd;
       pf_val <= val_q;
@@ -199,6 +244,14 @@ module lv_icache
   end
   assign f2_hit = f2_lookup & ((|hw) | (|fok));
   assign f2_err = |(fok & ferr);
+
+`ifndef SYNTHESIS
+  ic_dat_rd_t ref_dq;  // the data as they are if they are taken with the tags
+  always_ff @(posedge clk) if (f1_cap) ref_dq <= dat_rd;
+  a_dq :
+  assert property (@(posedge clk) disable iff (!rst_n) (f2_hit && (|hw) && !(|fok)) |-> f2_dq == ref_dq)
+  else $error("data of F2 overwritten");
+`endif
 
   // ------------------------------------------------------------- miss handling
   logic miss, afree, aidx, alloc;

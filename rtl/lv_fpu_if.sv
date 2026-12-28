@@ -23,22 +23,23 @@ interface lv_fpu_if;
   logic [2:0] rm;  // resolved rounding mode (never DYN)
   logic [63:0] a, b, c;
   logic [63:0] ia;  // integer operand
-  // fixed-latency result
-  logic [63:0] rsp_data;
-  logic [ 4:0] rsp_flags;  // {NV, DZ, OF, UF, NX}
+  logic [63:0] rsp_data;  // result: of the units with a fixed latency, or of the divider with div_sel
+  logic [63:0] rsp_int;  // the same if the result is an integer: these come from fewer units
+  logic [4:0] rsp_flags;  // {NV, DZ, OF, UF, NX}
   // iterative unit
-  logic        div_done;
+  logic div_done;
   logic [63:0] div_data;
-  logic [ 4:0] div_flags;
-  logic        div_take;
-  logic        div_kill;
+  logic [4:0] div_flags;
+  logic div_take;
+  logic div_kill;
+  logic div_sel;  // the result of this cycle is that of the divider
 
   modport core(
-      output req, op, fmt, rm, a, b, c, ia, div_take, div_kill,
-      input rsp_data, rsp_flags, div_done, div_data, div_flags
+      output req, op, fmt, rm, a, b, c, ia, div_take, div_kill, div_sel,
+      input rsp_data, rsp_int, rsp_flags, div_done, div_data, div_flags
   );
   modport unit(
-      input req, op, fmt, rm, a, b, c, ia, div_take, div_kill,
-      output rsp_data, rsp_flags, div_done, div_data, div_flags
+      input req, op, fmt, rm, a, b, c, ia, div_take, div_kill, div_sel,
+      output rsp_data, rsp_int, rsp_flags, div_done, div_data, div_flags
   );
 endinterface

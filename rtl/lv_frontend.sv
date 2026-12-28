@@ -78,7 +78,11 @@ module lv_frontend
   // -------------------------------------------------------------- fetch pipe
   logic f1_rd, f1_np, f2_v, f2_np;  // f1_rd: the SRAMs are being read for the block in F1
   logic f2_fxd;  // F1 has got the right successor of the block in F2
-  vpc_t f1_pc, f2_pc;
+  vpc_t
+      f1_pc,
+      f2_pc,
+      f1_pcb,
+      f2_pcb;  // f1_pcb, f2_pcb: copies of f1_pc and f2_pc that stand at the branch target buffer
   logic halt, twait, stop;  // stopped after a fault / ITLB miss
   logic f0_fire, park;
   vpc_t f0_pc, f1_npc;
@@ -110,18 +114,31 @@ module lv_frontend
   logic [NT-1:0][PSW-1:0] f2_off;
   logic [NT+3:0]          f0_sel;
   assign stop = halt | twait;
-  assign fix = f2_fix & {(NT + 1) {f2_v & ~f2_fxd & ~f2_miss_tlb & ~f2_flt}};
+  logic f2_ok;  // the prediction of F2 counts
+  assign f2_ok = f2_v & ~f2_fxd & ~f2_miss_tlb & ~f2_flt;
+  assign fix = f2_fix & {(NT + 1) {f2_ok}};
   assign f1_go = f1_rd & ~stop & (~f2_v | f2_done);
   assign f1_adv = f0_sel[1];
+  // All that comes with the block to F2 is taken without a look at the prediction and the redirect, which are late and
+  // would have to reach thousands of registers.  If they stop F1, F2 is done or cancelled: nobody needs its data.
+  logic f1_cap;
+  assign f1_cap = f1_go;
+  // The data of the cache do not even wait for the hit of F2.  If F2 stays although the buffer has room, it has missed: its tags
+  // stay, so it cannot hit in the arrays any more and gets its data from the fill buffer.
+  logic f1_dcap;
+  assign f1_dcap = f1_rd & ~stop & (~f2_v | push_rdy);
   assign f0_sel = {
     rd.valid, {(NT + 1) {~rd.valid}} & fix, {2{~rd.valid & ~(|fix)}} & {f1_go, ~f1_go}
   };
+  // The memories have selections of their own (lv_f0mux), from the same candidates.
+  vpc_t [NT+3:0] f0_cand;
+  assign f0_cand = {rd.pc, f2_tgt, f2_seq, f1_npc, f1_pc};
   lv_aomux #(
       .N(NT + 4),
       .W(VAW)
   ) u_f0pc (
       .sel(f0_sel),
-      .d  ({rd.pc, f2_tgt, f2_seq, f1_npc, f1_pc}),
+      .d  (f0_cand),
       .y  (f0_pc)
   );
   // Data read now could not be taken in the next cycle: the instruction buffer is too full for the block in F2.
@@ -206,6 +223,35 @@ module lv_frontend
   end
   assign push_cause = f2_flt ? f2_cause : EXC_IACCESS;
 
+  lv_dup #(
+      .W(VAW)
+  ) u_f1pc (
+      .clk,
+      .rst_n,
+      .d((rd.valid | ~f2_replay) ? f0_pc : f2_pc),
+      .q(f1_pcb)
+  );
+  lv_dup #(
+      .W(VAW)
+  ) u_f2pc (
+      .clk,
+      .rst_n,
+      .d(f1_cap ? f1_pc : f2_pc),
+      .q(f2_pcb)
+  );
+`ifndef SYNTHESIS
+  always_ff @(posedge clk)
+    if (rst_n)
+      a_f2pc :
+      assert (f2_pcb == f2_pc && f1_pcb == f1_pc)
+      else $error("copies of f1_pc and f2_pc");
+  a_sel :
+  assert property (@(posedge clk) disable iff (!rst_n) $onehot(f0_sel))
+  else $error("selection of the next address");
+  a_cap :  // what F1 brings without going on is not used
+  assert property (@(posedge clk) disable iff (!rst_n) f1_cap && !f1_adv |=> !f2_v)
+  else $error("F2 lost its data");
+`endif
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       f1_rd <= 1'b0;
@@ -233,15 +279,17 @@ module lv_frontend
       else if (f2_replay) f1_np <= f2_np;
       else if ((|fix) | f1_adv) f1_np <= 1'b0;
       // ---- F1 -> F2
-      if (f1_adv) begin
-        f2_v        <= 1'b1;
-        f2_fxd      <= 1'b0;
+      if (f1_cap) begin
         f2_pc       <= f1_pc;
         f2_np       <= f1_np;
         f2_ppn      <= f1_ppn;
         f2_miss_tlb <= ivm & ~i_nc & ~itlb_hit & ~i_frhit;
         f2_flt      <= ivm & (i_nc | (~itlb_hit & i_frhit));
         f2_cause    <= i_nc ? EXC_IPAGE : fr_cause;
+      end
+      if (f1_adv) begin
+        f2_v   <= 1'b1;
+        f2_fxd <= 1'b0;
       end else begin
         if (rd.valid | f2_replay | f2_done) f2_v <= 1'b0;
         if (|fix) f2_fxd <= 1'b1;
@@ -292,14 +340,19 @@ module lv_frontend
       .rst_n,
       .f0_fire,
       .f0_sel,
+      .f0_cand,
       .f0_pc,
       .rd,
       .f1_pc,
+      .f1_pcb,
       .f1_nopred(f1_np),
+      .f1_go,
       .f1_adv,
       .f1_npc,
       .f2_pc,
+      .f2_pcb,
       .f2_replay,
+      .f2_ok,
       .f2_done  (f2_done & ~f2_flt),
       .f2_sel,
       .f2_fix,
@@ -319,15 +372,28 @@ module lv_frontend
   );
 
   // -------------------------------------------------------------------- cache
+  logic [NT+3:0][7:0] f0_cix;  // index part of the candidates
+  always_comb
+    for (int i = 0; i < NT + 4; i++) begin
+      vpc_t c;
+      c         = f0_cand[i];
+      f0_cix[i] = c[11:4];
+    end
   lv_icache u_ic (
       .clk,
       .rst_n,
       .inval    (fencei),
       .f0_fire,
       .f0_idle  (park | stop),
-      .f0_idx   (f0_pc[11:4]),
+      .f0_cix,
+      .rdv      (rd.valid),
+      .f2_ok,
+      .f2_fix,
+      .f1_go,
       .arr_busy,
       .f1_adv,
+      .f1_cap,
+      .f1_dcap,
       .f1_pa    ({f1_ppn, f1_pc[11:6]}),
       .f2_lookup(f2_look),
       .f2_nc    (f2_pma_bad | f2_pma_q),
@@ -412,6 +478,7 @@ module lv_frontend
       .flush    (rd.valid),
       .push_rdy,
       .push_near,
+      .push_try (f2_v),
       .push_v,
       .push_data,
       .push_pc  (f2_pc),
@@ -462,7 +529,7 @@ module lv_frontend
     end else begin
       x_wp  <= x_wp ^ x_push;
       x_rp  <= x_rp ^ x_pop;
-      x_cnt <= x_cnt + 2'(x_push) - 2'(x_pop);
+      x_cnt <= x_pop ? x_cnt - 2'(!x_push) : x_cnt + 2'(x_push);  // x_pop is late and only chooses
     end
   always_ff @(posedge clk)
     if (~x_cnt[1])

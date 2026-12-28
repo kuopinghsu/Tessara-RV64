@@ -29,7 +29,8 @@ module lv_iq
     // enqueue
     output logic [DW-1:0] free,  // room for one, two ...
     output logic [$clog2(N+1)-1:0] occ,
-    input logic [DW-1:0] enq_v,  // at most NE of them
+    input logic [DW-1:0] enq_c,  // instructions for this queue; known early
+    input logic [DW-1:0] enq_v,  // they are taken, the older ones first; at most NE
     input logic [DW-1:0][PW-1:0] enq_pl,
     input rob_t [DW-1:0] enq_rob,
     input logic [DW-1:0][2:0] enq_cls,
@@ -173,28 +174,47 @@ module lv_iq
 
   // -------------------------------------------------------------- free entries
   localparam int unsigned CW = $clog2(N + 1);
-  localparam int unsigned IW = $clog2(N);
-  logic [NE-1:0][IW-1:0] fe;  // the first NE free entries
-  logic [DW-1:0][IW-1:0] ix;  // entry of each slot
-  logic [CW-1:0]         pc;
-  logic [  NE:0]         ne;  // instructions of this cycle, one-hot
+  // All one-hot, and all from registers: the enqueue strobes arrive late and only open the entries that have been chosen.
+  typedef logic [NE-1:0] cnt_t;  // [k]: exactly k; nothing set: NE or more
+  function automatic cnt_t cnt_add(input cnt_t a, input cnt_t b);
+    cnt_add = '0;
+    for (int x = 0; x < NE; x++) for (int y = 0; x + y < NE; y++) cnt_add[x+y] |= a[x] & b[y];
+  endfunction
+  function automatic cnt_t cnt_one(input logic x);
+    cnt_one    = '0;
+    cnt_one[0] = ~x;
+    if (NE > 1) cnt_one[NE>1] = x;
+  endfunction
+  localparam int unsigned LN = $clog2(N);
+  logic [NE-1:0][N-1:0] fo;  // the first NE free entries
+  logic [DW-1:0][NE-1:0] po;  // position of each slot among those for this queue
+  logic [DW-1:0][N-1:0] ew;  // entry of each slot
+  logic [N-1:0] en;  // entries written
+  logic [CW-1:0] pc;
+  logic [NE:0] ne;  // instructions of this cycle, one-hot
   always_comb begin
-    logic [N-1:0] u;
-    u  = val;
-    fe = '0;
-    pc = '0;
-    for (int e = 0; e < NE; e++) begin
-      for (int i = N - 1; i >= 0; i--) if (!u[i]) fe[e] = IW'(i);
-      u[fe[e]] = 1'b1;
-    end
-    for (int i = 0; i < N; i++) pc = pc + CW'(val[i]);
+    cnt_t [LN:0][N-1:0] pf;  // free entries among the 2^l up to this one
+    cnt_t c;
+    pf = '0;
+    for (int i = 0; i < N; i++) pf[0][i] = cnt_one(~val[i]);
+    for (int l = 0; l < LN; l++)
+    for (int i = 0; i < N; i++)
+    pf[l+1][i] = (i >= (1 << l)) ? cnt_add(pf[l][i], pf[l][(i >= (1 << l)) ? i - (1 << l) : 0]) :
+        pf[l][i];
+    for (int e = 0; e < NE; e++)
+    for (int i = 0; i < N; i++) fo[e][i] = ~val[i] & ((i == 0) ? (e == 0) : pf[LN][i-(i!=0)][e]);
+    c = cnt_one(1'b0);
     for (int s = 0; s < DW; s++) begin
-      logic [$clog2(DW+1)-1:0] n;
-      n = '0;
-      for (int k = 0; k < s; k++) n = n + ($clog2(DW + 1))'(enq_v[k]);
-      ix[s] = fe[0];
-      for (int e = 1; e < NE; e++) if (32'(n) == e) ix[s] = fe[e];
+      po[s] = c;
+      c = cnt_add(c, cnt_one(enq_c[s]));
     end
+    ew = '0;
+    for (int s = 0; s < DW; s++)
+    for (int e = 0; e < NE; e++) ew[s] |= {N{enq_c[s] & po[s][e]}} & fo[e];
+    en = '0;
+    for (int s = 0; s < DW; s++) en |= {N{enq_v[s]}} & ew[s];
+    pc = '0;
+    for (int i = 0; i < N; i++) pc = pc + CW'(val[i]);
     for (int k = 0; k <= NE; k++) ne[k] = $countones(enq_v) == k;
   end
   // Occupancy is registered: enqueues count at once, freed entries one cycle
@@ -220,6 +240,11 @@ module lv_iq
   a_ne :
   assert property (@(posedge clk) disable iff (!rst_n) $countones(enq_v) <= NE)
   else $error("too many instructions for an issue queue");
+  for (genvar s = 1; s < DW; s++) begin : g_a
+    a_ord :
+    assert property (@(posedge clk) disable iff (!rst_n) enq_v[s] |-> enq_c[s] && ((enq_c ^ enq_v) & DW'((1 << s) - 1)) == '0)
+    else $error("an instruction overtakes an older one on its way into the queue");
+  end
 `endif
 
   // ------------------------------------------------------------- source update
@@ -269,6 +294,38 @@ module lv_iq
       end
     end
 
+  // what an entry gets if it is written
+  logic  [N-1:0]                     nx_hw;
+  logic  [N-1:0][  PW-1:0]           nx_pl;
+  rob_t  [N-1:0]                     nx_rob;
+  logic  [N-1:0][     2:0]           nx_cls;
+  ptag_t [N-1:0][NSRC-1:0]           nx_tag;
+  logic  [N-1:0][NSRC-1:0]           nx_rdy;
+  logic  [N-1:0][NSRC-1:0][LDVW-1:0] nx_ldv;
+  logic  [N-1:0][   N-1:0]           nx_old;
+  always_comb begin
+    nx_hw  = '0;
+    nx_pl  = '0;
+    nx_rob = '0;
+    nx_cls = '0;
+    nx_tag = '0;
+    nx_rdy = '0;
+    nx_ldv = '0;
+    for (int i = 0; i < N; i++) begin
+      nx_old[i] = val;
+      for (int s = 0; s < DW; s++) begin
+        nx_hw[i] |= ew[s][i] & enq_head[s];
+        nx_pl[i] |= {PW{ew[s][i]}} & enq_pl[s];
+        nx_rob[i] |= {$bits(rob_t) {ew[s][i]}} & enq_rob[s];
+        nx_cls[i] |= {3{ew[s][i]}} & enq_cls[s];
+        nx_tag[i] |= {NSRC * TGW{ew[s][i]}} & enq_tag[s];
+        nx_rdy[i] |= {NSRC{ew[s][i]}} & enq_rdy[s];
+        nx_ldv[i] |= {NSRC * LDVW{ew[s][i]}} & enq_ldv[s];
+        for (int k = 0; k < s; k++) nx_old[i] |= {N{ew[s][i]}} & ew[k];
+      end
+    end
+  end
+
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       val <= '0;
@@ -299,26 +356,25 @@ module lv_iq
           isd[i] <= 1'b0;
         end
       end
-      for (int s = 0; s < DW; s++)
-      if (enq_v[s]) begin
-        val[ix[s]] <= 1'b1;
-        isd[ix[s]] <= 1'b0;
-        hw[ix[s]] <= enq_head[s];
-        hok[ix[s]] <= ~enq_head[s];
-        rdy[ix[s]] <= enq_rdy[s];
-        ldv[ix[s]] <= enq_ldv[s];
-        older[ix[s]] <= val;
-        for (int i = 0; i < N; i++) if (i != int'(ix[s])) older[i][ix[s]] <= 1'b0;
-        for (int k = 0; k < s; k++) if (enq_v[k]) older[ix[s]][ix[k]] <= 1'b1;
+      for (int i = 0; i < N; i++) for (int j = 0; j < N; j++) if (en[j]) older[i][j] <= 1'b0;
+      for (int i = 0; i < N; i++)
+      if (en[i]) begin
+        val[i]   <= 1'b1;
+        isd[i]   <= 1'b0;
+        hw[i]    <= nx_hw[i];
+        hok[i]   <= ~nx_hw[i];
+        rdy[i]   <= nx_rdy[i];
+        ldv[i]   <= nx_ldv[i];
+        older[i] <= nx_old[i];
       end
     end
   end
   always_ff @(posedge clk)
-    for (int s = 0; s < DW; s++)
-      if (enq_v[s]) begin
-        pl[ix[s]]  <= enq_pl[s];
-        rob[ix[s]] <= enq_rob[s];
-        cls[ix[s]] <= enq_cls[s];
-        tag[ix[s]] <= enq_tag[s];
+    for (int i = 0; i < N; i++)
+      if (en[i]) begin
+        pl[i]  <= nx_pl[i];
+        rob[i] <= nx_rob[i];
+        cls[i] <= nx_cls[i];
+        tag[i] <= nx_tag[i];
       end
 endmodule

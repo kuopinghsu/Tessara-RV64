@@ -1,8 +1,8 @@
-# step limits: earlier clock for memories with late data, moves the last late cells behind memory outputs, repairs outputs with
-# too much load or too flat edges                                                                             -> limits.odb
+# step limits: earlier clock for memories with late data, later clock for late registers with time to spare behind them, moves the last
+# late cells behind memory outputs, repairs outputs with too much load or too flat edges                       -> limits.odb
 # moves: most rounds of the first part; margin: slack in ns that these rounds aim at; limits.log ends with the check of all limits
 source /syn/setup.tcl
-array set opt {from pull moves 6 margin 0.005}; array set opt $::env(OPTS)
+array set opt {from pull moves 6 margin 0.02}; array set opt $::env(OPTS)
 proc ws {} { return [expr {[sta::worst_slack_cmd max] * 1e9}] }
 proc hs {} { return [expr {[sta::worst_slack_cmd min] * 1e9}] }
 proc mid {o} { set r [$o getBBox]; return [list [expr {([$r xMin] + [$r xMax]) / 2}] [expr {([$r yMin] + [$r yMax]) / 2}]] }
@@ -45,6 +45,27 @@ proc behind_mem {ff} {                                               ;# {output 
       if {$net eq "" || [[[$o getInst] getMaster] isBlock]} { set net [$t getNet] } }
     if {$net eq ""} { return {} } }
   return {} }
+
+# Other late registers get the clock later, about 0.018 ns for each buffer, if the paths behind them have that time to spare and no data come too early.
+proc slack {t w} { set v [get_property [get_pins "[[$t getInst] getName]/[[$t getMTerm] getName]"] $w]; return [expr {[string is double -strict $v] ? $v : 9}] }
+proc later {margin} { global b clkl; set n 0; set u [$b getDbUnitsPerMicron]
+  set late {}; foreach p [find_timing_paths -path_delay max -group_path_count 500 -slack_max $margin] {       ;# first all of them: a new buffer ends the paths
+    lappend late [get_property $p slack] [file dirname [get_full_name [get_property $p endpoint]]] }
+  foreach {d name} $late { set i [$b findInst $name]
+    if {$i eq "NULL" || ![string match *DFF* [[$i getMaster] getName]] || [behind_mem $i] ne {}} continue
+    set h [slack [$i findITerm D] slack_min]; set q 9
+    foreach o {Q QN} { set t [$i findITerm $o]; if {$t ne "NULL" && [$t getNet] ne "NULL"} { set v [slack $t slack_max]; if {$v < $q} { set q $v } } }
+    set c [expr {int(ceil(($margin - $d) / 0.018))}]; while {$c > 0 && ($q - 0.018 * $c < $margin || $h - 0.018 * $c < 0.03)} { incr c -1 }
+    say "[$i getName]: slack [format %.3f $d], behind it [format %.3f $q], hold [format %.3f $h]: $c clock buffers"
+    set ck [$i findITerm CK]; lassign [$ck getAvgXY] ok x y
+    for {set j 0} {$j < $c} {incr j} { incr n
+      insert_buffer -buffer_cell BUF_X4 -location [list [expr {$x / $u}] [expr {$y / $u}]] -load_pins [get_pins "[$i getName]/CK"] -buffer_name clklat_[incr clkl] -net_name clklat_n_$clkl } }
+  return $n }
+set clkl 0
+for {set k 1} {$k <= 3 && $opt(moves) && $best < $opt(margin) && [later $opt(margin)] > 0} {incr k} {
+  legal; if {[hs] < 0.03} { repair_timing -hold -hold_margin 0.03 -allow_setup_violations; legal }
+  if {[ws] > $best} { set best [ws]; write_db $O/limits.odb } }
+
 for {set k 1} {$k <= $opt(moves) && $best < $opt(margin)} {incr k} {
   set late {}; foreach p [find_timing_paths -path_delay max -group_path_count 2000 -slack_max $opt(margin)] {   ;# one path for each end point
     lappend late [list [get_property $p slack] [get_full_name [get_property $p endpoint]]] }
@@ -75,5 +96,6 @@ write_db $O/limits.odb; write_verilog $O/chip.v               ;# the netlist for
 timing "step finished"; say "hold: worst slack [format %.3f [hs]] ns"
 say "[over] outputs over a limit of load, slope or fanout"
 set n 0; foreach p [find_timing_paths -path_delay max -group_path_count 100000 -slack_max 0.0] { incr n }; say "$n end points late"
-report_check_types -min_pulse_width -violators
+report_check_types -min_pulse_width -violators > $O/pulses.txt; set f [open $O/pulses.txt]; set r [read $f]; close $f; puts $r
+say "[regexp -all VIOLATED $r] clock pulses too short"
 report_design_area; exit

@@ -193,12 +193,12 @@ module lv_mmu
         end
         S_L2W:   st <= S_L2CK;
         S_L2CK: begin
-          lvl  <= 2'd2;
-          base <= cx.ppn;
+          lvl   <= 2'd2;
+          base  <= cx.ppn;
+          r_ent <= l2e;  // counts only with r_fill: must not wait for the permissions
           if (l2h) begin
             st <= S_DONE;
             r_fill <= 1'b1;
-            r_ent <= l2e;
             l2h_q <= 1'b1;
           end else st <= S_REQ;
         end
@@ -215,6 +215,7 @@ module lv_mmu
         end
         S_CHK: begin
           st <= S_DONE;
+          r_ent <= pe;
           if (perr) begin
             r_flt <= 1'b1;
             r_acc <= 1'b1;
@@ -230,10 +231,7 @@ module lv_mmu
           else if (pte[53:38] != '0) begin
             r_flt <= 1'b1;
             r_acc <= 1'b1;
-          end else begin
-            r_fill <= 1'b1;
-            r_ent  <= pe;
-          end
+          end else r_fill <= 1'b1;
         end
         default: st <= S_IDLE;
       endcase

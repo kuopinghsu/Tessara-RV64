@@ -35,6 +35,8 @@ module lv_rob
     // branch kill
     input logic br_kill,
     input rob_t br_rob,
+    input logic [NBR-1:0] br_killn,  // for each branch unit
+    input rob_t [NBR-1:0] br_robn,
     output kill_t kill,
     // head
     output rob_t head,
@@ -116,6 +118,18 @@ module lv_rob
     for (int s = 0; s < DW; s++) begin
       dp_rob[s] = x;
       x = x + (ROB_W + 1)'(dp_p[s]);
+    end
+  end
+
+  // The decision to dispatch is late, and the entries are many.  So the slots write their entries whether they go or not, as long as
+  // there is room: the entries behind the tail are free, nobody reads them, and the slot that goes writes the same place again.
+  logic [DW-1:0] dp_w;
+  always_comb begin
+    logic [DW-1:0] o;  // number of older slots, one-hot
+    o = DW'(1);
+    for (int s = 0; s < DW; s++) begin
+      dp_w[s] = dp_p[s] & (|(o & rdy));
+      o = dp_p[s] ? o << 1 : o;
     end
   end
 
@@ -203,6 +217,8 @@ module lv_rob
   assign kill.all   = ev_v;
   assign kill.valid = br_kill;
   assign kill.rob   = br_rob;
+  assign kill.bv    = br_killn;
+  assign kill.br    = br_robn;
   assign nxt        = ev_pc + (evr_rvc ? 40'd2 : 40'd4);
   assign pe_replay  = ev_v & evr_rply;
 
@@ -295,7 +311,7 @@ module lv_rob
         done[ex_csr.rob[ROB_W-1:0]] <= 1'b1;
       end
       for (int s = 0; s < DW; s++)
-      if (dp_v[s]) begin
+      if (dp_w[s]) begin
         done[dp_rob[s][ROB_W-1:0]] <= dp_done[s] | dp[s].d.exc;
         exc[dp_rob[s][ROB_W-1:0]]  <= dp[s].d.exc;
         rply[dp_rob[s][ROB_W-1:0]] <= 1'b0;
@@ -306,7 +322,7 @@ module lv_rob
 
   always_ff @(posedge clk)
     for (int s = 0; s < DW; s++)
-      if (dp_v[s]) begin
+      if (dp_w[s]) begin
         pl_t e;
         e.pc       = dp[s].d.pc;
         e.rvc      = dp[s].d.rvc;
@@ -338,5 +354,13 @@ module lv_rob
           rd: p[s].rd,
           pd: p[s].pd
       };
+`ifndef SYNTHESIS
+  for (genvar s = 0; s < DW; s++) begin : g_adw
+    a_all :  // what goes has written its entry
+    assert property (@(posedge clk) disable iff (!rst_n) dp_v[s] |-> dp_w[s]);
+    a_free :  // only free entries are written
+    assert property (@(posedge clk) disable iff (!rst_n) dp_w[s] |-> ((ROB_W + 1)'(dp_rob[s] - hd) >= cnt && (ROB_W + 1)'(dp_rob[s] - hd) < (ROB_W + 1)'(N)));
+  end
+`endif
   wire unused = &{1'b0, evr_flush};
 endmodule

@@ -17,9 +17,9 @@
 			reg = <0>;
 			compatible = "tessara,rv64", "riscv";
 			mmu-type = "riscv,sv39";
-			riscv,isa = "rv64imafdc_zicbom_zicntr_zicsr_zifencei_zba_zbb_zbs_sstc_svade";
+			riscv,isa = "rv64imafdc_zicbom_zicntr_zicsr_zifencei_zimop_zawrs_zca_zcb_zcd_zcmop_zba_zbb_zbs_sstc_svade_svinval";
 			riscv,isa-base = "rv64i";
-			riscv,isa-extensions = "i", "m", "a", "f", "d", "c", "zicbom", "zicntr", "zicsr", "zifencei", "zba", "zbb", "zbs", "sstc", "svade";
+			riscv,isa-extensions = "i", "m", "a", "f", "d", "c", "zicbom", "zicntr", "zicsr", "zifencei", "zimop", "zawrs", "zca", "zcb", "zcd", "zcmop", "zba", "zbb", "zbs", "sstc", "svade", "svinval";
 			i-cache-size = <32768>;
 			i-cache-sets = <64>;
 			i-cache-block-size = <64>;

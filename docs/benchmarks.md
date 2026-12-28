@@ -3,7 +3,7 @@
 Performance of the core for 1, 2 and 4 instructions per cycle, in order and out of order, and for different sizes of the
 branch target buffer (BTB), the store queue, the store buffer and the reorder buffer.
 
-[performance_matrix.png](performance_matrix.png) shows the main tables on one page.
+[performance_matrix.png](performance_matrix.png) shows the main tables on one page, with clock, power and area of the layouts.
 
 In short:
 
@@ -18,14 +18,14 @@ In short:
 
 | Option of `make` | Macro | Values | Default |
 |---|---|---|---|
-| `ISSUE=` | `LV_ISSUE` | 1, 2, 4 | 2 |
-| `BTB=` | `LV_BTB_N` | 0, or 64 to 16384 entries, power of two | 1024, with `ISSUE=4` 2048 |
+| `ISSUE=` | `LV_ISSUE` | 1, 2, 4 | 4 |
+| `BTB=` | `LV_BTB_N` | 0, or 64 to 16384 entries, power of two | 2048, with `ISSUE=1` and `2` 1024 |
 | `SQ=` | `LV_SQ_N` | 4 to 64 entries, power of two, at least twice `ISSUE` | 16 |
 | `SB=` | `LV_SB_N` | 0, or 2 to 64 entries, power of two | 8 |
-| `ROB=` | `LV_ROB_N` | 4 to 256 entries, power of two, at least twice `ISSUE` | 64, with `ISSUE=1` 32, with `ISSUE=4` 128 |
+| `ROB=` | `LV_ROB_N` | 4 to 256 entries, power of two, at least twice `ISSUE` | 128, with `ISSUE=2` 64, with `ISSUE=1` 32 |
 | `OOO=` | `LV_OOO` | 1: out of order, 0: in order | 1 |
 
-The options can be combined, for example `make coremark ISSUE=4 BTB=4096 SB=16`. Every combination is
+The options can be combined, for example `make coremark ISSUE=2 BTB=4096 SB=16`. Every combination is
 built in its own directory. Other values stop the build with a message.
 
 * **BTB**: remembers where taken branches and jumps go. Two ways; the entries are the total of all ways and banks.
@@ -135,29 +135,40 @@ Latencies and rates from `sw/bench/latency.c`:
 
 ## Clock and area
 
-Synthesis of `lv_top` with `syn/synth.sh 500 4` for the open Nangate 45 nm library, default sizes. This is an estimate to compare the
-cores: typical corner, a fixed 3 fF of wire for each connection, no placement. A layout is slower in most cases; for 2 issues it reaches
-600 MHz, see [layout.md](layout.md).
+Synthesis of `lv_top` with `make synth` for the open Nangate 45 nm library, default sizes. This is an estimate to compare the
+cores: typical corner, a fixed 3 fF of wire for each connection, no placement.
 
 | | 1 issue | 2 issues | 4 issues | 2 issues, in order |
 |---|--:|--:|--:|--:|
-| Clock, MHz | 526 | 638 | 510 | 409 |
-| Area without the memories, kGE | 1,060 | 1,570 | 2,611 | 1,522 |
-| CoreMark, `-O2`, at this clock | 1,730 | 3,720 | 4,200 | 1,440 |
+| Clock, MHz | 633 | 631 | 632 | 435 |
+| Area without the memories, kGE | 1,083 | 1,519 | 2,342 | 1,472 |
+| CoreMark, `-O2`, at this clock | 2,070 | 3,680 | 5,200 | 1,540 |
 
-- The present code gives 621 to 637 MHz with 2 issues. The sizing of the gates alone changes the result by 2 to 3 %.
-- Only the core with 2 issues has been tuned for its clock. The others are what the same source gives without any work on their paths.
-- 4 issues lose 20 % of the clock. Of the 41 % more CoreMark/MHz about 13 % are left, for 66 % more area. The longest paths go from the
-  decoder into the issue queues.
-- With 1 issue the longest path is the write-back of the floating-point unit. The unit is the same as with 2 issues, so a faster
-  1-issue core looks possible.
+- The three widths reach the same clock. The slowest path is the same in all of them: the conversion of an integer to floating point.
+- The second issue brings 78 % more CoreMark for 40 % more area, and two more issues another 41 % for another 54 %.
+- The sizing of the gates is a random search. With four different starting points the clock of one core differs by 1.4 to 4 %.
 - `OOO=0` is for comparisons, not for a product: it keeps everything the out-of-order core needs, and finding the oldest instruction
   of all queues in one cycle has become its longest path.
-- Each core was sized six times with different starting points; the clocks of one core differ by 1 to 3.5 %.
-- The table is from before the present replacement rule of the BTB. The rule makes no measurable difference: with 4 issues the mean clock of 12
-  starting points is 528 MHz without and 527 MHz with it, with 1 issue that of 23 starting points 520 and 517 MHz. The area changes by less than 0.2 %.
-  The core with 4 issues is about 3 % faster here than in the table, which shows an earlier state of the RTL. The core with 2 issues has not been
-  synthesized again.
+
+### After the layout
+
+All three widths have been laid out for 600 MHz up to the repair of all late paths, but not routed ([layout.md](layout.md)). The power is that of CoreMark with
+`-O2` at 600 MHz: the activity comes from a simulation of the gates.
+
+| | 1 issue | 2 issues | 4 issues |
+|---|--:|--:|--:|
+| Clock, MHz | 612 | 620 | 608 |
+| CoreMark, `-O2`, at this clock | 2,010 | 3,620 | 5,000 |
+| Power at 600 MHz, mW | **642** | **895** | **1,408** |
+| of it logic / clock tree / memories, mW | 364 / 214 / 65 | 532 / 273 / 89 | 839 / 417 / 152 |
+| Die, mm² | 3.88 | 5.00 | 8.49 |
+| Standard cells / memories, mm² | 0.91 / 2.07 | 1.27 / 2.53 | 1.97 / 3.79 |
+| CoreMark per mW, at 600 MHz | 3.06 | 3.92 | 3.51 |
+| CoreMark per mm² of the die, at the clock above | 518 | 724 | 589 |
+
+- Typical corner, 1.1 V, 25 °C, wires estimated from the placement. Glitches are not counted, and the energy of the memories is estimated a little too high.
+- 2 issues are the most efficient, by power and by area. 4 issues are the fastest: 41 % more CoreMark than 2 for 57 % more power and a die 70 % larger. 1 issue needs the
+  least power and area, but gets less out of both.
 
 ## In order and out of order
 
@@ -546,7 +557,8 @@ clock (0.4 ns) too early; with `page=closed` a refresh could close the banks bef
 
 A picture can lie in memory row after row, or in tiles, so that pixels above each other are close in memory too. The tile here has
 256 bytes x 8 rows (64 x 8 pixels), the format of the vector graphics core vg.dev. `make ddr5-tile` sends the traffic of six kinds of picture work
-to the memory model, without a core. `make tile DDR5=...` runs `sw/bench/tile.c` on the core with both layouts.
+to the memory model, without a core. `make tile DDR5=...` runs `sw/bench/tile.c` on the core with both layouts;
+the results below are from the core with 2 issues (`ISSUE=2`).
 
 ![Tiles against rows](tiled_memory.png)
 
@@ -574,8 +586,8 @@ Speed against rows with interleaved bank groups, geometric means:
 
 ## Limits
 
-* **Clock and area are not part of the results per MHz.** The four cores under [Clock and area](#clock-and-area) are estimates from the synthesis,
-  and only the default core has a layout. Other sizes of the BTB, the queues and the reorder buffer have not been synthesized.
+* **Clock and area are not part of the results per MHz.** The cores under [Clock and area](#clock-and-area) are estimates from the synthesis
+  and from layouts that have not been routed. Other sizes of the BTB, the queues and the reorder buffer have not been synthesized.
 * **The programs are small.** Code and data mostly fit into the caches, and there is no operating system. Larger programs have more
   branches and more misses, so they need a larger BTB and wait longer for the memory.
 * **All tables but those under [DDR5 memory](#ddr5-memory) and [Pictures in tiles](#pictures-in-tiles) use a simple memory** with a fixed delay of 60 cycles.

@@ -35,6 +35,7 @@ module lv_lsu
     dp_sqv,  // allocate
     input logic [DW-1:0] dp_ld,
     dp_st,  // slot holds a load / store (early)
+    input logic [DW-1:0] dp_stay,  // slot is valid and does not go in this cycle; then no younger one goes
     input rob_t [DW-1:0] dp_rob,
     input fu_e [DW-1:0] dp_fu,
     input logic [DW-1:0][5:0] dp_op,
@@ -63,6 +64,7 @@ module lv_lsu
     // ---- results
     output wake_t [NLP-1:0] wk,
     output logic [NLP-1:0] cancel,
+    output logic [NLP-1:0] cancel_n,  // the same one cycle earlier, for copies of the register
     output logic [NLP-1:0] r3_v,  // M3 results for the bypass network (kills and misses ignored)
     output logic [NLP-1:0] r3_ok,  // hit and not killed: may be written back
     output logic [NLP-1:0] r3_fp,
@@ -260,42 +262,73 @@ module lv_lsu
   assign lcnt = ltl - lhd;
   assign scnt = stl - shd;
   // Registered: entries allocated in this cycle count, entries freed in it do not.
-  // The late allocation strobes only select between prepared comparisons.
-  logic [DW:0] ldn, sdn;  // allocated in this cycle, one-hot
-  always_comb
-    for (int k = 0; k <= DW; k++) begin
-      ldn[k] = $countones(dp_lqv) == k;
-      sdn[k] = $countones(dp_sqv) == k;
+  // Which slots go is late.  So everything is prepared for each slot that could be the first to stay: the number of loads and
+  // stores before it, the tail and the room behind it.  The fewer go, the more room is left: an OR is enough to select it.
+  logic [DW:0][DW:0] lbf, sbf;  // [s]: loads / stores before slot s, one-hot; [DW]: all slots go
+  lqt_t [DW:0] ltn;
+  sqt_t [DW:0] stn;  // tail if slot s is the first to stay
+  always_comb begin
+    logic [DW:0] lo, so;
+    lqt_t x;
+    sqt_t y;
+    lo = (DW + 1)'(1);
+    so = (DW + 1)'(1);
+    x  = ltl;
+    y  = stl;
+    for (int s = 0; s <= DW; s++) begin
+      lbf[s] = lo;
+      sbf[s] = so;
+      ltn[s] = x;
+      stn[s] = y;
+      if (s < DW) begin
+        lo = dp_ld[s] ? lo << 1 : lo;
+        so = dp_st[s] ? so << 1 : so;
+        x  = x + (LQ_W + 1)'(dp_ld[s]);
+        y  = y + (SQ_W + 1)'(dp_st[s]);
+      end
     end
+  end
+  assign dp_lq = ltn[DW-1:0];
+  assign dp_sq = stn[DW-1:0];
+  lqt_t ltg;
+  sqt_t stg;  // tail after this cycle
+  always_comb begin
+    logic f;
+    f   = 1'b0;
+    ltg = '0;
+    stg = '0;
+    for (int s = 0; s < DW; s++) begin
+      ltg |= {(LQ_W + 1) {dp_stay[s] & ~f}} & ltn[s];
+      stg |= {(SQ_W + 1) {dp_stay[s] & ~f}} & stn[s];
+      f |= dp_stay[s];
+    end
+    ltg |= {(LQ_W + 1) {~f}} & ltn[DW];
+    stg |= {(SQ_W + 1) {~f}} & stn[DW];
+  end
+  // The slots write their entries whether they go or not, as long as there is room, as in lv_rob: the entries behind the tail are
+  // free, nobody reads them, and the slot that goes writes the same place again.  Only the valid bits need the late decision.
+  logic [DW-1:0] dp_lw, dp_sw;
+  for (genvar s = 0; s < DW; s++) begin : g_dpw
+    assign dp_lw[s] = dp_ld[s] & (|(lbf[s][DW-1:0] & lq_rdy));
+    assign dp_sw[s] = dp_st[s] & (|(sbf[s][DW-1:0] & sq_rdy));
+  end
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
       lq_rdy <= '1;
       sq_rdy <= '1;
     end else
       for (int n = 0; n < DW; n++) begin
-        logic x, y;
-        x = 1'b0;
-        y = 1'b0;
-        for (int k = 0; k <= DW; k++) begin
-          x |= ldn[k] & (lcnt <= (LQ_W + 1)'(LQ_N - 1 - n - k));
-          y |= sdn[k] & (scnt <= (SQ_W + 1)'(SQ_N - 1 - n - k));
+        logic [DW:0] x, y;  // room if slot s is the first to stay
+        x = '0;
+        y = '0;
+        for (int s = 0; s <= DW; s++)
+        for (int k = 0; k <= s; k++) begin
+          x[s] |= lbf[s][k] & (lcnt <= (LQ_W + 1)'(LQ_N - 1 - n - k));
+          y[s] |= sbf[s][k] & (scnt <= (SQ_W + 1)'(SQ_N - 1 - n - k));
         end
-        lq_rdy[n] <= x;
-        sq_rdy[n] <= y;
+        lq_rdy[n] <= |(x &{1'b1, dp_stay});
+        sq_rdy[n] <= |(y &{1'b1, dp_stay});
       end
-  // a slot never goes without those before it, so the early "is a load/store" is enough
-  always_comb begin
-    lqt_t x;
-    sqt_t y;
-    x = ltl;
-    y = stl;
-    for (int s = 0; s < DW; s++) begin
-      dp_lq[s] = x;
-      dp_sq[s] = y;
-      x = x + (LQ_W + 1)'(dp_ld[s]);
-      y = y + (SQ_W + 1)'(dp_st[s]);
-    end
-  end
 
   // =========================================================== pipe registers
   mop_t m1b, p0;  // internal operations on their way to M1
@@ -402,6 +435,7 @@ module lv_lsu
         end
       end
       m1_cn[p] = ag_v[p] & ldv_hit(ag_ldv[p], cancel);
+      cancel_n[p] = m3[p].v & m3[p].rdv & ~m3_ok[p] & (m3[p].k == K_LD || m3[p].k == K_AMO || m3[p].k == K_INJ);
       m1_alive[p] = m1[p].v & ~dead(kill, m1[p]) & ~m1_cn[p];
       m1_isld[p] = (m1[p].k == K_LD) | (m1[p].k == K_AMO) | (m1[p].k == K_INJ);
       wk[p] = '{
@@ -419,6 +453,21 @@ module lv_lsu
     if (!rst_n) vc <= '0;
     else vc <= dvm;
   logic [NLP-1:0] dt_hit, m2_xl, m2_nc, m2_mis, m2_frh, m2_wr;
+  // Whether it is a store is decoded in M1: the access type is the first step of the longest path of M2, through the TLB to the tag
+  // compare of the cache.  The TLB has its own copy of the register, because every entry reads it.
+  logic [NLP-1:0] m1_wr, dt_wr;
+  always_comb for (int p = 0; p < NLP; p++) m1_wr[p] = (m1[p].k == K_STA) & ~m1[p].lr;
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) m2_wr <= '0;
+    else m2_wr <= m1_wr;
+  lv_dup #(
+      .W(NLP)
+  ) u_dtw (
+      .clk,
+      .rst_n,
+      .d(m1_wr),
+      .q(dt_wr)
+  );
   logic [NLP-1:0][27:0] dt_ppn;
   logic [NLP-1:0]       dt_v;
   logic [NLP-1:0][26:0] dt_vpn;
@@ -447,11 +496,10 @@ module lv_lsu
   );
   always_comb
     for (int p = 0; p < NLP; p++) begin
-      m2_wr[p] = (m2[p].k == K_STA) & ~m2[p].lr;
       m2_xl[p] = vc.vm & (m2[p].k == K_LD || m2[p].k == K_STA);
       dt_v[p] = m2[p].v & m2_xl[p];
       dt_vpn[p] = m2[p].va[38:12];
-      dt_acc[p] = m2_wr[p] ? ACC_W : ACC_R;
+      dt_acc[p] = dt_wr[p] ? ACC_W : ACC_R;
       m2_nc[p] = m2_xl[p] ? (m2[p].va[63:39] != {25{m2[p].va[38]}}) : (m2[p].va[63:PAW] != '0);
       m2_mis[p] = (m2[p].k == K_LD || m2[p].k == K_STA) & ~m2[p].cbo &
           misal(m2[p].op[1:0], m2[p].va[2:0]);
@@ -645,8 +693,8 @@ module lv_lsu
       m4_miss <= '0;
       m4_cause <= m3_xc[0] ? m3_cause[0] : ((m3_pmx[0] & m3[0].k == K_STA & (~m3[0].lr | m3[0].cbo)) | (m3[0].k == K_AMO & ~m3[0].lr)) ? EXC_SACCESS : EXC_LACCESS;
       for (int p = 0; p < NLP; p++) begin
-        m4[p].v <= m3_alive[p];
-        cancel[p] <= m3[p].v & m3[p].rdv & ~m3_ok[p] & (m3[p].k == K_LD || m3[p].k == K_AMO || m3[p].k == K_INJ);
+        m4[p].v   <= m3_alive[p];
+        cancel[p] <= cancel_n[p];
         if (m3_xc[p]) m4_xc[p] <= 1'b1;
         else if (m3_tm[p]) m4_tm[p] <= 1'b1;
         else if (m3_pmx[p]) m4_xc[p] <= 1'b1;
@@ -919,20 +967,20 @@ module lv_lsu
       if (kill.all | kill.valid) begin
         lq_v <= lq_v & ~lkl & ~lcm;
       end else begin
-        if (!lk_v) ltl <= ltl + (LQ_W + 1)'($countones(dp_lqv));
-        for (int s = 0; s < DW; s++)
-        if (dp_lqv[s]) begin
-          lq_v[dp_lq[s][LQ_W-1:0]]    <= 1'b1;
-          lq_exec[dp_lq[s][LQ_W-1:0]] <= 1'b0;
-          lq_fwv[dp_lq[s][LQ_W-1:0]]  <= 1'b0;
-          lq_st[dp_lq[s][LQ_W-1:0]]   <= LS_IDLE;
-        end
+        if (!lk_v) ltl <= ltg;
+        for (int s = 0; s < DW; s++) if (dp_lqv[s]) lq_v[dp_lq[s][LQ_W-1:0]] <= 1'b1;
+      end
+      for (int s = 0; s < DW; s++)
+      if (dp_lw[s]) begin
+        lq_exec[dp_lq[s][LQ_W-1:0]] <= 1'b0;
+        lq_fwv[dp_lq[s][LQ_W-1:0]]  <= 1'b0;
+        lq_st[dp_lq[s][LQ_W-1:0]]   <= LS_IDLE;
       end
     end
   end
   always_ff @(posedge clk)
     for (int s = 0; s < DW; s++)
-      if (dp_lqv[s]) begin
+      if (dp_lw[s]) begin
         lq_rob[dp_lq[s][LQ_W-1:0]]  <= dp_rob[s];
         lq_op[dp_lq[s][LQ_W-1:0]]   <= dp_op[s][2:0];
         lq_pd[dp_lq[s][LQ_W-1:0]]   <= dp_pd[s];
@@ -999,6 +1047,10 @@ module lv_lsu
     sd_d   <= std_data;
   end
 `ifndef SYNTHESIS
+  for (genvar p = 0; p < NLP; p++) begin : g_awr
+    a_wr :
+    assert property (@(posedge clk) disable iff (!rst_n) m2_wr[p] == ((m2[p].k == K_STA) & ~m2[p].lr) && dt_wr[p] == m2_wr[p]);
+  end
   // valid bits and pointers agree, except in the cycle in which the tails still have to follow a kill
   a_lqn :
   assert property (@(posedge clk) disable iff (!rst_n) !lk_v |-> $countones(lq_v) == 32'(lcnt))
@@ -1006,6 +1058,22 @@ module lv_lsu
   a_sqn :
   assert property (@(posedge clk) disable iff (!rst_n) !lk_v |-> $countones(sq_v) == 32'(scnt))
   else $error("store queue: valid entries and pointers differ");
+  for (genvar s = 0; s < DW; s++) begin : g_dpa
+    a_all :  // what goes has written its entry
+    assert property (@(posedge clk) disable iff (!rst_n) (dp_lqv[s] |-> dp_lw[s]) and (dp_sqv[s] |-> dp_sw[s]))
+    else $error("load/store queue: slot %0d goes without writing its entry", s);
+    a_free :  // only free entries are written
+    assert property (@(posedge clk) disable iff (!rst_n) !(dp_lw[s] && lq_v[dp_lq[s][LQ_W-1:0]]) && !(dp_sw[s] && sq_v[dp_sq[s][SQ_W-1:0]]))
+    else $error("load/store queue: slot %0d writes an entry in use", s);
+  end
+  a_tail :  // the prepared tails are the sums of what goes
+  assert property (@(posedge clk) disable iff (!rst_n)
+    !(kill.all | kill.valid) |-> ltg == ltl + (LQ_W + 1)'($countones(
+      dp_lqv
+  )) && stg == stl + (SQ_W + 1)'($countones(
+      dp_sqv
+  )))
+  else $error("load/store queue: tail");
   a_lk :
   assert property (@(posedge clk) disable iff (!rst_n) lk_v |-> dp_lqv == '0 && dp_sqv == '0)
   else $error("dispatch right after a kill");
@@ -1425,28 +1493,28 @@ module lv_lsu
           sq_tr[i] <= 1'b0;
         end
       end else begin
-        if (!lk_v) stl <= stl + (SQ_W + 1)'($countones(dp_sqv));
-        for (int s = 0; s < DW; s++)
-        if (dp_sqv[s]) begin
-          logic [SQ_W-1:0] x;
-          x = dp_sq[s][SQ_W-1:0];
-          sq_v[x] <= 1'b1;
-          sq_cm[x] <= 1'b0;
-          sq_lo[x] <= 1'b0;
-          sq_pok[x] <= 1'b0;
-          sq_dok[x] <= 1'b0;
-          sq_wr[x] <= dp_sq[s][SQ_W];
-          sq_dwr[x] <= dp_dwr[s];
-          sq_unc[x] <= 1'b0;
-          sq_tw[x] <= 1'b0;
-          sq_tr[x] <= 1'b0;
-          sq_rep[x] <= 1'b0;
-          sq_perf[x] <= 1'b0;
-          sq_amo[x] <= (dp_fu[s] == FU_AMO);
-          sq_fen[x] <= (dp_fu[s] == FU_FENCE);
-          sq_lr[x] <= (dp_fu[s] == FU_AMO) & ((dp_op[s][4:0] == AMO_LR) | is_cbo(dp_op[s][4:0]));
-          sq_cbo[x] <= (dp_fu[s] == FU_AMO) & is_cbo(dp_op[s][4:0]);
-        end
+        if (!lk_v) stl <= stg;
+        for (int s = 0; s < DW; s++) if (dp_sqv[s]) sq_v[dp_sq[s][SQ_W-1:0]] <= 1'b1;
+      end
+      for (int s = 0; s < DW; s++)
+      if (dp_sw[s]) begin
+        logic [SQ_W-1:0] x;
+        x = dp_sq[s][SQ_W-1:0];
+        sq_cm[x]   <= 1'b0;
+        sq_lo[x]   <= 1'b0;
+        sq_pok[x]  <= 1'b0;
+        sq_dok[x]  <= 1'b0;
+        sq_wr[x]   <= dp_sq[s][SQ_W];
+        sq_dwr[x]  <= dp_dwr[s];
+        sq_unc[x]  <= 1'b0;
+        sq_tw[x]   <= 1'b0;
+        sq_tr[x]   <= 1'b0;
+        sq_rep[x]  <= 1'b0;
+        sq_perf[x] <= 1'b0;
+        sq_amo[x]  <= (dp_fu[s] == FU_AMO);
+        sq_fen[x]  <= (dp_fu[s] == FU_FENCE);
+        sq_lr[x]   <= (dp_fu[s] == FU_AMO) & ((dp_op[s][4:0] == AMO_LR) | is_cbo(dp_op[s][4:0]));
+        sq_cbo[x]  <= (dp_fu[s] == FU_AMO) & is_cbo(dp_op[s][4:0]);
       end
     end
   end
@@ -1458,7 +1526,7 @@ module lv_lsu
     end
     if (m3_alive[0] && m3[0].k == K_STA) sq_pa[m3[0].sq[SQ_W-1:0]] <= m3_pa[0][PAW-1:12];
     for (int s = 0; s < DW; s++)
-    if (dp_sqv[s]) begin
+    if (dp_sw[s]) begin
       logic [SQ_W-1:0] x;
       x = dp_sq[s][SQ_W-1:0];
       sq_rob[x]  <= dp_rob[s];

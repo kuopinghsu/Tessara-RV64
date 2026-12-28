@@ -1,10 +1,10 @@
 # Architecture of the Tessara-RV64 core
 
-RV64IMAFDC with Zicsr, Zifencei, Zicntr, Zicbom, Zba, Zbb, Zbs, Zicond and Sstc; M, S and U mode;
+RV64IMAFDC with Zicsr, Zifencei, Zicntr, Zicbom, Zba, Zbb, Zbs, Zicond, Zcb, Zimop, Zcmop, Zawrs, Sstc and Svinval; M, S and U mode;
 Sv39 with 16-bit ASIDs. All sizes are parameters in `rtl/lv_pkg.sv`. The issue width is one of them: `ISSUE=1`, `2` or `4`
-instructions per cycle are renamed, dispatched and committed. This document describes the default, 2; the differences are in
-[Issue width](#issue-width), and [benchmarks.md](benchmarks.md) has the measurements. With 2, up to five instructions are
-issued per cycle (two integer, two memory, one FP).
+instructions per cycle are renamed, dispatched and committed. The default is 4. Sizes are given for all three where they differ; what else
+differs is in [Issue width](#issue-width), and [benchmarks.md](benchmarks.md) has the measurements. With 4, up to seven instructions are
+issued per cycle (four integer, two memory, one FP), with 2 up to five and with 1 up to three.
 
 ## Pipeline
 
@@ -16,8 +16,8 @@ F0 | F1 | F2 | (IB) | D | RN | DS | IS | RR | EX / M1 | M2 | M3 | M4
 |-------|------|-------|
 | F0 | next PC; addresses of BTB, direction tables and I-cache | `lv_frontend`, `lv_bpu` |
 | F1 | access to these memories; ITLB; the next-block table chooses the next PC (a taken branch that it knows costs no bubble) | `lv_bpu`, `lv_tlb` |
-| F2 | with the registered memory outputs: tag comparison, way select, push of up to 8 halfwords into the instruction buffer; full branch prediction, which corrects F1 | `lv_icache`, `lv_bpu`, `lv_ibuf` |
-| D | two instructions out of the buffer (through a 2-entry FIFO), RVC expansion, decode | `lv_rvc`, `lv_decode` |
+| F2 | with the registered memory outputs: tag comparison, way select, push of up to 8 halfwords, 16 with 4 issues, into the instruction buffer; full branch prediction, which corrects F1 | `lv_icache`, `lv_bpu`, `lv_ibuf` |
+| D | a group of up to 1, 2 or 4 instructions out of the buffer (through a FIFO for two groups), RVC expansion, decode | `lv_rvc`, `lv_decode` |
 | RN | rename, checkpoint, redirect for direct jumps that the BTB missed | `lv_rename` |
 | DS | allocation of ROB, load/store queue and issue queue entries, initial readiness | `lv_core` |
 | IS | wakeup and oldest-first selection, one instruction per queue; a second load from the memory queue | `lv_iq` |
@@ -27,24 +27,26 @@ F0 | F1 | F2 | (IB) | D | RN | DS | IS | RR | EX / M1 | M2 | M3 | M4
 
 ## Structures
 
+Three numbers with slashes are those of the cores with 1, 2 and 4 issues.
+
 | Structure | Size |
 |-----------|------|
-| Reorder buffer | 64 (`ROB=`) |
-| Physical registers | 96 integer, 64 floating point |
-| Rename checkpoints | 16 (one per conditional branch or JALR) |
-| Issue queues | 2 integer, 1 memory, 1 FP; 12 entries each |
-| Load queue, store queue | 32, 16 (`SQ=`) |
-| Load ports | 2; stores, atomics, page walks and replays use port 0 |
+| Reorder buffer | 32 / 64 / 128 (`ROB=`) |
+| Physical registers | 64 / 96 / 128 integer, 64 floating point |
+| Rename checkpoints | 8 / 16 / 32 (one per conditional branch or JALR) |
+| Issue queues | 1 / 2 / 4 integer with 12 entries each, 1 memory with 8 / 12 / 24, 1 FP with 8 / 12 / 12 |
+| Load queue, store queue | 16 / 32 / 32, 16 (`SQ=`) |
+| Load ports | 1 / 2 / 2; stores, atomics, page walks and replays use port 0 |
 | Store buffer (after commit, "write buffer" in the RTL) | 8 x 16 bytes, coalescing (`SB=`) |
-| Instruction buffer | 32 halfwords, 8 fetch blocks |
-| BTB | 1024 entries, 512 sets x 2 ways (`BTB=`) |
+| Instruction buffer | 32 / 32 / 64 halfwords, 8 fetches |
+| BTB | 1024 / 1024 / 2048 entries, 2 ways, with 4 issues in two banks (`BTB=`) |
 | Next-block table | 64 entries, flip-flops |
-| Direction predictor | TAGE: 8192 2-bit counters, plus 4 tagged tables of 512 entries with 8, 18, 36 and 64 bits of history |
+| Direction predictor | TAGE: 8192 2-bit counters, plus 4 tagged tables of 512 entries with 8, 18, 36 and 64 bits of history; with 4 issues two banks of all of them |
 | Return stack | 16 |
 | I-cache | 32 KiB, 8 ways, 64-byte lines, next-line prefetch |
-| D-cache | 16 KiB, 4 ways, 64-byte lines, write-back, 4 outstanding misses, 4-stream prefetcher; tags and data stored twice, once for each load port |
+| D-cache | 16 KiB, 4 ways, 64-byte lines, write-back, 4 outstanding misses, 4-stream prefetcher; a copy of tags and data for each load port |
 | TLBs | 16 (I) and 32 (D) entries for 4K/2M/1G pages; 512-entry shared second level |
-| Physical memory protection | 16 entries, regions from 4 KiB on; three checkers: fetch, and one for each load port |
+| Physical memory protection | 16 entries, regions from 4 KiB on; one checker for fetch and one for each load port |
 
 Latencies in cycles: ALU 1, load to use 3, multiply and `cpop` 3, FMA 4 (single) and 5 (double),
 FP conversion 3, FP move/compare 2. Integer divide, FP divide and square root are iterative.
@@ -202,6 +204,18 @@ TLB only hits if the permission check passes too, so every fault is confirmed by
 A new entry removes all entries that overlap its page, so never more than one matches. If software replaces small pages by a
 large one without `sfence.vma`, an access uses the old or the new translation, as the specification demands, and no mixture.
 
+**Svinval.** `sinval.vma` has to have an effect only after the next `sfence.inval.ir`. So `sinval.vma` and `sfence.w.inval` do
+nothing, and `sfence.inval.ir` does the work of an `sfence.vma`: it waits for all earlier stores and empties the TLBs, once for any
+number of pages. An `sfence.vma` also empties them completely, whatever its operands are.
+
+**Small extensions.** They need no hardware behind the decoder:
+
+* Zcb: each instruction is expanded to one of the base instruction set, Zba, Zbb or M.
+* Zimop: `mop.r.n` and `mop.rr.n` write zero and do not wait for their operands. Zcmop: `c.mop.n` does nothing.
+* Zawrs: `wrs.nto` and `wrs.sto` end at once, as if the wait had been cut short, which the specification allows at any time. No other
+  hart can write to the reserved memory, so only an interrupt could end a real wait. They never reach a time limit, so `mstatus.TW`
+  does not make them trap.
+
 **Addresses that do not exist.** Virtual addresses have 39 bits and physical ones 40. An address with other upper bits must fault
 and must not be cut to a valid one.
 
@@ -291,8 +305,19 @@ These are easy to break when changing the RTL:
   compressed ones. Behind the expansion this check made the decoder the slowest path.
 * The leading-zero count of the FMA ends at a marker bit where the exponent does, so no comparison
   comes before the normalisation shift.
-* The next fetch address is the latest signal of the front end and goes to all its memories. It is
-  chosen once, one-hot, from candidates that are complete, including the hash for the tagged tables.
+* The next fetch address is the latest signal of the front end and goes to all its memories. It is chosen one-hot from
+  candidates that are complete, including the hash for the tagged tables. The memories stand far apart, so each group of them
+  makes this choice on its own (`lv_f0mux`), at the place where it stands.
+* Decisions that come late only set valid bits and move pointers: whether a group is dispatched, and whether a fetch has hit. The
+  data are written before that into entries that are free anyway, in the ROB, the load and store queues, the issue queues and the
+  instruction buffer. If the group does not go, the next cycle writes the same entries again. The assertions `a_all`, `a_free`
+  and `a_cap` check this.
+* What depends on how many slots of a group go is prepared for each slot that could be the first to stay: tails, room and
+  the registers taken from the free list. The late signal selects one of them. `a_tail` compares the tails with the sums.
+* Whether a mispredicted branch kills an instruction is compared with the branch of every branch unit. That does not have to wait
+  until the older of two branches has been found.
+* A register with readers all over the core has a copy for each group of them. The copies are modules of their own (`lv_dup`),
+  otherwise the synthesis joins them again.
 * SRAM outputs feed registers and nothing else, and their inputs come from the first gates of a stage.
 * Physical addresses are compared at the end of the stage that translates them (F1, M2), with the
   low D-cache tag bits, the miss registers and the write buffer. The next stage starts with registers that select
@@ -325,25 +350,26 @@ These are easy to break when changing the RTL:
 * Do not use a signed value as an index. `WW'(1 << i)` keeps the sign, so with three bits it is negative from 4 on. Verilator
   reads the bit that was meant, Yosys an undefined one. `syn/synth.sh` refuses such code.
 
-**Longest paths** of `lv_top` in the synthesis without wires, 1.582 ns in all:
+**Longest paths** of `lv_top` with 2 issues in the synthesis without wires, 1.585 ns in all:
 
 | Period needed | Path |
 |---------------|------|
-| 1.56 to 1.58 ns | last stage of the double-precision fused multiply-add: rounding, then forwarding to the operands of the next operation |
-| 1.58 ns | number of committed instructions, added to `minstret` |
 | 1.58 ns | integer to floating point, first stage: absolute value, leading zeros, shift |
 | 1.53 to 1.55 ns | data of the BTB, the I-cache and the TLB into their registers. The memories start to read at the falling clock edge, 0.6 ns after the rising one (see [layout.md](layout.md)) |
-| 1.52 ns | physical address of a fetch through the memory protection into the instruction buffer |
-| 1.51 to 1.54 ns | first stage of the multiply-add units, choice in the instruction queues, free list of the renaming, eviction from the D-cache |
+| 1.54 ns | choice of the next instruction in an integer queue, then the wakeup of those that wait for its result |
+| 1.54 ns | instruction from the queue behind the instruction buffer through the decoder to the rename stage |
+| 1.52 to 1.54 ns | first and third stage of the multiply-add units |
+| 1.52 ns | result of a conversion to the operands of the next floating-point operation |
+| 1.52 ns | eviction from the D-cache |
 
-The gate sizing is a random search. With five different seeds this netlist gets 1.582 to 1.617 ns; `minstret` is the slowest path in most
-of them. The version before `fence` also ordered CSR reads got 1.560 to 1.595 ns, and the one without memory protection 1.560 to 1.599 ns,
-with 1.6 % less area. Differences of this size between two versions of the RTL mean little. The cache-block operations came after this
-table: with the same four seeds the versions before and after them get 1.557 to 1.593 ns and 1.569 to 1.611 ns, both with the
-floating-point unit as the slowest part.
+The conversion is the slowest path with 1 and 4 issues as well, 1.581 and 1.583 ns. With 4 issues the
+branch predictor follows with 1.56 to 1.58 ns: its history, the training of the direction tables and the return address stack.
 
-About 2700 of the 83000 registers need more than 1.5 ns, spread over all units. A shorter period would need changes nearly
-everywhere, and faster memories first.
+The gate sizing is a random search. Four different seeds give 1.574 to 1.606 ns with 1 issue, 1.563 to 1.585 ns with 2 and 1.557 to 1.621 ns with 4.
+Differences of this size between two versions of the RTL mean little.
+
+About 2100 of the 84,700 registers need more than 1.5 ns with 2 issues, and 6000 of 115,500 with 4, spread over all units. A shorter period
+would need changes nearly everywhere, and faster memories first.
 
 ## Limits
 

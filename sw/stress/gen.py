@@ -87,7 +87,35 @@ RM = ["rne", "rtz", "rdn", "rup", "rmm", "dyn", "dyn"]
 AMO = "amoadd amoswap amoxor amoor amoand amomin amomax amominu amomaxu".split()
 
 
+def small():
+    """Zcb, may-be-operations, wrs and the parts of an sfence.vma; the last ones are illegal in U mode"""
+    c = ["x%d" % i for i in R.sample(range(8, 16), 3)]
+    k = R.random()
+    if k < 0.35:
+        i, o = R.choice([("c.lbu", 1), ("c.lhu", 2), ("c.lh", 2), ("c.sb", 1), ("c.sh", 2)])
+        E("addi %s, %s, %d" % (c[0], R.choice(["x3", "x4"]), R.randrange(0, 64) & ~3))
+        E("%s %s, %d(%s)" % (i, R.choice(c), R.randrange(0, 4) & -o, c[0]))
+    elif k < 0.55:
+        E("%s %s" % (R.choice(["c.zext.b", "c.sext.b", "c.zext.h", "c.sext.h", "c.zext.w", "c.not"]), c[0]))
+    elif k < 0.65:
+        E("c.mul %s, %s" % (c[0], R.choice(c)))
+    elif k < 0.75:
+        E("mop.r.%d %s, %s" % (R.randrange(32), xz(), x()))
+    elif k < 0.85:
+        E("mop.rr.%d %s, %s, %s" % (R.randrange(8), xz(), x(), x()))
+    elif k < 0.92:
+        E("c.mop.%d" % R.randrange(1, 16, 2))
+    elif k < 0.96:
+        E(R.choice(["wrs.nto", "wrs.sto"]))
+    else:
+        E("sfence.w.inval")
+        E("sinval.vma %s, x0" % R.choice(["x0", "x3", "x4"]))
+        E("sfence.inval.ir")
+
+
 def op(depth):
+    if R.random() < 0.05:
+        return small()
     if HEAVY and R.random() < 0.35:
         return R.choice([late_store, late_store, burst, close])()
     k = R.random()

@@ -3,7 +3,7 @@
 //          RV64GC (+Zba/Zbb/Zbs/Zicond), M/S/U, Sv39, out-of-order
 //
 // The width of the core is one parameter, `LV_ISSUE: 1, 2 or 4 instructions per cycle.  Everything else
-// follows from it, and most sizes can be set on their own as well, e.g. +define+LV_ISSUE=4 +define+LV_ROB_N=64
+// follows from it, and most sizes can be set on their own as well, e.g. +define+LV_ISSUE=2 +define+LV_ROB_N=32
 // ============================================================================
 // Floating-point latencies (cycles, 2 to 8), one per operation class and format.
 // Override on the command line, e.g. +define+LV_FP_LAT_FMA_D=6
@@ -26,7 +26,7 @@
 `define LV_FP_LAT_MISC_D 2
 `endif
 `ifndef LV_ISSUE
-`define LV_ISSUE 2
+`define LV_ISSUE 4
 `endif
 package lv_pkg;
 
@@ -237,10 +237,14 @@ package lv_pkg;
     logic all;
     logic valid;
     rob_t rob;
+    // The same for each branch unit, before the older one is chosen: what is younger than any of them is younger than the oldest.
+    logic [NBR-1:0] bv;
+    rob_t [NBR-1:0] br;
   } kill_t;
 
   function automatic logic is_killed(input kill_t k, input rob_t r);
-    return k.all | (k.valid & rob_younger(r, k.rob));
+    is_killed = k.all;
+    for (int n = 0; n < NBR; n++) is_killed |= k.bv[n] & rob_younger(r, k.br[n]);
   endfunction
 
   // --------------------------------------------------------------------------

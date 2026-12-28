@@ -143,18 +143,39 @@ module lv_fpu
   always_comb begin
     case (sr[0].c)
       FPC_FMA: begin
-        fp.rsp_data  = sr[0].f ? y_fd : y_fs;
         fp.rsp_flags = sr[0].f ? f_fd : f_fs;
       end
       FPC_CONV: begin
-        fp.rsp_data  = sr[0].f ? y_cv2 : y_cv;
         fp.rsp_flags = sr[0].f ? f_cv2 : f_cv;
       end
       default: begin
-        fp.rsp_data  = sr[0].f ? y_ms2 : y_ms;
         fp.rsp_flags = sr[0].f ? f_ms2 : f_ms;
       end
     endcase
+    if (sr[0].c == FPC_CONV) fp.rsp_int = sr[0].f ? y_cv2 : y_cv;
+    else fp.rsp_int = sr[0].f ? y_ms2 : y_ms;
   end
+  // the data are late: one choice among all units, the divider as well
+  localparam logic CV2 = FP_LAT_CONV_D != FP_LAT_CONV_S, MS2 = FP_LAT_MISC_D != FP_LAT_MISC_S;
+  logic s_ma, s_cv, s_ms;
+  assign s_ma = ~fp.div_sel & (sr[0].c == FPC_FMA);
+  assign s_cv = ~fp.div_sel & (sr[0].c == FPC_CONV);
+  assign s_ms = ~fp.div_sel & (sr[0].c != FPC_FMA) & (sr[0].c != FPC_CONV);
+  lv_aomux #(
+      .N(7),
+      .W(64)
+  ) u_rsp (
+      .sel({
+        fp.div_sel,
+        s_ma & sr[0].f,
+        s_ma & ~sr[0].f,
+        s_cv & CV2 & sr[0].f,
+        s_cv & ~(CV2 & sr[0].f),
+        s_ms & MS2 & sr[0].f,
+        s_ms & ~(MS2 & sr[0].f)
+      }),
+      .d({fp.div_data, y_fd, y_fs, y_cv2, y_cv, y_ms2, y_ms}),
+      .y(fp.rsp_data)
+  );
   wire unused = &{1'b0, sr[0].v};
 endmodule

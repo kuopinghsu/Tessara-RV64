@@ -3,7 +3,7 @@
 #pragma once
 #include <memory>
 
-#define TESSARA_RV64_ISA "rv64imafdc_zicsr_zifencei_zicntr_zihpm_zicbom_zba_zbb_zbs_zicond_sstc_svade"
+#define TESSARA_RV64_ISA "rv64imafdc_zicsr_zifencei_zicntr_zihpm_zicbom_zicbop_zimop_zcb_zcmop_zawrs_zba_zbb_zbs_zicond_sstc_svade_svinval"
 
 // A program counter has 40 bits.  A target that is not a valid Sv39 address becomes another one that is not valid (lv_exu.sv).
 static inline reg_t tessara_rv64_pc(reg_t a) {
@@ -40,7 +40,13 @@ struct tessara_rv64_tval : csr_t {
   }
 };
 
+// wrs.nto ends at once, so it never reaches the time limit of mstatus.TW.  In Spike this limit is zero: it traps
+static inline reg_t tessara_rv64_wrs(processor_t*, insn_t, reg_t pc) { return pc + 4; }
+
 static inline void tessara_rv64_choices(processor_t* p) {
+  const insn_func_t w = tessara_rv64_wrs;
+  p->register_custom_insn({MATCH_WRS_NTO, MASK_WRS_NTO, w, w, w, w, w, w, w, w});
+  p->build_opcode_map();
   auto* s = p->get_state();
   // senvcfg.FIOM and menvcfg.FIOM can be set: the specification demands it for a core with address translation, Spike has no such bits
   auto fiom = [&](csr_t_p c) { auto* m = dynamic_cast<masked_csr_t*>(c.get()); if (m) const_cast<reg_t&>(m->mask) |= 1; };

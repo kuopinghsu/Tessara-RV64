@@ -12,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); LIB = os.environ.get("SRAM") 
 
 
 def pairs(d):
-    """[layout name, synthesis name], and the memories {synthesis name: type}"""
+    """[layout name or None, synthesis name], and the memories {synthesis name: type}"""
     J = json.load(open(d + "/sized.json"))["modules"]["lv_top"]; C = J["cells"]; name = {}
     for n, v in J["netnames"].items():
         if n.startswith("$") or v.get("hide_name"): continue
@@ -26,6 +26,18 @@ def pairs(d):
         if m and cur: cur[2][m[1]] = m[2].strip().lstrip("\\").replace(" ", "")
     V = [v for v in V if not v[0].startswith("LOGIC")]                 # tie cells come with the step netlist
     L = sorted(C, key=lambda n: (n if n[0] == "$" else "\\" + n.lstrip("\\")).encode()); good = 0
+    # Yosys has left out the gates that nobody reads, and those that only such gates read
+    isout = lambda s, q: q.startswith("dout") if C[s]["type"].startswith("lvram_") else q in ("CO", "S") if C[s]["type"][:2] in ("FA", "HA") else q in ("Z", "ZN", "Q", "QN")
+    pins = lambda s, o: [b for q, v in C[s]["connections"].items() if isout(s, q) == o for b in v]
+    used, drv, dead = {}, {b: s for s in L for b in pins(s, True)}, set()
+    for b in [b for v in J["ports"].values() if v["direction"] == "output" for b in v["bits"]] + [b for s in L for b in pins(s, False)]: used[b] = used.get(b, 0) + 1
+    new = [s for s in L if not any(used.get(b) for b in pins(s, True))]
+    while new:
+        s = new.pop(); dead.add(s)
+        for b in pins(s, False):
+            used[b] -= 1
+            if not used[b] and b in drv and drv[b] not in dead and not any(used.get(x) for x in pins(drv[b], True)): new.append(drv[b])
+    if dead: print("%d gates that nobody reads are not in the layout" % len(dead)); L = [s for s in L if s not in dead]
     if len(L) != len(V): sys.exit("ERROR: %d cells in sized.json, %d in netlist.v" % (len(L), len(V)))
     for (t, n, p), s in zip(V, L):
         if C[s]["type"] != t: sys.exit("ERROR: %s is a %s, %s a %s" % (n, t, s, C[s]["type"]))
@@ -35,7 +47,7 @@ def pairs(d):
             if net not in name[b[0]]: sys.exit("ERROR: pin %s of %s: net %s, but %s in the synthesis" % (pin, n, net, sorted(name[b[0]])[0]))
             good += 1
     print("%d cells, the same net at %d pins with a name" % (len(L), good))
-    return [(n, s.lstrip("\\")) for (t, n, p), s in zip(V, L)], {s.lstrip("\\"): C[s]["type"] for s in L if C[s]["type"].startswith("lvram_")}
+    return [(n, s.lstrip("\\")) for (t, n, p), s in zip(V, L)] + [(None, s.lstrip("\\")) for s in dead], {s.lstrip("\\"): C[s]["type"] for s in L if C[s]["type"].startswith("lvram_")}
 
 
 def main():
@@ -48,6 +60,7 @@ def main():
             if w[0] == "cycles": length = int(w[1])
             if len(w) != 4: f.write(l); continue
             if w[2] not in short: sys.exit("ERROR: %s is not in this layout: the activity belongs to another netlist" % w[2])
+            if short[w[2]] is None: continue
             if re.match(r"(csb|web)\d\[0\]$", w[3]): port[w[2], w[3][:4]] = 1 - int(w[1]) / length      # both are on when 0
             f.write("%s %s %s %s\n" % (w[0], w[1], short[w[2]], w[3])); n += 1
     print("%d outputs with activity in %d cycles" % (n, length), flush=True)

@@ -15,7 +15,7 @@ make ddr5-tile      pictures in rows and tiles on the DDR5 model;  make tile DDR
 make freertos       FreeRTOS programs;  make zephyr: Zephyr's own tests (compiler in Docker)
 make linux-image    kernel and root file system (Docker);  make linux-test: boot, self test, power off;  make linux: shell
 make gate-sim       simulator with the synthesized gates beside the RTL
-make synth          synthesis, ISSUE=1|2|4 (Docker);  make pnr: layout;  make compare: layout against synthesis
+make synth          synthesis, ISSUE=1|2|4, 4 without it (Docker);  make pnr: layout;  make compare: layout against synthesis
 make syn-check      does this computer have what synthesis and layout need?   make -C syn: all of their targets
 make fpga           bitstream for the XCKU5P board, ISSUE=1|2|4 (Vivado, also on Windows);  make fpga-sim: test it in Vivado's simulator
 make fpga-prog      load the bitstream;  make fpga-run PROG=x.elf: load and start a program over the same JTAG cable;  see docs/fpga.md
@@ -57,8 +57,8 @@ CROSS     ?= $(RV)/bin/riscv64-unknown-elf-
 
 # Core options, each combination is built in its own directory: ISSUE=1, 2 or 4 instructions per cycle, BTB= entries of the
 # branch target buffer (0: none), SQ= entries of the store queue, SB= entries of the store buffer behind it, 0: none,
-# ROB= entries of the reorder buffer, OOO=0: in-order issue.  Without them the defaults of lv_pkg.sv: 2, 1024 (2048 with
-# ISSUE=4), 16, 8, 64 (32 with ISSUE=1, 128 with ISSUE=4), out of order
+# ROB= entries of the reorder buffer, OOO=0: in-order issue.  Without them the defaults of lv_pkg.sv: 4, 2048 (1024 with
+# ISSUE=1 and 2), 16, 8, 128 (64 with ISSUE=2, 32 with ISSUE=1), out of order
 # RTLD, SIMD: other folders with the RTL and the testbench; their names become part of the build directory
 RTLD      ?= rtl
 SIMD      ?= sim

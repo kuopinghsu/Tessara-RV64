@@ -1,5 +1,5 @@
 #!/bin/bash
-# usage: syn/synth.sh [clock period in ps] [parallel jobs]      results in syn/build/synth, _i1 or _i4 behind it for ISSUE=1 or 4 (or in $OUT)
+# usage: syn/synth.sh [clock period in ps] [parallel jobs]      results in syn/build/synth_i4, _i1 or _i2 for ISSUE=1 or 2 (or in $OUT)
 # Top level: rtl/lv_top.sv, the core with its memory macros.  The macros stay black boxes; their timing comes from syn/lib when
 # that has the OpenRAM macros, before that from a provisional model (openram/export.py -p).
 # WIRE: wire capacitance per fanout in fF (3), SIZE_TIME: limit for the gate sizing in seconds (60)
