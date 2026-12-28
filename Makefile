@@ -3,6 +3,7 @@ define HELP
 make sim            build the simulator (Verilator, Spike in RV=~/opt/riscv)
 make bench          benchmarks
 make coremark       CoreMark in lockstep, CM_ITER=100 for more iterations
+make embench        Embench-IoT in lockstep, speed against a Cortex-M4;  EMB_VER=1.0, EMB_SETS="o2 o3 clang"
 make isa            instruction set tests
 make archtest       RISC-V architecture tests, ACT_EXT=PMPSm,Sv for some of them
 make directed       directed tests;  make csr, make jtag: CSR and debugger tests
@@ -35,7 +36,7 @@ synth pnr compare:
 syn-check:
 	@$(MAKE) --no-print-directory -C syn check
 LINUX_ONLY := all sim lint fpu clean ddr5-test ramulator-test decode gate-sim stress archtest archtest-build bench bench-build ddr5-tile tile \
-              coremark freertos isa isa-build linux-image linux-test linux directed csr jtag zephyr zephyr-build
+              coremark embench embench-build freertos isa isa-build linux-image linux-test linux directed csr jtag zephyr zephyr-build
 .PHONY: help synth syn pnr compare syn-check $(LINUX_ONLY)
 # syn is also the name of a folder: without a rule make would call it up to date
 syn: synth
@@ -103,6 +104,7 @@ include sw/tests.mk
 include sw/linux.mk
 include sw/bench.mk
 include sw/coremark.mk
+include sw/embench.mk
 include sw/freertos.mk
 include sw/zephyr.mk
 include sw/archtest.mk

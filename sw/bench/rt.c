@@ -51,6 +51,7 @@ void __attribute__((noreturn)) bad_trap(uint64_t cause, uint64_t epc, uint64_t t
   printf("unexpected trap: mcause %lx mepc %lx mtval %lx\n", cause, epc, tval); quit(99);
 }
 
+#ifndef RT_LIBC   // defined: they come from the C library of the compiler (Embench)
 // string functions: word at a time, orc.b finds the terminator
 #define ORCB(x) ({ uint64_t r; asm("orc.b %0,%1" : "=r"(r) : "r"(x)); r; })
 #define ALIGNED(a, b) ((((uintptr_t)(a) | (uintptr_t)(b)) & 7) == 0)
@@ -81,6 +82,7 @@ char *strcpy(char *d, const char *s) {
   while ((*a++ = *s++)) ;
   return d;
 }
+#endif
 // entry used by the benchmarks written for several harts
 void __attribute__((noreturn)) exit(int code) { finish(code); }
 void __attribute__((weak)) thread_entry(int cid, int nc) { (void)cid; (void)nc; }

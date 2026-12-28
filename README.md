@@ -220,6 +220,7 @@ make help           # this list; on Windows outside WSL2 only synthesis, layout 
 make sim            # build the simulator
 make bench          # benchmarks
 make coremark       # CoreMark in lockstep, 10 iterations (CM_ITER=100 for more), built by GCC and, if there is one, by Clang
+make embench        # Embench-IoT 2.0 in lockstep, speed against a Cortex-M4; EMB_VER=1.0, EMB_SETS="o2 o3 clang"
 make isa            # instruction set tests
 make ddr5-test      # checks the DDR5 memory model of the testbench against the spacing rules of the standard
 make ramulator-test # the DDR5 model and Ramulator 2 against each other: rules, latency, bandwidth
@@ -266,6 +267,7 @@ Third-party sources are not part of this directory tree. They are expected in `b
 |--------------------|--------|
 | `riscv-tests/src` | github.com/riscv-software-src/riscv-tests with its `env` submodule |
 | `coremark` | the five `.c` files and `coremark.h` of github.com/eembc/coremark |
+| `embench-iot` | a clone of github.com/embench/embench-iot; its history has both versions, 2.0 is commit 09c2ed8c |
 | `riscv-arch-test` | github.com/riscv/riscv-arch-test, branch `act4`, commit 2b1d76fb; then `uv sync --frozen --no-dev` in it |
 | `freertos` | github.com/FreeRTOS/FreeRTOS-Kernel, 11.2.0 |
 | `zephyr` | github.com/zephyrproject-rtos/zephyr, 4.5.1; its Python tools: see `sw/zephyr/build.sh` |
