@@ -120,10 +120,10 @@ store are read from the registers separately, one store per cycle, so more than 
 on this port, while without it that takes a slot from the loads. Only one exception is reported per cycle: if a store and a load on port 0 have
 one at the same time, the store reports it and the load is replayed.
 
-Beside this port the store buffer writes later. It can write to the D-cache in every cycle in which no load starts, and with the port there are more
-of them. If it used them all, few stores would meet in an entry, and a store would often have to wait for an entry that is just being written. So
-an entry that still has free bytes waits for more stores while fewer than five of the eight entries are in use, but only until no store has come for
-15 cycles. Without the port only the entry that was used last waits.
+Beside this port a store can join an entry of the store buffer even while the entry is being written into the D-cache. With the port loads start
+earlier and leave the D-cache free more often, so entries are written sooner, and stores meet them in this state more often. The write has taken its
+bytes already, so the entry keeps those of the new store and is written once more. Without the port such a store waits until the entry is free, two cycles
+at most.
 
 **Memories have a whole cycle.** Every SRAM output goes directly into a register, so nothing else
 is in the path of a memory access: the address is chosen in one stage, the access fills the next, and

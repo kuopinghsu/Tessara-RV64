@@ -20,7 +20,8 @@
 //   * non-blocking: NMSHR outstanding line fills, critical beat first; loads can take their data
 //     straight from a filling MSHR
 //   * WB_N x 16-byte coalescing write buffer; loads see it as an overlay; can be reduced to one
-//     register (SB_ON); beside a port for store addresses it collects stores for longer (WALL)
+//     register (SB_ON); beside a port for store addresses, a store can join an entry even while it
+//     is being written (WJOIN)
 //   * a line that a store has waited for stays until this store is written (wown): lines that have
 //     to share a way, see below, would otherwise replace each other for ever before any store gets
 //     through
@@ -159,6 +160,14 @@ module lv_dcache
   logic [MSW-1:0] wmid[0:WB_N-1];
   logic [WB_N-1:0] wown;  // the line has come for this store and must not leave before the store is written
   logic wkeep;  // the fill engine has met such a line and waits
+  // A store for an entry that is just being written: the array takes mask and data in i1, so its bytes come too late.
+  // Without a port for store addresses the store waits until the entry is free.  With the port loads start earlier, the
+  // arrays are free more often, entries are written sooner, and that would happen too often.  There the store joins the
+  // entry: the entry keeps these bytes alone and is written once more.
+  localparam bit WJOIN = SB_ON && NSP != 0;
+  logic wjv, wjb;  // a store has joined the entry in i2: before this cycle, up to now
+  logic [15:0] wjm;  // its bytes, if it came before this cycle
+  logic wjl;  // the line of the entry in i2 has been chosen to leave the cache
   wire [WB_N-1:0] wurg = wown & {WB_N{wkeep}};  // it waits for one of these stores
 
   // evict buffers
@@ -231,22 +240,14 @@ module lv_dcache
   logic whold, ms_full;
   logic pick_now;  // a victim is being chosen in this cycle
   assign pick_now = (fst == FE_PICK) | (fst == FE_CSCAN);
-  // While only a few entries are in use, the one that was used last waits for more stores.  Beside a port for store
-  // addresses (NSP) loads leave more slots free, and the buffer would write too early: fewer stores would meet in an
-  // entry, and more would have to wait for one that is just being written.  There all entries wait that still have
-  // bytes to collect, and for longer.
-  localparam bit          WALL = NSP != 0;
-  localparam int unsigned WLOW = !WALL ? 4 : (WB_N < 8) ? (WB_N + 1) / 2 : 5;
-  // the fill level and the full entries are scheduling hints: one cycle old is good enough
+  // the fill level is a scheduling hint: one cycle old is good enough
   logic wlow, whigh;
-  logic [WB_N-1:0] wful;
-  always_ff @(posedge clk) for (int e = 0; e < WB_N; e++) wful[e] <= &wmsk[e];
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
       wlow  <= 1'b1;
       whigh <= 1'b0;
     end else begin
-      wlow  <= (wcnt < WC_W'(WLOW));
+      wlow  <= (wcnt < WC_W'(4));
       whigh <= (wcnt >= WC_W'(6));
     end
   assign whold = SB_ON & ~wb_drain & (widle != 4'd15) & wlow;
@@ -257,7 +258,7 @@ module lv_dcache
     for (int e = 0; e < WB_N; e++) begin
       wv[e]    = wst[e] != W_IDLE;
       wcnt     = wcnt + WC_W'(wv[e]);
-      wcanw[e] = (wst[e] == W_HIT) & ~pick_now & ~(whold && (WALL ? !wful[e] : wlast == WB_W'(e)) && !wurg[e]);
+      wcanw[e] = (wst[e] == W_HIT) & ~pick_now & ~(whold && wlast == WB_W'(e) && !wurg[e]);
       wcanp[e] = (wst[e] == W_VALID) & ~(whold && wlast == WB_W'(e) && !wurg[e]);
     end
     // without waiting for more bytes, and first
@@ -413,7 +414,7 @@ module lv_dcache
     for (int k = 0; k < NMSHR; k++) msv_n[k] = ms_v[k] & ~(i2.fill & i2.last & (i2.m == MSW'(k)));
     for (int e = 0; e < WB_N; e++) begin
       wal[e]  = enq_v & enq_rdy & ~emany & (efi == WB_W'(e));
-      wv_n[e] = wal[e] | (wv[e] & ~(i2.w_v & (i2.w_e == WB_W'(e))));
+      wv_n[e] = wal[e] | (wv[e] & ~(i2.w_v & (i2.w_e == WB_W'(e)) & ~wjb));
     end
     for (int c = 0; c < NLP; c++)
     for (int k = 0; k < NMSHR; k++)
@@ -1011,7 +1012,7 @@ module lv_dcache
         emany = 1'b1;
         emi   = WB_W'(e);
         // the array write reads mask and data in i1: a store that arrives before
-        // that is still merged, one that arrives in i1 or i2 has to wait
+        // that is still merged, one that arrives in i1 or i2 has to wait or joins
         if ((i1.w_v && i1.w_e == WB_W'(e)) || (i2.w_v && i2.w_e == WB_W'(e))) embusy = 1'b1;
       end
       if (!wv[e]) begin
@@ -1019,8 +1020,26 @@ module lv_dcache
         efi   = WB_W'(e);
       end
     end
-    enq_rdy = (emany & SB_ON) ? ~embusy : efree;
+    enq_rdy = (emany & SB_ON) ? (WJOIN | ~embusy) : efree;
     eix     = emany ? emi : efi;
+  end
+  if (WJOIN) begin : g_join
+    assign wjb = wjv | (enq_v & i2.w_v & em[i2.w_e]);
+    always_ff @(posedge clk or negedge rst_n)
+      if (!rst_n) begin
+        wjv <= 1'b0;
+        wjm <= '0;
+        wjl <= 1'b0;
+      end else begin
+        wjv <= enq_v & i1.w_v & em[i1.w_e];
+        for (int b = 0; b < 16; b++) wjm[b] <= enq_v & i1.w_v & em[i1.w_e] & (enq_pa[3] == b[3]) & enq_mask[b[2:0]];
+        wjl <= evict_now & i1.w_v & (wset[i1.w_e] == evict_set) & (wway[i1.w_e] == evict_way);
+      end
+  end else begin : g_wait
+    assign wjb = 1'b0;
+    assign wjv = 1'b0;
+    assign wjm = '0;
+    assign wjl = 1'b0;
   end
 
   always_ff @(posedge clk or negedge rst_n) begin
@@ -1065,8 +1084,10 @@ module lv_dcache
         wown[wq_e] <= 1'b0;  // only after a bus error: the line has not come
       end
       if (i2.w_v) begin
-        wst[i2.w_e]  <= W_IDLE;
-        wmsk[i2.w_e] <= '0;
+        if (!wjb) wst[i2.w_e] <= W_IDLE;
+        else if (wjl || (evict_now && wset[i2.w_e] == evict_set && wway[i2.w_e] == evict_way)) wst[i2.w_e] <= W_VALID;
+        else wst[i2.w_e] <= W_HIT;
+        wmsk[i2.w_e] <= wjm;  // and the bytes of this cycle, see below
       end
       if (enq_v && enq_rdy) begin
         if (!emany) wst[eix] <= W_VALID;
