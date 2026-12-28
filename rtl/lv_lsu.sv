@@ -35,8 +35,9 @@
 // there.  The address and the data of a store come independently of each other; the store leaves
 // the store queue after the commit, for the write buffer of the D-cache.
 //
-// Atomics, accesses to devices, fences and cache-block operations wait until they are the oldest
-// instruction.  Page table entries for lv_mmu are read through port 0.  An arbiter gives the slots
+// Atomics, cache-block operations and loads from devices wait until they are the oldest
+// instruction.  Stores to devices and fences take effect after their commit, at the head of the
+// store queue.  Page table entries for lv_mmu are read through port 0.  An arbiter gives the slots
 // of port 0 to these internal operations or to the issue queue.
 // ============================================================================
 module lv_lsu
