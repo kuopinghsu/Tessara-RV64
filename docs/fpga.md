@@ -45,8 +45,8 @@ of memory. Now and then Vivado cannot read one of its own files while it generat
 
 With its normal sizes the core with 4 issues is larger than the FPGA: synthesis of the core alone gave 257,621 LUTs, 119 %. `ISSUE=4`
 therefore takes smaller ones: 64 instructions in the reorder buffer, 96 integer registers, 8 checkpoints, 8 entries in each integer queue
-and in the FP queue, 12 in the memory queue, 16 loads and 4 entries in the store buffer. With them the system fits and reaches 100 MHz, but
-99 % of the CLBs are in use, so there is little room for more.
+and in the FP queue, 12 in the memory queue, 16 loads, 4 entries in the store buffer, and no port of their own for store addresses. With them the
+system fits and reaches 100 MHz, but 99 % of the CLBs are in use, so there is little room for more.
 
 The speed is the geometric mean of seven small programs in the simulator, at the same clock:
 

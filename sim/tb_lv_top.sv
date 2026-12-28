@@ -43,6 +43,7 @@ module tb_top import lv_pkg::*; (
   output logic          st_v, output logic [39:0] st_pa, output logic [7:0] st_mask, output logic [63:0] st_data,
   output logic [1:0]    prv,
   output logic [11:0]   perf,
+  output logic [3:0]    nstart,       // instructions that leave the queues in this cycle
   output logic [6:0]    pmp_n,        // number of PMP entries, for the reference model
   // debugging
   input  logic          dbg_rst_n, jtag_tck, jtag_tms, jtag_tdi, jtag_trst_n,
@@ -80,4 +81,5 @@ module tb_top import lv_pkg::*; (
   assign prv  = u_top.u_core.prv;
   assign {xtval_v, mtval, stval} = {1'b1, u_top.u_core.u_csr.mtval, u_top.u_core.u_csr.stval};
   assign perf = u_top.u_core.perf;
+  assign nstart = 4'($countones({u_top.u_core.s_v, u_top.u_core.sm_v, u_top.u_core.sf_v}));
 endmodule

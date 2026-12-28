@@ -24,6 +24,9 @@
 // (loads): the two selections do not wait for each other, and in loops that follow pointers the
 // youngest load is the one the next iteration waits for.
 //
+// SX: one more port, the last one, issues the oldest entry of class 0 (stores); the others then
+// take only class 1.
+//
 // Loads wake their consumers before the hit is known; every source keeps a vector of the
 // unconfirmed loads it depends on.  An issued entry stays in the queue until that vector is empty
 // and is re-armed when the load reports a cancel.
@@ -42,6 +45,7 @@ module lv_iq
     parameter bit          CB   = 1'b1,  // cls_block is used
     parameter bit          C1   = 1'b0,  // the only classes are 0 and 1, and only 1 is ever blocked
     parameter int unsigned NI   = 1,     // issue ports
+    parameter bit          SX   = 1'b0,  // the last one is for class 0, the others are for class 1
     parameter int unsigned NE   = 1,     // instructions taken per cycle, at most DW
     parameter bit          IO   = ~OOO   // in-order issue
 ) (
@@ -67,6 +71,7 @@ module lv_iq
     input rob_t rob_head,
     input logic head_wait,  // the oldest instruction must not start yet (enq_head)
     input logic stall,  // port 0
+    input logic stall_x,  // the last port, with SX
     input logic [7:0] cls_block,
     output logic [NI-1:0] iss_v,
     output logic [NI-1:0] iss_w,  // same, for wakeup: ignores kills
@@ -100,7 +105,8 @@ module lv_iq
   // ---------------------------------------------------------------- selection
   // Kill and cancel are checked for every entry in parallel with the selection:
   // both arrive late and must not wait for the payload multiplexer.
-  logic [N-1:0] elig, el1, gnt, vcn, kld;
+  localparam int unsigned NL = SX ? NI - 1 : NI;  // ports without the one for class 0
+  logic [N-1:0] elig, el1, elo, gnt, vcn, kld;  // elo: for port 0
   logic [NI-1:0][N-1:0] gp;
   logic                 same;
   logic [NI-1:0][N-1:0] cd;  // in-order issue: the candidates
@@ -112,14 +118,18 @@ module lv_iq
     end
     for (int i = 0; i < N; i++)
     elig[i] = val[i] & ~isd[i] & (&rdy[i]) & ~(C1 ? cls[i][0] & cls_block[1] : CB & cls_block[cls[i]]) & hok[i];
-    for (int i = 0; i < N; i++) gp[0][i] = elig[i] & ~(|(elig & older[i])) & ~stall;
     for (int i = 0; i < N; i++) el1[i] = elig[i] & (cls[i] == 3'd1);
+    elo = SX ? el1 : elig;
+    for (int i = 0; i < N; i++) gp[0][i] = elo[i] & ~(|(elo & older[i])) & ~stall;
     cls1_e = |el1;
-    if (NI > 1)
+    if (NL > 1)
       for (int i = 0; i < N; i++) begin
-        gp[NI-1][i] = el1[i];  // the youngest: no entry of class 1 has this one as an older one
-        for (int j = 0; j < N; j++) gp[NI-1][i] &= ~(el1[j] & older[j][i]);
+        gp[NL-1][i] = el1[i];  // the youngest: no entry of class 1 has this one as an older one
+        for (int j = 0; j < N; j++) gp[NL-1][i] &= ~(el1[j] & older[j][i]);
       end
+    if (SX)
+      for (int i = 0; i < N; i++)
+      gp[NI-1][i] = elig[i] & ~el1[i] & ~(|(elig & ~el1 & older[i])) & ~stall_x;
     if (IO) begin
       for (int q = 0; q < NI; q++) gp[q] = cd[q] & {N{io_go[q]}};
       cls1_e = 1'b0;
@@ -127,7 +137,7 @@ module lv_iq
     end
     gnt = '0;
     for (int q = 0; q < NI; q++) gnt |= gp[q];
-    same = (NI > 1) & (|(gp[0] & gp[NI-1]));  // port 0 has it already
+    same = (NL > 1) & (|(gp[0] & gp[NL-1]));  // port 0 has it already
   end
   if (IO) begin : g_io
     logic [N-1:0] un, f0, f1, bl, bo;
@@ -190,8 +200,8 @@ module lv_iq
     end
   always_comb
     for (int q = 0; q < NI; q++) begin
-      iss_w[q] = (|(gp[q] & ~vcn)) & ~((q != 0) & same);
-      iss_v[q] = (|(gp[q] & ~vcn & ~kld)) & ~((q != 0) & same);
+      iss_w[q] = (|(gp[q] & ~vcn)) & ~((q != 0) & (q == NL - 1) & same);
+      iss_v[q] = (|(gp[q] & ~vcn & ~kld)) & ~((q != 0) & (q == NL - 1) & same);
     end
 
   // -------------------------------------------------------------- free entries
@@ -203,9 +213,7 @@ module lv_iq
     for (int x = 0; x < NE; x++) for (int y = 0; x + y < NE; y++) cnt_add[x+y] |= a[x] & b[y];
   endfunction
   function automatic cnt_t cnt_one(input logic x);
-    cnt_one    = '0;
-    cnt_one[0] = ~x;
-    if (NE > 1) cnt_one[NE>1] = x;
+    cnt_one = NE'({x, ~x});
   endfunction
   localparam int unsigned LN = $clog2(N);
   logic [NE-1:0][N-1:0] fo;  // the first NE free entries

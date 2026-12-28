@@ -44,6 +44,7 @@ module tb_top import lv_pkg::*; (
   output logic          st_v, output logic [39:0] st_pa, output logic [7:0] st_mask, output logic [63:0] st_data,
   output logic [1:0]    prv,
   output logic [11:0]   perf,
+  output logic [3:0]    nstart,       // instructions that leave the queues in this cycle
   output logic [6:0]    pmp_n,        // number of PMP entries, for the reference model
   // debugging
   input  logic          dbg_rst_n, jtag_tck, jtag_tms, jtag_tdi, jtag_trst_n,
@@ -138,9 +139,11 @@ module tb_top import lv_pkg::*; (
     .trace_st_v(st_v), .trace_st_pa(st_pa), .trace_st_mask(st_mask), .trace_st_data(st_data), .perf);
 `ifdef LV_GATES
   assign prv = 2'd3;                    // the synthesised core has no names inside
+  assign nstart = '0;
   assign {xtval_v, mtval, stval} = '0;
 `else
   assign prv = dut.prv;
+  assign nstart = 4'($countones({dut.s_v, dut.sm_v, dut.sf_v}));
   assign {xtval_v, mtval, stval} = {1'b1, dut.u_csr.mtval, dut.u_csr.stval};
 `endif
   always_comb
@@ -166,7 +169,7 @@ module tb_top import lv_pkg::*; (
     // one result per FP result slot
     a_long:  assert (!(dut.m3_v && (dut.f2i_take || dut.cq_take || dut.dv_take))) else $error("long result port conflict");
     a_f2i:   assert (dut.f2i_cnt <= 3'd4) else $error("FP to integer FIFO overflow");
-    a_ag:    assert (!(dut.ag_v[0] && dut.u_lsu.m1b.v)) else $error("LSU issue slot conflict");
+    a_ag:    assert (!(dut.ag_v[0] && dut.u_lsu.m1b[0].v) && !(dut.ag_v[SP] && dut.u_lsu.m1b[SP].v)) else $error("LSU issue slot conflict");
     a_kill:  assert (!((dut.kill.all || dut.kill.valid) && (|dut.dp_go))) else $error("dispatch during a kill");
   end
 
@@ -214,7 +217,10 @@ module tb_top import lv_pkg::*; (
       if (dut.u_lsu.u_dc.i1.ev) $display("%0d EVICT set%0d way%0d beat%0d", cyc, dut.u_lsu.u_dc.i1.set, dut.u_lsu.u_dc.i1.way, dut.u_lsu.u_dc.i1.beat);
       if (dut.u_lsu.u_dc.i1.w_v) $display("%0d WBWR pa%h way%0d mask%b data%h", cyc, {dut.u_lsu.u_dc.wadr[dut.u_lsu.u_dc.i1.w_e], 4'b0}, dut.u_lsu.u_dc.wway[dut.u_lsu.u_dc.i1.w_e], dut.u_lsu.u_dc.wmsk[dut.u_lsu.u_dc.i1.w_e], dut.u_lsu.u_dc.wdat[dut.u_lsu.u_dc.i1.w_e]);
       if (dut.kill.all) $display("%0d KILL all", cyc); else if (dut.kill.valid) $display("%0d KILL younger than rob%0d", cyc, dut.kill.rob);
-      if (dut.u_lsu.vv) $display("%0d ORDER violation store pa%h loads %b", cyc, dut.u_lsu.m4_pa[0], dut.u_lsu.voh);
+      if (NSP != 0 && dut.u_lsu.m3_alive[SP])
+        $display("%0d M3.S rob%0d sq%0d va%h pa%h op%0d tm%b xc%b", cyc, dut.u_lsu.m3[SP].rob, dut.u_lsu.m3[SP].sq, dut.u_lsu.m3[SP].va, dut.u_lsu.m3_pa[SP], dut.u_lsu.m3[SP].op,
+          dut.u_lsu.m3_tm[SP], dut.u_lsu.m3_xc[SP]);
+      if (dut.u_lsu.vv) $display("%0d ORDER violation store pa%h loads %b", cyc, dut.u_lsu.m4_pa[SP], dut.u_lsu.voh);
     end
   end
 `endif

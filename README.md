@@ -3,9 +3,9 @@
 A RV64GC core in SystemVerilog, simulated with Verilator. It boots Linux 6.12 to a shell.
 
 * RV64GC with the mandatory extensions of the [profile RVB23](docs/architecture.md#profile-rvb23), one of them with a condition; M/S/U mode; Sv39 MMU; physical memory protection with 16 entries; four event counters
-* Four instructions renamed and committed per cycle, up to seven issued; 128-entry reorder buffer. `ISSUE=2` and `ISSUE=1` build smaller cores, see
+* Four instructions renamed and committed per cycle, up to eight issued; 128-entry reorder buffer. `ISSUE=2` and `ISSUE=1` build smaller cores, see
   [Choosing a core](#choosing-a-core-power-performance-and-area)
-* Two loads, or a load and a store, per cycle
+* Two loads and a store per cycle
 * 32 KiB I-cache, 16 KiB D-cache (non-blocking, with prefetcher), BTB, TAGE branch predictor, instruction buffer, write buffer, two TLB levels
 * All memories are SRAM ports on the top level
 * Floating-point interface with a separate latency for each operation class, single and double precision
@@ -23,6 +23,7 @@ A RV64GC core in SystemVerilog, simulated with Verilator. It boots Linux 6.12 to
 ## Results
 
 The default core with 4 issues, simulated with 60 cycles from a read request to the first data beat. The other widths are in the next section.
+The values are from before this core got its [port for store addresses](docs/benchmarks.md#a-port-for-store-addresses), which makes it 1.1 % faster over 12 programs.
 
 | Program | Instructions per cycle | Note |
 |---------|------------------------|------|
@@ -70,6 +71,9 @@ One source builds three cores: `ISSUE=1`, `2` or `4` sets how many instructions 
 | CoreMark per mW at 600 MHz, more is better | 3.06 | 3.92 | 3.51 |
 | CoreMark per mm² of the die, more is better | 518 | 724 | 589 |
 | Energy for one CoreMark iteration at 600 MHz, µJ, less is better | 326 | 255 | 285 |
+
+The layouts are from before the core with 4 issues got a [port of its own for store addresses](docs/benchmarks.md#a-port-for-store-addresses). With the port it does 1 % more
+per cycle, has 2 % more logic, and reaches the same clock in the synthesis.
 
 ### What the numbers say
 
@@ -161,9 +165,9 @@ made are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Verification
 
-**The results in this table are from the version before Zicboz, Svpbmt, Svnapot, Zfa and Sscofpmf were added.** The complete run of the present version is not finished yet. It has
-more tests than the table says: `cboz.S`, `svnapot.S`, `svpbmt.S`, `hpm.S` and `zkt.S` in `sw/tests`, random programs with all sizes and types of pages, and `linux/hwtest.c` in the
-Linux self test.
+**The results in this table are from the version before Zicboz, Svpbmt, Svnapot, Zfa and Sscofpmf were added, and before the port for store addresses of the core with 4 issues.**
+The complete run of the present version is not finished yet. It has more tests than the table says: `cboz.S`, `svnapot.S`, `svpbmt.S`, `hpm.S`, `zkt.S`, `eight.S` and `mem3.S` in
+`sw/tests`, random programs with all sizes and types of pages, and `linux/hwtest.c` in the Linux self test.
 
 | Check | Command | Result |
 |-------|---------|--------|

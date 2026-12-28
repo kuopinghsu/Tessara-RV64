@@ -59,6 +59,8 @@ The issue width also sets the other sizes. They have macros of their own, see [i
 | Integer ALUs | 1 | 2 | 4 |
 | Branches resolved per cycle | 1 | 1 | 2 |
 | Loads per cycle | 1 | 2 | 2 |
+| Stores per cycle | on the load port | on a load port | 1, on [a port of its own](#a-port-for-store-addresses) |
+| Instructions started per cycle, at most | 3 | 5 | 8 |
 | Reorder buffer | 32 | 64 | 128 |
 | Integer physical registers | 64 | 96 | 128 |
 | Load queue | 16 | 32 | 32 |
@@ -79,6 +81,8 @@ Caches are the same everywhere: 32 KiB for instructions, 16 KiB for data, no sec
 * One structure is changed at a time. The others keep their defaults, which are **bold** in the tables.
 * "Speed" is the geometric mean over the 12 programs (both CoreMark builds and ten kernels), relative to the default of
   the same issue width.
+* With 4 issues the tables were measured without the [port for store addresses](#a-port-for-store-addresses), which has been added since then (`LV_NSP=0` leaves it out). It makes the
+  core 1.1 % faster over the 12 programs.
 * Results per cycle say nothing about the clock. A wider core or a larger buffer can cost clock frequency; see
   [Clock and area](#clock-and-area).
 
@@ -150,6 +154,36 @@ Latencies and rates from `sw/bench/latency.c`:
 | memory write (bytes/cycle) | 1.72 | 1.72 | 1.72 |
 | memcpy (bytes/cycle) | 1.30 | 1.20 | 1.31 |
 <!-- end -->
+
+## A port for store addresses
+
+With 4 issues the core can start eight instructions in one cycle: four integer instructions, two loads, one store and one floating-point instruction. The
+store has a port of its own for that, see [architecture.md](architecture.md#how-the-main-mechanisms-work). Without the port (`make ... DEFS=+define+LV_NSP=0`) it takes
+the place of a load, and at most seven instructions start.
+
+<!-- table port -->
+| Program | Cycles without the port | with the port | Speed | Cycles that start more than 4 instructions |
+|---|--:|--:|--:|--:|
+| coremark -O2 | 1,214,925 | 1,199,499 | +1.3 % | 10.9 % |
+| coremark -O3 | 1,182,509 | 1,174,635 | +0.7 % | 7.9 % |
+| dhrystone | 56,356 | 56,401 | -0.1 % | 11.3 % |
+| median | 2,785 | 2,846 | -2.1 % | 3.4 % |
+| multiply | 6,865 | 6,850 | +0.2 % | 1.6 % |
+| qsort | 166,834 | 166,403 | +0.3 % | 2.3 % |
+| rsort | 75,481 | 73,526 | +2.7 % | 8.1 % |
+| towers | 2,722 | 2,469 | +10.2 % | 0.9 % |
+| vvadd | 639 | 625 | +2.2 % | 4.8 % |
+| memcpy | 11,504 | 11,503 | +0.0 % | 2.5 % |
+| mm | 15,835 | 15,835 | +0.0 % | 0.5 % |
+| spmv | 17,274 | 17,614 | -1.9 % | 4.6 % |
+| **all 12 programs** | | | **+1.1 %** | |
+<!-- end -->
+
+- The gain is small. Four instructions are renamed and committed per cycle, so more than four can start only when others have waited before.
+- Programs that load and store at the same time gain most: `towers`, which saves registers all the time, `rsort` and `vvadd`.
+- In the synthesis the port costs 1.9 % more logic (2,410 instead of 2,365 kGE). The clock is 642 MHz with the port and 642 MHz without, the best of four random starts of the sizing for both.
+- `sw/tests/eight.S` shows that eight instructions do start in one cycle. None of the 12 programs gets that far; seven is the most.
+- The tables for 4 issues in the other sections were measured with `LV_NSP=0`, and so were clock, power and area [after the layout](#after-the-layout).
 
 ## Clock and area
 

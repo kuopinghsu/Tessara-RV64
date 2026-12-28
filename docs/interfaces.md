@@ -26,6 +26,7 @@ memories, made with OpenRAM; it has the same ports without the SRAM and trace po
 | `LV_IQ_INT`, `LV_IQ_MEM`, `LV_IQ_FP` | 12; 8, 12, 24; 8, 12, 12 | entries of each integer issue queue, of the memory and the floating-point queue |
 | `LV_IQ_INT_E`, `LV_IQ_MEM_E`, `LV_IQ_FP_E` | 1, 2, 1; 1, 2, 2; 1, 2, 2 | instructions per cycle that a queue can take |
 | `LV_NLP` | 1, 2, 2 | loads per cycle: 1 or 2 |
+| `LV_NSP` | 0, 0, 1 | 1: store addresses have a port of their own and start beside the loads. 0: they use port 0 of the loads. Always 0 with `LV_OOO` = 0 |
 | `LV_LQ_N` | 16, 32, 32 | load queue: a power of two, at least 8 and twice `LV_ISSUE` |
 | `LV_SQ_N` | 16 | store queue: a power of two, at least 4 and twice `LV_ISSUE` |
 | `LV_SB_N` | 8 | store buffer: 0 (none) or a power of two from 2 to 64 |

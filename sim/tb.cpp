@@ -207,7 +207,7 @@ int main(int argc, char** argv) {
 
   Ddr5* ddr = ddrs.empty() ? nullptr : Ddr5::make(ddrs); uint64_t rseq = 0;
   std::deque<RReq> rq; std::deque<WReq> wq; std::deque<unsigned> bq; std::deque<std::pair<uint64_t,unsigned>> bdue;
-  int cur = -1; uint64_t ninst = 0, lastc = 0, npf[12] = {}, wfi = 0, ncm[4] = {}, nst = 0, narI = 0, narD = 0; uint64_t cprv[4] = {}; bool fail = false; int sent = 0; bool done = false; uint64_t send_at = 0;
+  int cur = -1; uint64_t ninst = 0, lastc = 0, npf[12] = {}, wfi = 0, ncm[4] = {}, nsta[16] = {}, nst = 0, narI = 0, narD = 0; uint64_t cprv[4] = {}; bool fail = false; int sent = 0; bool done = false; uint64_t send_at = 0;
   uint64_t roi_c0 = 0, roi_i0 = 0; (void)roi_c0; (void)roi_i0;
   auto T0 = std::chrono::steady_clock::now();
   // riscv-tests convention: a non-zero value written to tohost ends the run
@@ -319,6 +319,7 @@ int main(int argc, char** argv) {
         if (v) { exit_code = v >> 1; exit_why = "tohost"; } } }
     if (t->wfi_idle) { wfi++; lastc = cyc; }
     for (int k = 0; k < 12; k++) npf[k] += t->perf >> k & 1;
+    nsta[t->nstart & 15]++;
     cprv[t->prv & 3]++;
     // ----------------------------------------------------------------- clock
 #ifdef TRACE
@@ -358,6 +359,7 @@ int main(int argc, char** argv) {
     for (int k = 0; k < 12; k++) printf("  %-34s %12" PRIu64 "  %.2f/kinst\n", nm[k], npf[k], 1000.0 * npf[k] / (ninst ? ninst : 1));
     printf("  %-34s %12" PRIu64 "\n  %-34s %12" PRIu64 "\n  %-34s %12" PRIu64 "\n", "cycles with 2 or more commits", ncm[1], "cacheable stores", nst, "WFI cycles", wfi);
     printf("  cycles with 1/2/3/4 commits: %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 "\n", ncm[0] - ncm[1], ncm[1] - ncm[2], ncm[2] - ncm[3], ncm[3]);
+    printf("  cycles with 0 to 8 instructions started:"); for (int k = 0; k <= 8; k++) printf(" %" PRIu64, nsta[k]); printf("\n");
     printf("  cycles in U/S/M: %" PRIu64 " %" PRIu64 " %" PRIu64 "\n  AXI line reads I/D: %" PRIu64 " %" PRIu64 "\n  %.1f s, %.0f kHz\n", cprv[0], cprv[1], cprv[3], narI, narD, s, cyc / s / 1000);
   }
   return rc;

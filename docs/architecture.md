@@ -2,8 +2,8 @@
 
 RV64GC with the extensions of the [profile RVB23](#profile-rvb23); M, S and U mode; Sv39 with 16-bit ASIDs. All sizes are parameters in `rtl/lv_pkg.sv`. The issue width is one of them: `ISSUE=1`, `2` or `4`
 instructions per cycle are renamed, dispatched and committed. The default is 4. Sizes are given for all three where they differ; what else
-differs is in [Issue width](#issue-width), and [benchmarks.md](benchmarks.md) has the measurements. With 4, up to seven instructions are
-issued per cycle (four integer, two memory, one FP), with 2 up to five and with 1 up to three.
+differs is in [Issue width](#issue-width), and [benchmarks.md](benchmarks.md) has the measurements. With 4, up to eight instructions are
+issued per cycle (four integer, two loads, one store address, one FP), with 2 up to five and with 1 up to three.
 
 ## Pipeline
 
@@ -19,7 +19,7 @@ F0 | F1 | F2 | (IB) | D | RN | DS | IS | RR | EX / M1 | M2 | M3 | M4
 | D | a group of up to 1, 2 or 4 instructions out of the buffer (through a FIFO for two groups), RVC expansion, decode | `lv_rvc`, `lv_decode` |
 | RN | rename, checkpoint, redirect for direct jumps that the BTB missed | `lv_rename` |
 | DS | allocation of ROB, load/store queue and issue queue entries, initial readiness | `lv_core` |
-| IS | wakeup and oldest-first selection, one instruction per queue; a second load from the memory queue | `lv_iq` |
+| IS | wakeup and oldest-first selection, one instruction per queue; from the memory queue also a second load and, with 4 issues, a store | `lv_iq` |
 | RR | register read and bypass | `lv_rf`, `lv_core` |
 | EX | ALU, branch resolution; first stage of multiply and FP | `lv_exu`, `lv_fpu` |
 | M1-M4 | address; DTLB, SRAM and way prediction from the lowest tag bits; full tag comparison, forwarding, alignment; write-back and queue update | `lv_lsu`, `lv_dcache` |
@@ -35,7 +35,8 @@ Three numbers with slashes are those of the cores with 1, 2 and 4 issues.
 | Rename checkpoints | 8 / 16 / 32 (one per conditional branch or JALR) |
 | Issue queues | 1 / 2 / 4 integer with 12 entries each, 1 memory with 8 / 12 / 24, 1 FP with 8 / 12 / 12 |
 | Load queue, store queue | 16 / 32 / 32, 16 (`SQ=`) |
-| Load ports | 1 / 2 / 2; stores, atomics, page walks and replays use port 0 |
+| Load ports | 1 / 2 / 2; atomics, page walks and replays use port 0 |
+| Port for store addresses | with 4 issues (`LV_NSP`); without it stores use port 0 of the loads |
 | Store buffer (after commit, "write buffer" in the RTL) | 8 x 16 bytes, coalescing (`SB=`) |
 | Instruction buffer | 32 / 32 / 64 halfwords, 8 fetches |
 | BTB | 1024 / 1024 / 2048 entries, 2 ways, with 4 issues in two banks (`BTB=`) |
@@ -45,7 +46,7 @@ Three numbers with slashes are those of the cores with 1, 2 and 4 issues.
 | I-cache | 32 KiB, 8 ways, 64-byte lines, next-line prefetch |
 | D-cache | 16 KiB, 4 ways, 64-byte lines, write-back, 4 outstanding misses, 4-stream prefetcher; a copy of tags and data for each load port |
 | TLBs | 16 (I) and 32 (D) entries for 4K/2M/1G pages; 512-entry shared second level |
-| Physical memory protection | 16 entries, regions from 4 KiB on; one checker for fetch and one for each load port |
+| Physical memory protection | 16 entries, regions from 4 KiB on; one checker for fetch and one for each port of the memory pipeline |
 
 Latencies in cycles: ALU 1, load to use 3, multiply and `cpop` 3, FMA 4 (single) and 5 (double),
 FP conversion 3, FP move/compare 2. Integer divide, FP divide and square root are iterative.
@@ -61,6 +62,8 @@ One source makes all widths. `lv_pkg` derives the other sizes from `LV_ISSUE`; e
 | Branches resolved per cycle | 1 | 1 | 2, in queues 0 and 1 |
 | Multiplier and divider | queue 0 | queue 1 | queue 2 |
 | Load ports | 1 | 2 | 2 |
+| Store addresses | on the load port | on load port 0 | on a port of their own |
+| Instructions issued per cycle, at most | 3 | 5 | 8 |
 | Rename checkpoints, new ones per cycle | 8, 1 | 16, 1 | 32, 2 |
 | Reorder buffer | 32 | 64 | 128 |
 | Integer registers | 64 | 96 | 128 |
@@ -103,12 +106,19 @@ vector (`ldv`) of the unconfirmed loads it depends on, with separate bits for ea
 port. When a load misses, the `cancel` bit of its port re-arms exactly its consumers; they
 stay in the queue until their vector is empty.
 
-**Two load ports.** Port 0 of the memory queue issues the oldest instruction of any kind.
+**Two load ports.** Port 0 of the memory queue issues the oldest instruction of any kind, or the oldest load if stores have their own port.
 Port 1 issues the youngest load that is ready. Both choices are made in parallel, and in loops
 that follow pointers the youngest load is the one the next iteration waits for. Each port has
 its own address adder, TLB lookup, store queue search, copy of the cache arrays, alignment and
 register write port. Port 1 handles only the common case: a load with an exception, or one that
 misses in the same cycle as a load on port 0 but in another line, is replayed on port 0.
+
+**A port for store addresses.** With 4 issues (`LV_NSP=1`) the memory queue has a third port, which issues the oldest store that is
+ready, beside two loads. Atomics and cache operations start there as well. The port has an address adder, a TLB lookup, a PMP checker and
+the comparison with the load queue that finds younger loads with old data. It never reads the cache and has no result. The data of a
+store are read from the registers separately, one store per cycle, so more than one such port would not help. A store that missed the TLB comes back
+on this port, while without it that takes a slot from the loads. Only one exception is reported per cycle: if a store and a load on port 0 have
+one at the same time, the store reports it and the load is replayed.
 
 **Memories have a whole cycle.** Every SRAM output goes directly into a register, so nothing else
 is in the path of a memory access: the address is chosen in one stage, the access fills the next, and
@@ -441,7 +451,7 @@ would need changes nearly everywhere, and faster memories first.
 
 * The issue width limits the list search loops of CoreMark: they reach two instructions per cycle (six
   instructions in 3 cycles), so more load ports would not help them. `ISSUE=4` does.
-* One store starts per cycle, always on port 0.
+* One store starts per cycle: on its own port with 4 issues, on load port 0 with 1 and 2.
 * Copies larger than the cache are limited by the four outstanding misses.
 * The debug module has no triggers (hardware breakpoints and watchpoints), no access to the bus while the core runs, and no
   abstract command for memory.

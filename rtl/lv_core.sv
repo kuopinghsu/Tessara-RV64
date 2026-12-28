@@ -36,10 +36,10 @@
 //   ROB and CSRs        lv_rob, lv_csr
 //   trace               commit trace and event pulses, for simulation
 //
-// Up to 7 instructions start per cycle with `LV_ISSUE = 4: 4 integer, 2 memory and 1 FP; 5 with 2
-// and 3 with 1.  Loads wake their consumers before the hit is known; every value carries a vector
-// of the unconfirmed loads it depends on (ldv in lv_pkg), and a cancel sends exactly these
-// consumers back.
+// Up to 8 instructions start per cycle with `LV_ISSUE = 4: 4 integer, 2 loads, 1 store address and
+// 1 FP; 5 with 2 and 3 with 1.  Loads wake their consumers before the hit is known; every value
+// carries a vector of the unconfirmed loads it depends on (ldv in lv_pkg), and a cancel sends
+// exactly these consumers back.
 //
 // The core contains no large memory: each one is a pair of ports sram_*, with the contract in
 // lv_pkg.  lv_top is the core with its memories and the debug module.
@@ -850,21 +850,22 @@ module lv_core
   // ============================================================= issue queues
   logic sf_v, sf_w_u, sm_ld;
   logic [NIQ-1:0] s_v, s_w, cls1_u;
-  logic [NLP-1:0] sm_v, sm_w_u;
+  logic [NMP-1:0] sm_v, sm_w_u;
   logic                       clsf_u;
   intp_t [ NIQ-1:0]           s_p;
-  memp_t [ NLP-1:0]           sm_p;
+  memp_t [ NMP-1:0]           sm_p;
   fpp_t                       sf_p;
   rob_t                       sf_r;
   rob_t  [ NIQ-1:0]           s_r;
-  rob_t  [ NLP-1:0]           sm_r;
+  rob_t  [ NMP-1:0]           sm_r;
   ptag_t [ NIQ-1:0][     1:0] s_t;
-  ptag_t [ NLP-1:0][     0:0] sm_t;
+  ptag_t [ NMP-1:0][     0:0] sm_t;
   ptag_t [     2:0]           sf_t;
   logic  [LDVW-1:0]           sf_l;
   logic  [ NIQ-1:0][LDVW-1:0] s_l;
-  logic  [ NLP-1:0][LDVW-1:0] sm_l;
-  logic div_block, iq_stall, iq_ldblock;
+  logic  [ NMP-1:0][LDVW-1:0] sm_l;
+  logic div_block, iq_ldblock;
+  logic [NMP-1:0] iq_stall;
   logic        fen_wait;     // a fence also orders CSR reads after stores to devices, so these wait in the queue
   logic [7:0] fp_block;
   logic [NIQ-1:0][DW-1:0] en_i;
@@ -877,7 +878,7 @@ module lv_core
     end
   // In-order issue (OOO = 0).  Each queue offers what it could issue and names the oldest entry that has to wait.  An offer
   // is taken if nothing older waits and if it is among the DW oldest ones.
-  localparam int unsigned NOF = NIQ + NLP + 1;  // offers: integer queues, memory queue, FP queue
+  localparam int unsigned NOF = NIQ + NMP + 1;  // offers: integer queues, memory queue, FP queue
   logic [NOF-1:0] of_c, of_go;
   rob_t [NOF-1:0] of_d;
   logic [NOF-1:0][LDVW-1:0] of_l, of_lx;
@@ -938,6 +939,7 @@ module lv_core
         .rob_head,
         .head_wait((k == 0) & (fen_wait | rob_stp)),
         .stall    (1'b0),
+        .stall_x  (1'b0),
         .cls_block({6'd0, MD & div_block, 1'b0}),
         .iss_v    (s_v[k]),
         .iss_w    (s_w[k]),
@@ -971,7 +973,8 @@ module lv_core
       .NSRC(1),
       .PW($bits(memp_t)),
       .C1(1'b1),
-      .NI(NLP),
+      .NI(NMP),
+      .SX(NSP != 0),
       .NE(IQ_MEM_E)
   ) u_iqm (
       .clk,
@@ -992,7 +995,8 @@ module lv_core
       .cancel   (cnq[CN_M]),
       .rob_head,
       .head_wait(1'b0),
-      .stall    (iq_stall),
+      .stall    (iq_stall[0]),
+      .stall_x  (iq_stall[SP]),
       .cls_block({6'd0, iq_ldblock, 1'b0}),
       .iss_v    (sm_v),
       .iss_w    (sm_w_u),
@@ -1004,13 +1008,13 @@ module lv_core
       .ent_g    (gm_u),
       .ent_pl   (epm_u),
       .ent_ldv  (elm_u),
-      .io_c     (of_c[NIQ+:NLP]),
-      .io_d     (of_d[NIQ+:NLP]),
-      .io_l     (of_l[NIQ+:NLP]),
+      .io_c     (of_c[NIQ+:NMP]),
+      .io_d     (of_d[NIQ+:NMP]),
+      .io_l     (of_l[NIQ+:NMP]),
       .io_bv    (wt_v[NIQ]),
       .io_bd    (wt_d[NIQ]),
-      .io_go    (of_go[NIQ+:NLP]),
-      .io_lx    (of_lx[NIQ+:NLP])
+      .io_go    (of_go[NIQ+:NMP]),
+      .io_lx    (of_lx[NIQ+:NMP])
   );
   // Integer operands of FP operations are rare: the FP queue hears of results of the
   // integer queues one cycle later and stays out of their select-to-wakeup path.
@@ -1048,6 +1052,7 @@ module lv_core
       .rob_head,
       .head_wait(1'b0),
       .stall    (1'b0),
+      .stall_x  (1'b0),
       .cls_block(fp_block),
       .iss_v    (sf_v),
       .iss_w    (sf_w_u),
@@ -1080,19 +1085,19 @@ module lv_core
   // ================================================================ RR stage
   logic                       rf_v;
   logic  [ NIQ-1:0]           r_v;
-  logic  [ NLP-1:0]           rm_v;
+  logic  [ NMP-1:0]           rm_v;
   intp_t [ NIQ-1:0]           r_p;
-  memp_t [ NLP-1:0]           rm_p;
+  memp_t [ NMP-1:0]           rm_p;
   fpp_t                       rf_p;
   rob_t                       rf_r;
   rob_t  [ NIQ-1:0]           r_r;
-  rob_t  [ NLP-1:0]           rm_r;
+  rob_t  [ NMP-1:0]           rm_r;
   ptag_t [ NIQ-1:0][     1:0] r_t;
-  ptag_t [ NLP-1:0]           rm_t;
+  ptag_t [ NMP-1:0]           rm_t;
   ptag_t [     2:0]           rf_t;
   logic  [LDVW-1:0]           rf_l;
   logic  [ NIQ-1:0][LDVW-1:0] r_l;
-  logic  [ NLP-1:0][LDVW-1:0] rm_l;
+  logic  [ NMP-1:0][LDVW-1:0] rm_l;
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
       r_v  <= '0;
@@ -1107,7 +1112,7 @@ module lv_core
       rf_v <= sf_v;
       rf_l <= ldv_age(sf_l);
       for (int k = 0; k < NIQ; k++) r_l[k] <= ldv_age(s_l[k]);
-      for (int p = 0; p < NLP; p++) rm_l[p] <= ldv_age(sm_l[p]);
+      for (int p = 0; p < NMP; p++) rm_l[p] <= ldv_age(sm_l[p]);
     end
   always_ff @(posedge clk) begin
     r_p  <= s_p;
@@ -1126,9 +1131,9 @@ module lv_core
   endfunction
 
   ptag_t std_tag;
-  // integer read ports: two for each ALU, load addresses, store data, integer operand of the FPU
-  localparam int unsigned NRI  = 2 * NIQ + NLP + 2;
-  localparam int unsigned RI_M = 2 * NIQ, RI_S = 2 * NIQ + NLP, RI_F = 2 * NIQ + NLP + 1;
+  // integer read ports: two for each ALU, one for each address, store data, integer operand of the FPU
+  localparam int unsigned NRI  = 2 * NIQ + NMP + 2;
+  localparam int unsigned RI_M = 2 * NIQ, RI_S = 2 * NIQ + NMP, RI_F = 2 * NIQ + NMP + 1;
   logic [NRI-1:0][PRW-1:0] ira;
   logic [NRI-1:0][63:0] ird;
   logic [3:0][PRW-1:0] fra;
@@ -1138,7 +1143,7 @@ module lv_core
       ira[2*k]   = r_t[k][0][PRW-1:0];
       ira[2*k+1] = r_t[k][1][PRW-1:0];
     end
-    for (int p = 0; p < NLP; p++) ira[RI_M+p] = rm_t[p][PRW-1:0];
+    for (int p = 0; p < NMP; p++) ira[RI_M+p] = rm_t[p][PRW-1:0];
     ira[RI_S] = std_tag[PRW-1:0];
     ira[RI_F] = rf_t[0][PRW-1:0];
   end
@@ -1195,17 +1200,17 @@ module lv_core
   assign {e1_p, e1_r, e1_a, e1_b, x1_ok, e1_v, e1_l} = {
     e_p[QMD], e_r[QMD], e_a[QMD], e_b[QMD], x_ok[QMD], e_v[QMD], e_l[QMD]
   };
-  logic  [NLP-1:0]           ag_v;
-  memp_t [NLP-1:0]           ag;
-  rob_t  [NLP-1:0]           ag_r;
-  logic  [NLP-1:0][LDVW-1:0] ag_l;
-  logic  [NLP-1:0][    63:0] ag_base;
+  logic  [NMP-1:0]           ag_v;
+  memp_t [NMP-1:0]           ag;
+  rob_t  [NMP-1:0]           ag_r;
+  logic  [NMP-1:0][LDVW-1:0] ag_l;
+  logic  [NMP-1:0][    63:0] ag_base;
   function automatic logic [63:0] sx32(input logic [31:0] x);
     return {{32{x[31]}}, x};
   endfunction
   // operands
   logic [NIQ-1:0][63:0] b_a, b_b;
-  logic [NLP-1:0][63:0] bm;
+  logic [NMP-1:0][63:0] bm;
   for (genvar k = 0; k < NIQ; k++) begin : g_opr
     if (k < NBR) begin : g_pc  // operations with the pc
       logic link;
@@ -1269,7 +1274,7 @@ module lv_core
       );
     end
   end
-  for (genvar p = 0; p < NLP; p++) begin : g_opm
+  for (genvar p = 0; p < NMP; p++) begin : g_opm
     lv_byp #(
         .NX(NWI),
         .NW(NWI)
@@ -1294,7 +1299,7 @@ module lv_core
         e_v[k] <= live(r_v[k], kill, r_r[k], cnq[CN_X], r_l[k]);
         e_l[k] <= ldv_age(r_l[k]);
       end
-      for (int p = 0; p < NLP; p++) begin
+      for (int p = 0; p < NMP; p++) begin
         ag_v[p] <= live(rm_v[p], kill, rm_r[p], cnq[CN_X], rm_l[p]);
         ag_l[p] <= ldv_age(rm_l[p]);
       end
@@ -2336,6 +2341,9 @@ module lv_core
   end
   if (NLP != 1 && NLP != 2) begin : g_e9
     $error("LV_NLP has to be 1 or 2");
+  end
+  if (NSP > 1) begin : g_e12
+    $error("LV_NSP has to be 0 or 1");
   end
   if (PMP_N < 1 || PMP_N > 64) begin : g_e10
     $error("LV_PMP_N has to be 1 to 64");
