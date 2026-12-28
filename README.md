@@ -50,7 +50,7 @@ Zbb instruction `orc.b`. Do not compare the number with results from a plain C l
 ## Choosing a core: power, performance and area
 
 One source builds three cores: `ISSUE=1`, `2` or `4` sets how many instructions the core renames and commits per cycle. The default is 4, the fastest one
-(2 for the system in `fpga/`, where 4 issues do not fit).
+(2 for the system in `fpga/`, where 4 issues fit only with smaller queues).
 
 * **4 issues** (default): the most speed from one program.
 * **2 issues:** the most work per watt and per mm², the best choice when power or area count as much as speed.

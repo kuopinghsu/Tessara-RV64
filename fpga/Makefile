@@ -10,7 +10,7 @@ make run-uart PORT=COM5   the same over the UART, without the cable
 make boot           compile only the boot program and the self test
 make gui            open the project of make bit in Vivado
 make clean          remove the results of this configuration;  make distclean: all of them
-Options: ISSUE=1|2|4 instructions per cycle (2), 4: smaller queues, may not fit into the FPGA;  MHZ= clock of the core;  BTB= SQ= SB= ROB= OOO= as in the main Makefile
+Options: ISSUE=1|2|4 instructions per cycle (2), 4: with smaller queues;  MHZ= clock of the core;  BTB= SQ= SB= ROB= OOO= as in the main Makefile
          VIVADO= path of vivado;  JOBS= threads
 endef
 
@@ -26,9 +26,8 @@ JOBS  ?= 8
 ifeq ($(filter 1 2 4,$(ISSUE)),)
   $(error ISSUE=$(ISSUE): the core has 1, 2 or 4 issues)
 endif
-# With its normal sizes the core with 4 issues is larger than the XCKU5P.  These are smaller, but it is open
-# whether that is enough (docs/fpga.md).  The options below come first.
-SIZES_4 := LV_ROB_N:64 LV_NPI:96 LV_NSNAP:16 LV_IQ_MEM:12 LV_LQ_N:16
+# With its normal sizes the core with 4 issues is larger than the XCKU5P, with these it fits (docs/fpga.md).  The options below come first.
+SIZES_4 := LV_ROB_N:64 LV_NPI:96 LV_NSNAP:8 LV_IQ_INT:8 LV_IQ_MEM:12 LV_IQ_FP:8 LV_LQ_N:16 LV_SB_N:4
 
 # the newest Vivado of the usual folders, or the one in the search path
 ifeq ($(OS),Windows_NT)

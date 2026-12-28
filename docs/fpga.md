@@ -8,7 +8,7 @@ needs only Vivado, on Windows (PowerShell) or Linux: Vivado also has the simulat
 cd fpga
 make                    # list of the targets
 make sim ISSUE=2        # test the system in the simulator of Vivado, about 5 minutes
-make bit ISSUE=2        # bitstream build/xcku5p_i2/xcku5p_i2.bit;  ISSUE=1: build/xcku5p_i1/;  ISSUE=4: see below
+make bit ISSUE=2        # bitstream build/xcku5p_i2/xcku5p_i2.bit;  ISSUE=1 and 4: build/xcku5p_i1/ and _i4/
 make prog ISSUE=2       # load it into the FPGA, over the JTAG connector J4
 make run ISSUE=2        # load the self test over the same cable, start it, show what it prints
 make run PROG=x.elf     # the same with another program; a binary needs ADDR=
@@ -37,20 +37,19 @@ The clock with the least slack is the 300 MHz of the DDR4 controller. A build ta
 
 ### 4 issues
 
-With its normal sizes the core with 4 issues is larger than the FPGA. `ISSUE=4` therefore takes smaller ones: 64 instructions in the
-reorder buffer, 96 integer registers, 16 checkpoints, 12 entries in the memory queue and 16 loads. The build also puts size before speed.
-**`make sim` passes with 4 issues, but there is no finished bitstream yet, and it is open whether the system fits.**
+With its normal sizes the core with 4 issues is larger than the FPGA: synthesis of the core alone gave 257,621 LUTs, 119 %. `ISSUE=4`
+therefore takes smaller ones: 64 instructions in the reorder buffer, 96 integer registers, 8 checkpoints, 8 entries in each integer queue
+and in the FP queue, 12 in the memory queue, 16 loads and 4 entries in the store buffer. With them the system fits and reaches 100 MHz, but
+99 % of the CLBs are in use, so there is little room for more.
 
-Synthesis of the core alone with its memories, before placement, for 100 MHz and without the settings for size; the speed is the mean of
-seven small programs in the simulator, at the same clock:
+The speed is the geometric mean of seven small programs in the simulator, at the same clock:
 
-| | LUTs | of the XCKU5P | Speed |
-|---|--:|--:|--:|
-| 2 issues | 122,234 | 56 % | 1.00 |
-| 4 issues, normal sizes | 257,621 | 119 % | 1.26 |
-| 4 issues, smaller sizes | 194,290 | 90 % | 1.23 |
-
-The rest of the system needs up to 17,000 LUTs more.
+| | Speed |
+|---|--:|
+| 1 issue | 0.61 |
+| 2 issues | 1.00 |
+| 4 issues, sizes of `ISSUE=4` here | 1.18 |
+| 4 issues, normal sizes, too large for this FPGA | 1.26 |
 
 ## Two JTAG ports
 

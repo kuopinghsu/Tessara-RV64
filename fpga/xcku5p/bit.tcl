@@ -25,20 +25,33 @@ set_property -dict [list CONFIG.PROTOCOL {0} CONFIG.M_HAS_BURST {1} CONFIG.M_AXI
 generate_target all [get_ips]
 update_compile_order -fileset sources_1
 
+# The generation of the DDR4 PHY in opt_design fails now and then, because Vivado 2024.1 cannot read one of its own files, each time
+# another one.  The next try finds it.
+proc phy_failed {r} {
+  set f [open [get_property DIRECTORY [get_runs $r]]/runme.log]; set l [read $f]; close $f
+  return [regexp {ERROR: \[Mig 66-119\]} $l]
+}
 proc step_run {r jobs {to {}}} {
-  launch_runs $r -jobs $jobs {*}$to
-  wait_on_runs -quiet $r
-  set s [get_property STATUS [get_runs $r]]
-  say "$r: $s"
+  for {set try 1} {1} {incr try} {
+    launch_runs $r -jobs $jobs {*}$to
+    wait_on_runs -quiet $r
+    set s [get_property STATUS [get_runs $r]]
+    say "$r: $s"
+    if {$try == 4 || [get_property PROGRESS [get_runs $r]] eq "100%" || ![phy_failed $r]} break
+    say "$r: Vivado could not generate the DDR4 PHY, once more"
+    reset_run $r
+  }
   if {[get_property PROGRESS [get_runs $r]] ne "100%"} { error "$r failed, see [get_property DIRECTORY [get_runs $r]]/runme.log" }
 }
-set_param general.maxThreads [expr {min($jobs, 8)}]
-set_property strategy [expr {$full ? "Flow_AreaOptimized_high" : "Flow_PerfOptimized_high"}] [get_runs synth_1]
+# With 4 issues Flow_AreaOptimized_high did not end in 80 minutes, and each thread of the synthesis needs up to 3 GB
+set_param general.maxThreads [expr {min($jobs, $full ? 2 : 8)}]
+set_property strategy [expr {$full ? "Vivado Synthesis Defaults" : "Flow_PerfOptimized_high"}] [get_runs synth_1]
 set_property STEPS.SYNTH_DESIGN.ARGS.FLATTEN_HIERARCHY rebuilt [get_runs synth_1]
 set_property strategy Performance_ExplorePostRoutePhysOpt [get_runs impl_1]
 if {$full} { set_property STEPS.OPT_DESIGN.ARGS.DIRECTIVE ExploreArea [get_runs impl_1] }
 say "synthesis, $mhz MHz, $defs"
 step_run synth_1 $jobs
+set_param general.maxThreads [expr {min($jobs, 8)}]
 say "placement and routing"
 step_run impl_1 $jobs {-to_step write_bitstream}
 
