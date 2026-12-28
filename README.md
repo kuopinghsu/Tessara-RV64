@@ -2,7 +2,7 @@
 
 A RV64GC core in SystemVerilog, simulated with Verilator. It boots Linux 6.12 to a shell.
 
-* RV64IMAFDC, Zba/Zbb/Zbs/Zicond, Zcb, Zimop/Zcmop, Zawrs, Zicbom, Sstc, Svinval; M/S/U mode; Sv39 MMU; physical memory protection with 16 entries
+* RV64GC with the mandatory extensions of the [profile RVB23](docs/architecture.md#profile-rvb23), one of them with a condition; M/S/U mode; Sv39 MMU; physical memory protection with 16 entries; four event counters
 * Four instructions renamed and committed per cycle, up to seven issued; 128-entry reorder buffer. `ISSUE=2` and `ISSUE=1` build smaller cores, see
   [Choosing a core](#choosing-a-core-power-performance-and-area)
 * Two loads, or a load and a store, per cycle
@@ -121,7 +121,7 @@ Every size can be set on its own. This is what the 4-issue core loses with small
 | `SB=4` | 8.24 | 0 % | -3 % | Possible, the loss is small |
 | `SB=0` | 5.54 | -33 % | -49 % | No |
 | `BTB=0` | 2.02 | -75 % | -56 % | No: without it a wide core has no use for its width |
-| `OOO=0`, in order | 3.90 | -53 % | -32 % | For comparisons only: it saves 3 % of the logic with 2 issues, and the synthesis reaches 435 instead of 631 MHz |
+| `OOO=0`, in order | 3.90 | -53 % | -32 % | For comparisons only: it saves 3 % of the logic with 2 issues, and the synthesis reaches 431 instead of 642 MHz |
 
 Larger structures than the default bring 1 % at most for CoreMark and over the 12 programs; Dhrystone alone gains 13 % with `SQ=32`. Only the three default cores have been through the layout, so the power and area that smaller structures save have not
 been measured in 45 nm. On an FPGA, half the reorder buffer and other smaller sizes bring the core with 4 issues from 257,621 to 194,290 LUTs for about 2 % less speed. Another size of the BTB also needs other memory macros in `rtl/lv_top.sv`. Example: `make coremark ISSUE=4 ROB=64`, and `make synth` with the same options.
@@ -130,7 +130,8 @@ been measured in 45 nm. On an FPGA, half the reorder buffer and other smaller si
 
 They come from layouts in the open Nangate 45 nm library, up to the clock tree and the repair of all late paths. The layouts are **not routed**: wire lengths are estimated
 from the placement, and the reserve at 600 MHz is small (34, 54 and 21 ps with 1, 2 and 4 issues). Clock and power are for the typical corner only (1.1 V, 25 °C). The power while the core
-is idle has not been measured. A newer process gives other values, but the three cores should compare in a similar way. The steps are in [docs/layout.md](docs/layout.md).
+is idle has not been measured. A newer process gives other values, but the three cores should compare in a similar way.
+The layouts are from before Zicboz, Svpbmt, Svnapot, Zfa and Sscofpmf were added. The steps are in [docs/layout.md](docs/layout.md).
 
 There is no cache coherence, so several small cores cannot replace a wide one: this is a single-core design.
 
@@ -160,6 +161,10 @@ made are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Verification
 
+**The results in this table are from the version before Zicboz, Svpbmt, Svnapot, Zfa and Sscofpmf were added.** The complete run of the present version is not finished yet. It has
+more tests than the table says: `cboz.S`, `svnapot.S`, `svpbmt.S`, `hpm.S` and `zkt.S` in `sw/tests`, random programs with all sizes and types of pages, and `linux/hwtest.c` in the
+Linux self test.
+
 | Check | Command | Result |
 |-------|---------|--------|
 | riscv-tests, bare metal and with virtual memory | `make isa` | 324 of 324, with four memory timings |
@@ -181,19 +186,20 @@ in-order mode are tested with riscv-tests, the directed tests, a few random prog
 
 All of these except `make fpu` run in lockstep with Spike: every committed instruction is
 compared, including its result, traps with `mtval` and `stval`, every access to a device, and the memory at the end.
-Values that legally differ are taken from the core: device reads, `time`, `cycle`, `instret` and `mip`, the moment of an
-interrupt, and failing `sc` instructions. Errors in exactly these values would not be noticed. Spike has no cache, so programs that depend on
-one, such as `sw/tests/cbo.S`, check their own results. What the specification leaves to
+Values that legally differ are taken from the core: device reads, `time`, `cycle`, `instret`, the event counters with their overflow bits, and `mip`, the moment of an
+interrupt, and failing `sc` instructions. Errors in exactly these values would not be noticed. Spike has no cache and no event counters, and does not look at the memory
+type of a page, so programs that depend on these, such as `sw/tests/cbo.S`, `hpm.S` and `svpbmt.S`, check their own results. What the specification leaves to
 the implementation is set in `sim/spike_tessara_rv64.h`.
 
 **Architecture tests.** The expected results come from Spike, set up like Tessara-RV64 (`sw/archtest/ref.cpp`), not from the Sail model
 that the RISC-V project uses, so this is no official certification run. `sw/archtest/tessara_rv64.yaml` describes the core;
 the framework picks the tests that apply to it. Differences from the original tests:
 
-* `sw/archtest/fix_tests.py` corrects tests that do not work with memory protection regions of 4 KiB, and lets `Sm-00` expect that the
-  counters go on, because Tessara-RV64 has no `mcountinhibit`. `Sm-00` also gets a `fence` between a store to `mtime` and a read of `time`.
+* `sw/archtest/fix_tests.py` corrects tests that do not work with memory protection regions of 4 KiB, and `Sm-00` gets a `fence` between a store
+  to `mtime` and a read of `time`. It switches on the tests of Svnapot, Svpbmt and of cache-block operations with page tables: the suite leaves them out because the Sail
+  model does not know these extensions. Two of them get 16 equal entries for a page of 64 KiB, as the specification demands.
 * Left out: `pmpsm_cfg_A_tor_zero`. It stores to address 0, where Tessara-RV64 has nothing and ignores the error, but Spike has its debug module.
-* The suite has no tests for Zawrs and Svinval. `sw/tests/svinval.S` and the random programs cover them.
+* The suite has no tests for Zawrs, Svinval and Sscofpmf. `sw/tests/svinval.S`, `sw/tests/hpm.S` and the random programs cover them.
 * `Zicbom-cbo.inval` runs without Spike and only checks itself. It invalidates lines that it has just written, and Spike has no cache that
   could lose them.
 * Left out: `InterruptsSm`. The generator of this version cannot make it, and the project leaves it out as well.

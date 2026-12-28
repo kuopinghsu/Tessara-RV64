@@ -149,8 +149,10 @@ struct Ref : Cosim, simif_t {
       nscf += p->get_mmu()->load_reservation_address != (reg_t)-1;
       p->get_mmu()->yield_load_reservation();
     }
-    nstore += op == 0x23 || op == 0x27 || (op == 0x2f && (c.inst >> 27) != 2 && !(issc && c.rdv && c.wd != 0));
+    bool cbz = op == 0x0f && f3 == 2 && csr == 4;
+    nstore += cbz || op == 0x23 || op == 0x27 || (op == 0x2f && (c.inst >> 27) != 2 && !(issc && c.rdv && c.wd != 0));
     cbo = op == 0x0f && f3 == 2;
+    uint64_t r1 = s->XPR[(c.inst >> 15) & 31];
     if (!c.dbg) step_quiet(iscsr && (csr == 0x304 || csr == 0x104));
     cbo = false;
     if (io_bad) { dump("uncached load"); return false; }
@@ -159,7 +161,12 @@ struct Ref : Cosim, simif_t {
       uint64_t rv = c.fp ? (uint64_t)s->FPR[c.rd].v[0] : (uint64_t)s->XPR[c.rd];
       if (rv != c.wd) {
         bool ctr = iscsr && ((csr & 0xfe0) == 0xc00 || (csr & 0xfe0) == 0xb00 || csr == 0x344 || csr == 0x144
-                             || csr == 0x7a4);       // tinfo
+                             || csr == 0xda0 || csr == 0x7a4);       // scountovf, tinfo
+        // the counters of Spike do not run, so they do not overflow: OF in mhpmevent
+        if (iscsr && csr >= 0x323 && csr < 0x323 + TESSARA_RV64_HPM && (rv ^ c.wd) == MHPMEVENT_OF && (c.wd & MHPMEVENT_OF)) {
+          ctr = true; bool stays = (f3 & 3) == 2 || (f3 & 3) == 3 && ((f3 & 4) || !(r1 & MHPMEVENT_OF));
+          if (stays) { auto& e = s->mevent[csr - 0x323]; e->write(e->read() | MHPMEVENT_OF); }
+        }
         if (ctr) { s->XPR.write(c.rd, c.wd); npatch++; }
         else {
           char b[160]; snprintf(b, sizeof b, "%c%d: core %016" PRIx64 ", reference %016" PRIx64, c.fp ? 'f' : 'x', c.rd, c.wd, rv);

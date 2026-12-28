@@ -25,7 +25,7 @@ CFG = """  .if (RVMODEL_PMP_GRAIN >= 10)
   RVTEST_SIGUPD_CSR_WRITE(pmpcfg0, t2, write_pmpcfg0, write_pmpcfg0_str)
   .endif
 """
-for f in [*tests.glob("priv/SvPMP/sv*_pmp_on_pte_?mode.S"), *tests.glob("priv/SvPMPZicbo/sv*_pmp_on_pte_zicbom_?mode.S")]:
+for f in [*tests.glob("priv/SvPMP/sv*_pmp_on_pte_?mode.S"), *tests.glob("priv/SvPMPZicbo/sv*_pmp_on_pte_zicbo[mz]_?mode.S")]:
     s = f.read_text()
     skipped = re.search(r"\n *\.if \(?RVMODEL_PMP_GRAIN < 10\)?.*?\n *\.endif", s, re.S)
     if CFG in s or not skipped:
@@ -34,11 +34,24 @@ for f in [*tests.glob("priv/SvPMP/sv*_pmp_on_pte_?mode.S"), *tests.glob("priv/Sv
     at = s.index("CSRW(pmpaddr0, t2)\n", end) + len("CSRW(pmpaddr0, t2)\n")
     f.write_text(s[:at] + CFG + s[at:])
 
+# switched off because the usual reference model, Sail, does not know these page table entries; Spike does
+for d in ("Svnapot", "Svpbmt", "SvZicbo"):
+    for f in tests.glob("priv/%s/sv39_*.S" % d):
+        s = f.read_text()
+        n = re.sub(r"(REQUIRED_EXTENSIONS: \[.*), NORUN\]", r"\1]", s)
+        if n != s:
+            f.write_text(n)
+
+# two of the 16 entries of a page of 64 KiB are not valid here, and the test counts on a TLB that has seen a good one before.  A
+# processor may use either; the specification wants all 16 to be equal
+for f in tests.glob("priv/Svnapot/sv39_Svnapot_?mode.S"):
+    s = f.read_text()
+    good = re.search(r"\(PTE_N \| \(1 << 13\)[^()]*\)", s).group(0)
+    f.write_text(re.sub(r"\(PTE_D [^()]*\)(?=, \(va_data\+0x[2F]000\), LEVEL0\))", good, s))
+
 f = tests / "priv/Sm/Sm-00.S"
 if f.exists():
     s = f.read_text()
-    # expects that mcountinhibit stops mcycle and minstret; in Tessara-RV64 it is always zero, so they have to go on
-    s = re.sub(r"(sub (x\d+), \2, x\d+) +# difference should be 0", r"\1\n  sgtz \2, \2          # no mcountinhibit: 1", s)
     # reads time directly after a store to mtime; only a fence puts these in order
     s = re.sub(r"(# write mtime = 42 using memory-mapped I/O\n)(?!  fence)", r"\1  fence\n", s)
     f.write_text(s)

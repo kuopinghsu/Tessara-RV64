@@ -154,11 +154,13 @@ module lv_core
 
   logic [1:0] prv;
   vmctx_t ivm, dvm;
-  logic fs_off, tvm, tw, tsr, int_pend, wfi_wake;
+  logic fs_off, tvm, tw, tsr, pbmte, int_pend, wfi_wake;
   logic dbg, dbg_step, dbg_rv, rob_stp;
   vpc_t       dbg_rpc;
   logic [2:0] frm;
   cbe_t       cbe;
+  evt_t       hpm_ev;
+  logic [2:0] ev_st;
   logic fencei, tlb_flush, pmp_upd;
   pmpe_t [PMP_N-1:0] pmp;
 
@@ -2032,6 +2034,7 @@ module lv_core
       .uc_rdata,
       .uc_err,
       .ev_dcmiss (ev_dc),
+      .ev_st,
       .tr_st_v   (trace_st_v),
       .tr_st_pa  (trace_st_pa),
       .tr_st_mask(trace_st_mask),
@@ -2049,6 +2052,7 @@ module lv_core
       .flush   (tlb_flush),
       .ivm,
       .dvm,
+      .pbmte,
       .i_req   (im_req),
       .i_vpn   (im_vpn),
       .i_ack   (im_ack),
@@ -2243,6 +2247,7 @@ module lv_core
       .c_fpdirty,
       .ev_trap,
       .ev_int,
+      .hpm_ev,
       .ev_xret,
       .ev_xret_m,
       .ev_cause,
@@ -2271,11 +2276,32 @@ module lv_core
       .tvm,
       .tw,
       .tsr,
+      .pbmte,
       .pmp,
       .pmp_upd,
       .int_pend,
       .wfi_wake
   );
+
+  // Events for mhpmevent.  The numbers are documented in docs/architecture.md and used by the device tree: do not change them.
+  always_comb begin
+    hpm_ev = '0;
+    hpm_ev[1] = 3'd1;  // cycles
+    hpm_ev[2] = 3'($countones(c_v));  // instructions
+    hpm_ev[3] = 3'($countones(br_v));  // branches and indirect jumps executed, also on a wrong path
+    hpm_ev[4] = 3'(|br_misp);  // ... mispredicted
+    hpm_ev[5] = 3'(ev_ic);  // lines requested by the instruction cache
+    hpm_ev[6] = 3'(ev_dc);  // ... by the data cache for loads and stores
+    hpm_ev[7] = 3'(ev_walk);  // page table walks
+    hpm_ev[8] = 3'($countones(c_ld));  // loads
+    hpm_ev[9] = ev_st;  // stores, also SC, AMO and cbo.zero
+    hpm_ev[10] = 3'(d_v == '0);  // cycles without an instruction from the front end
+    hpm_ev[11] = 3'(|(ds_v & ~dp_go));  // cycles in which an instruction waits for its queue
+    hpm_ev[12] = 3'(tr_v);  // traps
+    hpm_ev[13] = 3'(tr_v & tr_int);  // ... interrupts
+    hpm_ev[14] = 3'(|cancel);  // cycles in which readers of a load are issued again
+    hpm_ev[15] = 3'(pe_replay);  // order of loads and stores was wrong: starts again behind it
+  end
 
   // ==================================================================== trace
   assign trace_trap  = tr_v;

@@ -14,7 +14,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ============================================================================
-// lv_tlb : fully associative first-level TLB (4K/2M/1G pages), tree-PLRU
+// lv_tlb : fully associative first-level TLB (4K/64K/2M/1G pages), tree-PLRU
 //
 // N entries and NP lookup ports: the front end has one with 16 entries and one port, the load/store
 // unit one with 32 entries and a port for each memory pipeline.  Entries carry the ASID and the
@@ -47,6 +47,7 @@ module lv_tlb
     input  logic  [ASIDW-1:0]       lk_asid,
     output logic  [   NP-1:0]       lk_hit,
     output logic  [   NP-1:0][27:0] lk_ppn,
+    output logic  [   NP-1:0]       lk_nc,    // not cacheable
     // refill
     input  logic                    fill_v,
     input  tlbe_t                   fill
@@ -59,13 +60,13 @@ module lv_tlb
                                   input logic [ASIDW-1:0] asid);
     return (e.g | (e.asid == asid)) & (e.vpn[26:18] == vpn[26:18])
          & ((e.lvl == 2'd2) | (e.vpn[17:9] == vpn[17:9]))
-         & ((e.lvl != 2'd0) | (e.vpn[8:0] == vpn[8:0]));
+         & ((e.lvl != 2'd0) | ((e.vpn[8:4] == vpn[8:4]) & (e.nap | (e.vpn[3:0] == vpn[3:0]))));
   endfunction
 
   function automatic logic overlap(input tlbe_t a, input tlbe_t b);
     return (a.g | b.g | (a.asid == b.asid)) & (a.vpn[26:18] == b.vpn[26:18])
          & ((a.lvl == 2'd2) | (b.lvl == 2'd2) | (a.vpn[17:9] == b.vpn[17:9]))
-         & ((a.lvl != 2'd0) | (b.lvl != 2'd0) | (a.vpn[8:0] == b.vpn[8:0]));
+         & ((a.lvl != 2'd0) | (b.lvl != 2'd0) | ((a.vpn[8:4] == b.vpn[8:4]) & (a.nap | b.nap | (a.vpn[3:0] == b.vpn[3:0]))));
   endfunction
 
   logic [NP-1:0][N-1:0] m;
@@ -92,10 +93,13 @@ module lv_tlb
         pp[p][i] = {
           ent[i].ppn[27:18],
           (ent[i].lvl == 2'd2) ? lk_vpn[p][17:9] : ent[i].ppn[17:9],
-          (ent[i].lvl != 2'd0) ? lk_vpn[p][8:0] : ent[i].ppn[8:0]
+          (ent[i].lvl != 2'd0) ? lk_vpn[p][8:4] : ent[i].ppn[8:4],
+          (ent[i].lvl != 2'd0 || ent[i].nap) ? lk_vpn[p][3:0] : ent[i].ppn[3:0]
         };
       end
       lk_hit[p] = |m[p];
+      lk_nc[p]  = 1'b0;
+      for (int i = 0; i < N; i++) lk_nc[p] |= m[p][i] & ent[i].nc;
     end
   end
 

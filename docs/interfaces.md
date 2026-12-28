@@ -33,6 +33,7 @@ memories, made with OpenRAM; it has the same ports without the SRAM and trace po
 | `LV_NB_N` | 64 | next-block table: a power of two |
 | `LV_IC_WAYS` | 8 | ways of the I-cache, 4 KiB each: a power of two. Changes the shape of the memory `ic_tag` |
 | `LV_PMP_N` | 16 | entries of the physical memory protection that can be written: 1 to 64 |
+| `LV_HPM_N` | 4 | event counters: 1 to 29 |
 | `LV_FP_LAT_FMA_S`, `_FMA_D`, `_CONV_S`, `_CONV_D`, `_MISC_S`, `_MISC_D` | 4, 5, 3, 3, 2, 2 | cycles of the floating-point units, see below |
 | `LV_RF_LUTRAM` | 0 | 1, for an FPGA: physical registers in LUT RAM instead of flip-flops |
 | `LV_MUL_DSP` | 0 | 1, for an FPGA: multipliers in DSP slices instead of adder trees |
@@ -133,7 +134,8 @@ One AXI4 master, 128-bit data, 40-bit address, 4-bit ID.
 
 Fills with different IDs may complete in any order. Memory below `0x8000_0000` is
 uncached and strongly ordered I/O; `0x8000_0000` up to the `dram_end` input is
-cacheable; anything else raises an access fault.
+cacheable; anything else raises an access fault. Software can mark pages of the cacheable part as not cached (Svpbmt). Single accesses
+with ID `10` then go there as well, so the memory controller has to take transfers of 1 to 8 bytes too.
 
 Error responses (`SLVERR`, `DECERR`) to a read raise an access fault, but a store whose line cannot be read is lost without a report,
 and so are errors in answers to writes. See "Bus errors" in [architecture.md](architecture.md).

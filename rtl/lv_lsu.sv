@@ -35,10 +35,10 @@
 // there.  The address and the data of a store come independently of each other; the store leaves
 // the store queue after the commit, for the write buffer of the D-cache.
 //
-// Atomics, cache-block operations and loads from devices wait until they are the oldest
-// instruction.  Stores to devices and fences take effect after their commit, at the head of the
-// store queue.  Page table entries for lv_mmu are read through port 0.  An arbiter gives the slots
-// of port 0 to these internal operations or to the issue queue.
+// Atomics, cbo.clean, cbo.flush, cbo.inval and loads from devices wait until they are the oldest
+// instruction.  Stores to devices, fences and cbo.zero take effect after their commit, at the head
+// of the store queue.  Page table entries for lv_mmu are read through port 0.  An arbiter gives the
+// slots of port 0 to these internal operations or to the issue queue.
 // ============================================================================
 module lv_lsu
   import lv_pkg::*;
@@ -162,6 +162,7 @@ module lv_lsu
     input logic [63:0] uc_rdata,
     input logic uc_err,
     output logic ev_dcmiss,
+    output logic [2:0] ev_st,  // instructions committed that write to the memory
     // ---- committed cacheable stores (simulation)
     output logic tr_st_v,
     output logic [PAW-1:0] tr_st_pa,
@@ -213,7 +214,7 @@ module lv_lsu
     logic [2:0]      op;            // funct3 style size/sign
     logic            amo;           // K_STA on behalf of AMO/SC
     logic            lr;            // K_STA for LR or CBO: only reads
-    logic            cbo;           // K_STA for CBO: faults like a store
+    logic            cbo;           // K_STA for CBO: faults like a store; with amo: cbo.zero
     logic            sc;            // K_INJ carrying an SC result
     logic            rdv,    rdfp;
     logic [PRW-1:0]  pd;
@@ -455,8 +456,8 @@ module lv_lsu
         if (p == 0 && ag[p].fu != FU_LD) m1[p].k = K_STA;
         if (p == 0 && ag[p].fu == FU_AMO) begin
           m1[p].op  = {1'b0, 1'b1, ~ag[p].w};
-          m1[p].cbo = is_cbo(ag[p].op[4:0]);
-          m1[p].lr  = (ag[p].op[4:0] == AMO_LR) | m1[p].cbo;
+          m1[p].cbo = is_cbo(ag[p].op[4:0]) | is_cbz(ag[p].op[4:0]);
+          m1[p].lr  = (ag[p].op[4:0] == AMO_LR) | is_cbo(ag[p].op[4:0]);
           m1[p].amo = ~m1[p].lr;
         end
       end
@@ -479,6 +480,7 @@ module lv_lsu
     if (!rst_n) vc <= '0;
     else vc <= dvm;
   logic [NLP-1:0] dt_hit, m2_xl, m2_nc, m2_mis, m2_frh, m2_wr;
+  logic [NLP-1:0] dt_nc, m3_un;  // the page must not be cached (Svpbmt)
   // Whether it is a store is decoded in M1: the access type is the first step of the longest path of M2, through the TLB to the tag
   // compare of the cache.  The TLB has its own copy of the register, because every entry reads it.
   logic [NLP-1:0] m1_wr, dt_wr;
@@ -517,6 +519,7 @@ module lv_lsu
       .lk_asid(vc.asid),
       .lk_hit (dt_hit),
       .lk_ppn (dt_ppn),
+      .lk_nc  (dt_nc),
       .fill_v (mm_fill),
       .fill   (mm_ent)
   );
@@ -537,6 +540,8 @@ module lv_lsu
   logic [NLP-1:0][SQ_W-1:0] sf_ix;
   logic [NLP-1:0][SQ_N-1:0]
       sf_oh, m2_tt;  // the match, one-hot; entries below the index of this operation
+  logic [SQ_N-1:0] sq_cbz;  // cbo.zero: goes on like a store, complete with its address and done after its commit
+  assign sq_cbz = sq_cbo & ~sq_lr;
   always_ff @(posedge clk) for (int p = 0; p < NLP; p++) m2_tt[p] <= thm(m1[p].sq[SQ_W-1:0]);
   always_comb
     for (int p = 0; p < NLP; p++) begin
@@ -548,7 +553,7 @@ module lv_lsu
       for (int i = 0; i < SQ_N; i++) c_old[i] = tt[i] ^ sq_wr[i] ^ m2[p].sq[SQ_W];
       if (m2[p].k == K_PTW) c_old = sq_cm;
       for (int i = 0; i < SQ_N; i++) begin
-        c_blk[i] = sq_v[i] & c_old[i] & (sq_amo[i] | sq_fen[i]) & (m2[p].k == K_LD);
+        c_blk[i] = sq_v[i] & c_old[i] & (((sq_amo[i] | sq_fen[i]) & (m2[p].k == K_LD)) | (sq_cbz[i] & (m2[p].k == K_PTW)));
         c_hit[i] = sq_v[i] & c_old[i] & ~sq_amo[i] & ~sq_fen[i] & sq_lo[i] &
                    (sq_va[i][11:3] == m2[p].va[11:3]) & (|(sq_msk[i] & msk));
         c_unk[i] = sq_v[i] & c_old[i] & ~sq_amo[i] & ~sq_fen[i] & ~sq_lo[i];
@@ -595,6 +600,7 @@ module lv_lsu
       m3_unk <= '0;
       m3_cause <= '0;
       m3_pa <= '0;
+      m3_un <= '0;
       m3_sfo <= '0;
       m3_sfd <= '0;
       m3_sft <= '0;
@@ -610,6 +616,7 @@ module lv_lsu
       for (int p = 0; p < NLP; p++) begin
         m2[p].v <= m1_alive[p];
         m3[p].v <= m2[p].v & ~dead(kill, m2[p]);
+        m3_un[p] <= m2_xl[p] & dt_nc[p];
         m3_tm[p] <= m2_xl[p] & ~dt_hit[p] & ~m2_nc[p] & ~m2_mis[p] & ~m2_frh[p];
         m3_xc[p]  <= (m2[p].k == K_LD || m2[p].k == K_STA) & (m2_mis[p] | m2_nc[p] | (m2_xl[p] & ~dt_hit[p] & m2_frh[p]));
         if (m2_wr[p])
@@ -646,8 +653,10 @@ module lv_lsu
     for (int p = 0; p < NLP; p++) begin
       logic [63:0] fw_d, sh64;
       logic [PAW-1:12] fw_pa;
-      m3_ca[p]    = pa_cacheable(m3_pa[p], dram_end);
-      m3_io[p]    = pa_io(m3_pa[p]);
+      // Memory that must not be cached is accessed like a device: by the oldest instruction, in the order of the program.  There
+      // are no atomic operations on it, but the ones on the line of a cache, for which another page may have it.
+      m3_ca[p]    = pa_cacheable(m3_pa[p], dram_end) & ~m3_un[p];
+      m3_io[p]    = pa_io(m3_pa[p]) | (pa_cacheable(m3_pa[p], dram_end) & m3_un[p]);
       m3_alive[p] = m3[p].v & ~dead(kill, m3[p]);
       fw_pa = '0;
       fw_d = '0;
@@ -1128,7 +1137,7 @@ module lv_lsu
   logic [SQ_N-1:0] csc;
   always_comb begin
     for (int i = 0; i < SQ_N; i++)
-    csc[i] = sq_v[i] & ~sq_rep[i] & ~sq_fen[i] & (sq_amo[i] ? sq_perf[i] : (sq_pok[i] & sq_dok[i]))
+    csc[i] = sq_v[i] & ~sq_rep[i] & ~sq_fen[i] & ((sq_amo[i] & ~sq_cbz[i]) ? sq_perf[i] : (sq_pok[i] & sq_dok[i]))
              & ~is_killed(kill, sq_rob[i]);
     cs_v  = |csc;
     cs_ix = '0;
@@ -1228,6 +1237,8 @@ module lv_lsu
   assign h_pa = h.pa;
   logic h_st;
   assign h_st = h_cm & ~h.amo & ~h.fen;
+  logic h_z;  // cbo.zero
+  assign h_z = h.cbo & ~h.lr;
 
   // ---- atomics, executed by the oldest instruction only
   logic [63:0] aold, anew;
@@ -1236,7 +1247,7 @@ module lv_lsu
   logic           rsv_v;
   logic [PAW-1:3] rsv_a;
   logic a_go, a_enq, sc_ok;
-  assign a_go  = h_v & ~h_cm & h.amo & h.pok & (h.lr | h.dok) & ~h.perf
+  assign a_go  = h_v & ~h_cm & h.amo & ~h_z & h.pok & (h.lr | h.dok) & ~h.perf
                & rob_head_v & (h.rob == rob_head) & ~kill.all;
   assign sc_ok = rsv_v & (rsv_a == h_pa[PAW-1:3]);
   always_comb begin
@@ -1327,12 +1338,14 @@ module lv_lsu
     end
   end
 
-  // Cache-block operations: the machine above waits in AM_IDLE for the cache.  All older stores have to be in the cache
-  // before, and there are none behind it, so the write buffer stays empty.  Without effect outside of the memory.
+  // Cache-block operations: the machine above waits in AM_IDLE for the cache, cbo.zero after its commit at the head of the
+  // queue.  All older stores have to be in the cache before, and younger ones come behind it, so the write buffer stays empty.
+  // Without effect outside of the memory.
   logic cb_req, cb_done, cb_busy;
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) cb_req <= 1'b0;
-    else cb_req <= a_go & (ast == AM_IDLE) & h.cbo & ~h.unc & wb_empty & ~cb_done;
+    else
+      cb_req <= ((a_go & (ast == AM_IDLE) & h.cbo & ~h.unc) | (h_cm & h_z)) & wb_empty & ~cb_done;
 
   // ---- uncached accesses
   typedef enum logic [2:0] {
@@ -1412,7 +1425,7 @@ module lv_lsu
   assign enq_mask = h.msk;
   assign enq_data = h.amo ? anew_q : h.dat;
   assign h_pop    = (h_st & ~h.unc & enq_rdy) | uc_stdone
-                  | (h_cm & h.amo) | (h_cm & h.fen & wb_empty & uc_idle & ~cb_busy);
+                  | (h_cm & h.amo & (~h_z | cb_done)) | (h_cm & h.fen & wb_empty & uc_idle & ~cb_busy);
   assign wb_drain_n = drain_req | (h_cm & (h.fen | h.unc)) | (h_v & h.cbo) | enq_blk
                   | (lq_v[lh] & (lq_st[lh] == LS_HEAD) & (lq_rob[lh] == rob_head));
   // registered: the write buffer schedule depends on the array grant
@@ -1437,6 +1450,7 @@ module lv_lsu
       d      = SQ_W'(i) - scm[SQ_W-1:0];
       scs[i] = d < SQ_W'(scn);
     end
+  assign ev_st    = 3'($countones(scs & ~sq_fen & ~sq_lr));
   assign drained  = (shd == scm) & (scn == '0) & wb_empty & uc_idle & ~cb_busy;
   assign fen_wait = |(sq_v & (sq_cm | scs) & sq_fen);
 
@@ -1496,7 +1510,7 @@ module lv_lsu
         if (m3_tm[0]) sq_tw[m3[0].sq[SQ_W-1:0]] <= 1'b1;
         else if (!m3_xc[0] && !m3_pmx[0]) begin
           sq_pok[m3[0].sq[SQ_W-1:0]] <= 1'b1;
-          sq_unc[m3[0].sq[SQ_W-1:0]] <= m3_io[0];
+          sq_unc[m3[0].sq[SQ_W-1:0]] <= m3_io[0] & ~(m3_un[0] & m3[0].cbo);
         end
       end
       if (cs_v) sq_rep[cs_ix] <= 1'b1;
@@ -1540,7 +1554,7 @@ module lv_lsu
         sq_amo[x]  <= (dp_fu[s] == FU_AMO);
         sq_fen[x]  <= (dp_fu[s] == FU_FENCE);
         sq_lr[x]   <= (dp_fu[s] == FU_AMO) & ((dp_op[s][4:0] == AMO_LR) | is_cbo(dp_op[s][4:0]));
-        sq_cbo[x]  <= (dp_fu[s] == FU_AMO) & is_cbo(dp_op[s][4:0]);
+        sq_cbo[x]  <= (dp_fu[s] == FU_AMO) & (is_cbo(dp_op[s][4:0]) | is_cbz(dp_op[s][4:0]));
       end
     end
   end
@@ -1686,9 +1700,12 @@ module lv_lsu
       end
     end
 
-  assign tr_st_v    = enq_v & enq_rdy;
+  // also stores that are not cached, when the memory has answered.  Without any byte: the whole line is zero
+  logic tr_z;
+  assign tr_z       = cb_done & is_cbz(h.aop);
+  assign tr_st_v    = (enq_v & enq_rdy) | (uc_stdone & pa_cacheable(h_pa, dram_end)) | tr_z;
   assign tr_st_pa   = {enq_pa, 3'b000};
-  assign tr_st_mask = enq_mask;
+  assign tr_st_mask = enq_mask & {8{~tr_z}};
   assign tr_st_data = enq_data;
 
   // ==================================================================== cache
@@ -1737,6 +1754,7 @@ module lv_lsu
       .cb_line(h_pa[PAW-1:6]),
       .cb_wr  (h.aop[0]),
       .cb_inv (h.aop[1]),
+      .cb_zero(is_cbz(h.aop)),
       .cb_done,
       .cb_busy,
       .ar_valid,

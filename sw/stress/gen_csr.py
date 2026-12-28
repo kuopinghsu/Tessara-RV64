@@ -34,7 +34,7 @@ _start:
   li   t0, 0x1f
   csrw pmpcfg0, t0""")
 # (name, privilege, FS, mcounteren, scounteren, STCE, TVM, mideleg)
-modes = [("m", 3, 1, 0, 0, 0, 0, 0), ("mfs0", 3, 0, 0, 0, 1, 1, 0x222), ("s0", 1, 1, 0, 0, 0, 1, 0), ("s1", 1, 1, 0xffffffff, 0, 1, 0, 0x222), ("s2", 1, 0, R.getrandbits(32), 0, 1, 1, 0x222),
+modes = [("m", 3, 1, 0, 0, 0, 0, 0), ("mfs0", 3, 0, 0, 0, 1, 1, 0x2222), ("s0", 1, 1, 0, 0, 0, 1, 0), ("s1", 1, 1, 0xffffffff, 0, 1, 0, 0x2222), ("s2", 1, 0, R.getrandbits(32), 0, 1, 1, 0x222),
          ("u0", 0, 1, 0xffffffff, 0xffffffff, 1, 0, 0x222), ("u1", 0, 1, 0xffffffff, R.getrandbits(32), 1, 0, 0), ("u2", 0, 0, R.getrandbits(32), 0xffffffff, 0, 0, 0x222)]
 for n, prv, fs, mc, sc, st, tvm, md in modes:
     E("csrw mie, x0"); E("csrw mip, x0"); E(f"li t0, {st << 63:#x}"); E("csrw 0x30A, t0"); E(f"li t0, {mc:#x}"); E("csrw mcounteren, t0"); E(f"li t0, {sc:#x}"); E("csrw scounteren, t0")

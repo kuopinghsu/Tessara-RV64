@@ -33,6 +33,10 @@ After placement and routing, for 100 MHz (Vivado 2024.1, speed grade -1):
 | Slack of all clocks: setup, hold | 0.418, 0.010 ns | 0.226, 0.010 ns | |
 | Power, estimate of Vivado | 1.8 W | 2.0 W | |
 
+The sizes and clocks with 1 and 2 issues are from before the last extensions of [RVB23](architecture.md#profile-rvb23) were added (Zcb, Zimop, Zcmop, Zawrs, Svinval,
+Zicboz, Svpbmt, Svnapot, Zfa, Sscofpmf), those with 4 issues from before the last five of them. With all of them the system has only been simulated, with Verilator, and not
+built in Vivado. The last five add 1 to 2 % to the logic of the core, so **with 4 issues it is open whether the system still fits**: 99 % of the CLBs were in use before.
+
 The clock with the least slack is the 300 MHz of the DDR4 controller. A build takes 25 to 40 minutes and up to 15 GB of memory.
 
 ### 4 issues

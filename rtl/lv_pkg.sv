@@ -16,8 +16,8 @@
 // ============================================================================
 // lv_pkg : parameters, types and shared functions of the Tessara-RV64 core
 //
-// The core executes RV64GC with Zba, Zbb, Zbs, Zicond, Zcb, Zimop, Zcmop, Zawrs, Zicbom, Sstc and
-// Svinval.  It has M, S and U mode and virtual memory with Sv39, and it works out of order.
+// The core executes RV64GC with the extensions of the profile RVB23 (see docs/architecture.md).  It
+// has M, S and U mode and virtual memory with Sv39, and it works out of order.
 //
 // The width of the core is one parameter, `LV_ISSUE: 1, 2 or 4 instructions are decoded, renamed,
 // dispatched and committed per cycle.  Everything else follows from it through by_w(), and most
@@ -233,6 +233,12 @@ package lv_pkg;
   `define LV_PMP_N 16
 `endif
   localparam int unsigned PMP_N = `LV_PMP_N;
+  // Event counters mhpmcounter3 and up, 1 to 29; the others read as zero
+`ifndef LV_HPM_N
+  `define LV_HPM_N 4
+`endif
+  localparam int unsigned HPM_N = `LV_HPM_N;
+  typedef logic [15:0][2:0] evt_t;  // how often each event happens in a cycle, see the end of lv_core.sv
 
   // Cacheable physical range.  Everything below DRAM_BASE is strongly ordered
   // I/O; everything outside of both ranges raises an access fault.
@@ -363,15 +369,20 @@ package lv_pkg;
                          AMO_AND = 5'b01100, AMO_MIN  = 5'b10000, AMO_MAX  = 5'b10100,
                          AMO_MINU= 5'b11000, AMO_MAXU = 5'b11100;
   // Cache-block operations (Zicbom) take the way of an LR without a result.  [1]: invalidate, [0]: write back
-  localparam logic [4:0] CBO_CLEAN = 5'b00101, CBO_INVAL = 5'b00110, CBO_FLUSH = 5'b00111;
+  // cbo.zero (Zicboz) takes the way of an AMO without a result: it needs the rights of a store.
+  localparam logic [4:0] CBO_CLEAN = 5'b00101, CBO_INVAL = 5'b00110, CBO_FLUSH = 5'b00111, CBO_ZERO = 5'b01010;
   function automatic logic is_cbo(input logic [4:0] op);
     return (op[4:2] == 3'b001) & (op[1:0] != 2'b00);
+  endfunction
+  function automatic logic is_cbz(input logic [4:0] op);
+    return op[3] & op[1];
   endfunction
   // what the present privilege mode may do with cache blocks (menvcfg, senvcfg)
   typedef struct packed {
     logic cf;  // clean and flush
     logic iv;  // invalidate
     logic fl;  // ... which has to be a flush
+    logic ze;  // zero
   } cbe_t;
 
   // --------------------------------------------------------------------------
@@ -398,7 +409,7 @@ package lv_pkg;
     FP_CLASS = 6'd17,
     FP_MVXF = 6'd18,
     FP_MVFX = 6'd19,
-    FP_F2W = 6'd20,
+    FP_F2W = 6'd20,  // to FP_LU2F: bits 1:0 are those of rs2, 64 bits and unsigned
     FP_F2WU = 6'd21,
     FP_F2L = 6'd22,
     FP_F2LU = 6'd23,
@@ -406,7 +417,16 @@ package lv_pkg;
     FP_WU2F = 6'd25,
     FP_L2F = 6'd26,
     FP_LU2F = 6'd27,
-    FP_F2F = 6'd28
+    FP_F2F = 6'd28,
+    // Zfa.  The conversion unit looks at the lowest four bits only: FP_RND, FP_RNDX and FP_F2MOD differ there from the ones above.
+    FP_MINM = 6'd29,
+    FP_MAXM = 6'd30,
+    FP_LEQ = 6'd31,
+    FP_LTQ = 6'd32,
+    FP_RND = 6'd33,  // to an integral value
+    FP_RNDX = 6'd34,  // ... and tells if it is another one
+    FP_F2MOD = 6'd35,
+    FP_LI = 6'd36     // to 39: bits 4:3 of the number of the constant, the others are in the rounding mode
   } fpop_e;
 
   localparam logic FMT_S = 1'b0;
@@ -433,6 +453,7 @@ package lv_pkg;
       FP_ADD, FP_SUB, FP_MUL, FP_MADD, FP_MSUB, FP_NMSUB, FP_NMADD:               return FPC_FMA;
       FP_DIV, FP_SQRT:                                                            return FPC_DIV;
       FP_F2W, FP_F2WU, FP_F2L, FP_F2LU, FP_W2F, FP_WU2F, FP_L2F, FP_LU2F, FP_F2F: return FPC_CONV;
+      FP_RND, FP_RNDX, FP_F2MOD:                                                  return FPC_CONV;
       default:                                                                    return FPC_MISC;
     endcase
   endfunction
@@ -1042,6 +1063,8 @@ package lv_pkg;
     logic [27:0]      ppn;                  // PAW-12
     logic             u,    r, w, x, d, g;
     logic [1:0]       lvl;                  // 0: 4K, 1: 2M, 2: 1G
+    logic             nap;                  // 64K (Svnapot), with lvl = 0
+    logic             nc;                   // not cacheable (Svpbmt)
     logic [ASIDW-1:0] asid;
     logic [26:0]      vpn;
   } tlbe_t;

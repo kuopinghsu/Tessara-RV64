@@ -17,8 +17,8 @@
 // lv_csr : CSR file, trap entry/return and interrupt selection
 //
 //   * CSRs of M, S and U mode, among them the FP state, the cycle, time and instruction counters,
-//     the timer compare register of S mode (Sstc) and the memory protection with PMP_N entries,
-//     delivered decoded to lv_pmp
+//     the timer compare register of S mode (Sstc), HPM_N counters for events (Zihpm, Sscofpmf) and
+//     the memory protection with PMP_N entries, delivered decoded to lv_pmp
 //   * A CSR instruction is executed when it is the oldest one (ex_*).  ex_ill: the CSR does not
 //     exist or may not be accessed in this mode
 //   * Traps and returns come from lv_rob (ev_*), one cycle after they have reached the head of the
@@ -56,6 +56,8 @@ module lv_csr
     input  logic     [   DW-1:0] c_v,
     input  logic     [      4:0] c_fflags,
     input  logic                 c_fpdirty,
+    // events for the counters mhpmcounter3 and up, as many of each as happen in a cycle
+    input  evt_t                 hpm_ev,
     // events
     input  logic                 ev_trap,
     ev_int,
@@ -82,6 +84,7 @@ module lv_csr
     output logic                 tvm,
     tw,
     tsr,
+    output logic                 pbmte,      // page table entries choose the memory type
     output pmpe_t    [PMP_N-1:0] pmp,        // physical memory protection
     output logic                 pmp_upd,    // ... was written: translations are void
     output logic                 int_pend,
@@ -98,16 +101,17 @@ module lv_csr
   logic s_mie, s_sie, s_mpie, s_spie, s_spp, s_mprv, s_sum, s_mxr, s_tvm, s_tw, s_tsr;
   logic [1:0] s_mpp, s_fs;
   logic [15:0] medeleg;
-  logic [11:0] mideleg, mie;
-  logic r_ssip, r_stip, r_seip;
+  logic [13:0] mideleg, mie;
+  logic r_ssip, r_stip, r_seip, r_lcofip;
   logic [63:0] mtvec, stvec, mscratch, sscratch, mepc, sepc, mcause, scause, mtval, stval;
   logic [31:0] mcounteren, scounteren;
-  logic me_fiom, se_fiom, me_stce, me_cbcf, se_cbcf;
+  logic me_fiom, se_fiom, me_stce, me_cbcf, se_cbcf, me_cbze, se_cbze, me_pbmt;
   logic [1:0] me_cbie, se_cbie;
   logic [63:0] satp, stimecmp, mcycle, minstret;
   logic [4:0] fflags;
   logic [2:0] r_frm;
   logic irskip;
+  logic ih_cy, ih_ir;  // mcountinhibit
   logic [$clog2(
 DW+1
 )-1:0] ic_q;  // instructions committed in the last cycle, minstret has them one cycle later
@@ -121,8 +125,10 @@ DW+1
   logic stip_q, msip_q, mtip_q, meip_q, seip_q;
   logic [3:0] irq_s;  // first stage of the synchronizers: the interrupts may come from any clock domain
 
-  logic [11:0] mip;
+  logic [13:0] mip;
   assign mip = {
+    r_lcofip,
+    1'b0,
     meip_q,
     1'b0,
     r_seip | seip_q,
@@ -183,6 +189,7 @@ DW+1
   assign fs_off = (s_fs == 2'd0);
   assign frm = r_frm;
   assign tvm = s_tvm;
+  assign pbmte = me_pbmt;
   // Registered: a change of the mode or of these registers flushes the pipeline, so no instruction sees the old value.
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) cbe <= '0;
@@ -190,6 +197,7 @@ DW+1
       cbe.cf <= (prv == PRV_M) | (me_cbcf & ((prv == PRV_S) | se_cbcf));
       cbe.iv <= (prv == PRV_M) | ((|me_cbie) & ((prv == PRV_S) | (|se_cbie)));
       cbe.fl <= (prv != PRV_M) & ((me_cbie == 2'd1) | ((prv == PRV_U) & (se_cbie == 2'd1)));
+      cbe.ze <= (prv == PRV_M) | (me_cbze & ((prv == PRV_S) | se_cbze));
     end
   assign tw = s_tw;
   assign tsr = s_tsr;
@@ -247,6 +255,39 @@ DW+1
           mask: pm_mk[i]
       };
 
+  // ------------------------------------------------ event counters (Zihpm, Sscofpmf)
+  // mhpmevent: [3:0] event, see hpm_ev; 62:60: does not count in M, S, U mode; 63: the counter has overflowed.  The overflow
+  // raises an interrupt if bit 63 was clear.
+  logic [4:0] cidx;
+  assign cidx = ex_addr[4:0];
+  evt_t hpm_q;
+  logic [1:0] prv_q;  // mode of these events
+  logic hpm_on;
+  logic [HPM_N-1:0][3:0] hp_sel;
+  logic [HPM_N-1:0] hp_of, hp_mi, hp_si, hp_ui, hp_ih;  // hp_ih: mcountinhibit
+  logic [HPM_N-1:0][63:0] hp_c;
+  logic [HPM_N-1:0][64:0] hp_n;
+  logic [HPM_N-1:0] hp_x;  // selected by the address of the CSR instruction, for all of its three groups
+  logic [31:0] hp_ofv, hp_ihv;
+  logic [63:0] hp_crd, hp_erd;
+  always_comb begin
+    hp_ofv = '0;
+    hp_ihv = '0;
+    hp_crd = '0;
+    hp_erd = '0;
+    for (int i = 0; i < HPM_N; i++) begin
+      logic off;
+      hp_x[i] = cidx == 5'(i + 3);
+      off = hp_ih[i] | ~hpm_on | ((prv_q == PRV_M) ? hp_mi[i] : (prv_q == PRV_S) ? hp_si[i] : hp_ui[i]);
+      hp_n[i] = {1'b0, hp_c[i]} + 65'(hpm_q[hp_sel[i]] & {3{~off}});
+      hp_ofv[i+3] = hp_of[i];
+      hp_ihv[i+3] = hp_ih[i];
+      hp_crd |= {64{hp_x[i]}} & hp_c[i];
+      hp_erd |= {64{hp_x[i]}} & {hp_of[i], hp_mi[i], hp_si[i], hp_ui[i], 56'd0, hp_sel[i]};
+    end
+    hp_ihv[2] = ih_ir;
+    hp_ihv[0] = ih_cy;
+  end
   function automatic logic [63:0] sx(input vpc_t p);
     return {{24{p[VAW-1]}}, p};
   endfunction
@@ -254,8 +295,6 @@ DW+1
   logic known, priv_ok;
   logic [63:0] rv;
   logic is_ctr, is_dbg;
-  logic [4:0] cidx;
-  assign cidx = ex_addr[4:0];
   always_comb begin
     known  = 1'b1;
     rv     = '0;
@@ -266,31 +305,31 @@ DW+1
       12'h002: rv = {61'd0, r_frm};
       12'h003: rv = {56'd0, r_frm, fflags_e};
       12'h100: rv = mstatus & SST_MASK;
-      12'h104: rv = {52'd0, mie & mideleg};
+      12'h104: rv = {50'd0, mie & mideleg};
       12'h105: rv = stvec;
       12'h106: rv = {32'd0, scounteren};
-      12'h10A: rv = {57'd0, se_cbcf, se_cbie, 3'd0, se_fiom};
+      12'h10A: rv = {56'd0, se_cbze, se_cbcf, se_cbie, 3'd0, se_fiom};
       12'h140: rv = sscratch;
       12'h141: rv = sepc;
       12'h142: rv = scause;
       12'h143: rv = stval;
-      12'h144: rv = {52'd0, mip & mideleg};
+      12'h144: rv = {50'd0, mip & mideleg};
       12'h14D: rv = stimecmp;
       12'h180: rv = satp;
       12'h300: rv = mstatus;
       12'h301: rv = {2'd2, 36'd0, 26'h014_112F};  // RV64 IMAFDC + B + S + U
       12'h302: rv = {48'd0, medeleg};
-      12'h303: rv = {52'd0, mideleg};
-      12'h304: rv = {52'd0, mie};
+      12'h303: rv = {50'd0, mideleg};
+      12'h304: rv = {50'd0, mie};
       12'h305: rv = mtvec;
       12'h306: rv = {32'd0, mcounteren};
-      12'h30A: rv = {me_stce, 56'd0, me_cbcf, me_cbie, 3'd0, me_fiom};
-      12'h320: rv = '0;  // mcountinhibit
+      12'h30A: rv = {me_stce, me_pbmt, 54'd0, me_cbze, me_cbcf, me_cbie, 3'd0, me_fiom};
+      12'h320: rv = {32'd0, hp_ihv};
       12'h340: rv = mscratch;
       12'h341: rv = mepc;
       12'h342: rv = mcause;
       12'h343: rv = mtval;
-      12'h344: rv = {52'd0, mip};
+      12'h344: rv = {50'd0, mip};
       12'h7A0, 12'h7A1, 12'h7A2, 12'h7A3: rv = '0;  // no triggers
       12'h7A4: rv = 64'd1;  // tinfo: no trigger here
       // bit 10: the counters stop in debug mode; there are no NMIs
@@ -349,12 +388,15 @@ DW+1
         rv = minstret;
         is_ctr = 1'b1;
       end
+      12'hDA0: rv = {32'd0, hp_ofv & ((prv == PRV_M) ? '1 : mcounteren)};  // scountovf
       12'hF11, 12'hF12, 12'hF13, 12'hF14, 12'hF15: rv = '0;
       default: begin
-        if (ex_addr[11:5] == 7'b1011000 && cidx > 5'd2) rv = '0;  // mhpmcounter3-31
-        else if (ex_addr[11:5] == 7'b0011001 && cidx > 5'd2) rv = '0;  // mhpmevent3-31
-        else if (ex_addr[11:5] == 7'b1100000 && cidx > 5'd2) is_ctr = 1'b1;
-        else if (is_pmcfg | is_pmadr) rv = pm_rd;
+        if (ex_addr[11:5] == 7'b1011000 && cidx > 5'd2) rv = hp_crd;  // mhpmcounter3-31
+        else if (ex_addr[11:5] == 7'b0011001 && cidx > 5'd2) rv = hp_erd;  // mhpmevent3-31
+        else if (ex_addr[11:5] == 7'b1100000 && cidx > 5'd2) begin
+          rv = hp_crd;
+          is_ctr = 1'b1;
+        end else if (is_pmcfg | is_pmadr) rv = pm_rd;
         else known = 1'b0;
       end
     endcase
@@ -384,6 +426,44 @@ DW+1
     endcase
     we = ex_v & ~ex_nowr & ~ex_ill;
   end
+
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) begin
+      hpm_q <= '0;
+      prv_q <= PRV_M;
+      hpm_on <= 1'b0;
+      hp_sel <= '0;
+      {hp_of, hp_mi, hp_si, hp_ui, hp_ih} <= '0;
+      hp_c <= '0;
+      r_lcofip <= 1'b0;
+      ih_cy <= 1'b0;
+      ih_ir <= 1'b0;
+    end else begin
+      hpm_q  <= hpm_ev;
+      prv_q  <= prv;
+      hpm_on <= ~dbg;
+      if (we && ex_addr == 12'h320) begin
+        ih_cy <= wv[0];
+        ih_ir <= wv[2];
+      end
+      if (we && (ex_addr == 12'h344 || (ex_addr == 12'h144 && mideleg[13]))) r_lcofip <= wv[13];
+      for (int i = 0; i < HPM_N; i++) begin
+        logic of;  // an overflow in the cycle of the instruction comes behind it
+        of = hp_of[i];
+        hp_c[i] <= hp_n[i][63:0];
+        if (we && ex_addr[11:5] == 7'b0011001 && hp_x[i]) begin
+          of = wv[63];
+          {hp_of[i], hp_mi[i], hp_si[i], hp_ui[i]} <= wv[63:60];
+          hp_sel[i] <= wv[3:0];
+        end
+        if (we && ex_addr == 12'h320) hp_ih[i] <= wv[i+3];
+        if (we && ex_addr[11:5] == 7'b1011000 && hp_x[i]) hp_c[i] <= wv;
+        else if (hp_n[i][64]) begin
+          hp_of[i] <= 1'b1;
+          if (!of) r_lcofip <= 1'b1;
+        end
+      end
+    end
 
   // The mask of a NAPOT region follows its address one cycle later; the write flushes the pipeline, so nobody sees it.
   always_ff @(posedge clk or negedge rst_n)
@@ -418,16 +498,17 @@ DW+1
     end
 
   // --------------------------------------------------------------- interrupts
-  logic [11:0] im, is;
+  logic [13:0] im, is;
   logic ipm, ips, deleg;
   logic [4:0] icode;
-  function automatic logic [4:0] prio(input logic [11:0] p);
+  function automatic logic [4:0] prio(input logic [13:0] p);
     if (p[11]) return 5'd11;
     else if (p[3]) return 5'd3;
     else if (p[7]) return 5'd7;
     else if (p[9]) return 5'd9;
     else if (p[1]) return 5'd1;
-    else return 5'd5;
+    else if (p[5]) return 5'd5;
+    else return 5'd13;
   endfunction
   always_comb begin
     im    = mip & mie & ~mideleg;
@@ -490,7 +571,7 @@ DW+1
       me_fiom <= 1'b0;
       se_fiom <= 1'b0;
       me_stce <= 1'b0;
-      {me_cbcf, me_cbie, se_cbcf, se_cbie} <= '0;
+      {me_cbcf, me_cbie, se_cbcf, se_cbie, me_cbze, se_cbze, me_pbmt} <= '0;
       satp <= '0;
       stimecmp <= '1;
       mcycle <= '0;
@@ -518,10 +599,10 @@ DW+1
       halt_q <= dbg_req.haltreq & ~dbg;
       ebk_q <= ((prv == PRV_M) ? d_ebm : (prv == PRV_S) ? d_ebs : d_ebu) & ~dbg;
       int_pend <= ipm | ips | (halt_q & ~dbg);
-      mcycle <= mcycle + {63'd0, ~dbg};  // not 64'(~dbg): Verilator extends before it inverts
+      mcycle <= mcycle + {63'd0, ~dbg & ~ih_cy};  // not 64'(~dbg): Verilator extends before it inverts
       // CSR instructions execute as the oldest instruction, some cycles after the last commit: ic_q is zero then (a_ic)
       ic_q <= dbg ? '0 : ($clog2(DW + 1))'($countones(c_v)) - ($clog2(DW + 1))'(c_v[0] & irskip);
-      minstret <= minstret + 64'(ic_q);
+      if (!ih_ir) minstret <= minstret + 64'(ic_q);
       if (c_v[0]) irskip <= 1'b0;
       fflags <= fflags_e;
       s_fs   <= fs_e;
@@ -549,12 +630,13 @@ DW+1
             s_sum  <= wv[18];
             s_mxr  <= wv[19];
           end
-          12'h104:   mie <= (mie & ~mideleg) | (wv[11:0] & mideleg);
+          12'h104:   mie <= (mie & ~mideleg) | (wv[13:0] & mideleg);
           12'h105:   stvec <= wv & ~64'd2;
           12'h106:   scounteren <= wv[31:0];
           12'h10A: begin
             se_fiom <= wv[0];
             se_cbcf <= wv[6];
+            se_cbze <= wv[7];
             se_cbie <= (wv[5:4] == 2'd2) ? 2'd0 : wv[5:4];
           end
           12'h140:   sscratch <= wv;
@@ -583,13 +665,15 @@ DW+1
             s_tsr  <= wv[22];
           end
           12'h302:   medeleg <= wv[15:0] & 16'hB3FE;  // a misaligned fetch cannot happen with C
-          12'h303:   mideleg <= wv[11:0] & 12'h222;
-          12'h304:   mie <= wv[11:0] & 12'hAAA;
+          12'h303:   mideleg <= wv[13:0] & 14'h2222;
+          12'h304:   mie <= wv[13:0] & 14'h2AAA;
           12'h305:   mtvec <= wv & ~64'd2;
           12'h306:   mcounteren <= wv[31:0];
           12'h30A: begin
             me_fiom <= wv[0];
             me_cbcf <= wv[6];
+            me_cbze <= wv[7];
+            me_pbmt <= wv[62];
             me_cbie <= (wv[5:4] == 2'd2) ? 2'd0 : wv[5:4];
             me_stce <= wv[63];
           end

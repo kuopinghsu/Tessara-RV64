@@ -17,9 +17,11 @@
 			reg = <0>;
 			compatible = "tessara,rv64", "riscv";
 			mmu-type = "riscv,sv39";
-			riscv,isa = "rv64imafdc_zicbom_zicntr_zicsr_zifencei_zimop_zawrs_zca_zcb_zcd_zcmop_zba_zbb_zbs_sstc_svade_svinval";
+			riscv,isa = "rv64imafdc_zicbom_zicbop_zicboz_zicntr_zicond_zicsr_zifencei_zihintntl_zihintpause_zihpm_zimop_zawrs_zfa_zca_zcb_zcd_zcmop_zba_zbb_zbs_sscofpmf_sstc_svade_svinval_svnapot_svpbmt";
 			riscv,isa-base = "rv64i";
-			riscv,isa-extensions = "i", "m", "a", "f", "d", "c", "zicbom", "zicntr", "zicsr", "zifencei", "zimop", "zawrs", "zca", "zcb", "zcd", "zcmop", "zba", "zbb", "zbs", "sstc", "svade", "svinval";
+			riscv,isa-extensions = "i", "m", "a", "f", "d", "c", "zicbom", "zicbop", "zicboz", "zicntr", "zicond", "zicsr", "zifencei",
+				"zihintntl", "zihintpause", "zihpm", "zimop", "zawrs", "zfa", "zca", "zcb", "zcd", "zcmop", "zba", "zbb", "zbs",
+				"sscofpmf", "sstc", "svade", "svinval", "svnapot", "svpbmt";
 			i-cache-size = <32768>;
 			i-cache-sets = <64>;
 			i-cache-block-size = <64>;
@@ -27,12 +29,41 @@
 			d-cache-sets = <64>;
 			d-cache-block-size = <64>;
 			riscv,cbom-block-size = <64>;
+			riscv,cbop-block-size = <64>;
+			riscv,cboz-block-size = <64>;
 			cpu0_intc: interrupt-controller {
 				#interrupt-cells = <1>;
 				interrupt-controller;
 				compatible = "riscv,cpu-intc";
 			};
 		};
+	};
+	/* event counters, for OpenSBI: the events of the SBI and the numbers that the core has for them (docs/architecture.md) */
+	pmu {
+		compatible = "riscv,pmu";
+		riscv,event-to-mhpmevent =
+			<0x00001 0x0 1>,	/* cycles */
+			<0x00002 0x0 2>,	/* instructions */
+			<0x00003 0x0 8>,	/* cache references: loads */
+			<0x00004 0x0 6>,	/* cache misses: lines requested by the D-cache */
+			<0x00005 0x0 3>,	/* branches */
+			<0x00006 0x0 4>,	/* mispredicted branches */
+			<0x00008 0x0 10>,	/* cycles without an instruction from the front end */
+			<0x00009 0x0 11>,	/* cycles in which instructions wait for a place in the back end */
+			<0x10000 0x0 8>,	/* L1D read accesses */
+			<0x10001 0x0 6>,	/* L1D read misses */
+			<0x10002 0x0 9>,	/* L1D write accesses */
+			<0x10009 0x0 5>,	/* L1I read misses */
+			<0x10019 0x0 7>;	/* DTLB read misses: page walks */
+		riscv,event-to-mhpmcounters =
+			<0x00001 0x00001 0x79>,
+			<0x00002 0x00002 0x7c>,
+			<0x00003 0x00006 0x78>,
+			<0x00008 0x00009 0x78>,
+			<0x10000 0x10002 0x78>,
+			<0x10009 0x10009 0x78>,
+			<0x10019 0x10019 0x78>;
+		riscv,raw-event-to-mhpmcounters = <0x0 0x0 0xffffffff 0xfffffff0 0x78>;
 	};
 	memory@80000000 {
 		device_type = "memory";

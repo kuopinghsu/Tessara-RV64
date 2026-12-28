@@ -1,7 +1,6 @@
 # Architecture of the Tessara-RV64 core
 
-RV64IMAFDC with Zicsr, Zifencei, Zicntr, Zicbom, Zba, Zbb, Zbs, Zicond, Zcb, Zimop, Zcmop, Zawrs, Sstc and Svinval; M, S and U mode;
-Sv39 with 16-bit ASIDs. All sizes are parameters in `rtl/lv_pkg.sv`. The issue width is one of them: `ISSUE=1`, `2` or `4`
+RV64GC with the extensions of the [profile RVB23](#profile-rvb23); M, S and U mode; Sv39 with 16-bit ASIDs. All sizes are parameters in `rtl/lv_pkg.sv`. The issue width is one of them: `ISSUE=1`, `2` or `4`
 instructions per cycle are renamed, dispatched and committed. The default is 4. Sizes are given for all three where they differ; what else
 differs is in [Issue width](#issue-width), and [benchmarks.md](benchmarks.md) has the measurements. With 4, up to seven instructions are
 issued per cycle (four integer, two memory, one FP), with 2 up to five and with 1 up to three.
@@ -76,6 +75,25 @@ One source makes all widths. `lv_pkg` derives the other sizes from `LV_ISSUE`; e
 * **Two branches in one cycle.** If both were predicted wrong, the older one redirects the fetch. The direction tables
   are trained by one branch per cycle; the others wait in a queue with four entries and are dropped when it is full.
 * **Groups.** The slots of a group leave the dispatch stage in order. If one finds its queue full, those behind it wait too.
+
+## Profile RVB23
+
+The core has the mandatory extensions of the RISC-V profiles RVB23U64 and RVB23S64. One of them comes with a condition, in bold.
+
+| Extensions | In this core |
+|---|---|
+| RV64I, M, A, F, D, C, B (Zba, Zbb, Zbs), Zicsr, Zifencei, Zicond, Zcb, Zfa | complete |
+| Zimop, Zcmop, Zawrs, Zihintpause, Zihintntl, Zicbop | accepted, but nothing waits, and hints and prefetches have no effect |
+| Zicntr, Zihpm, Sscofpmf, Sscounterenw | `cycle`, `time`, `instret` and four counters for events |
+| Zicbom, Zicboz, Zic64b | blocks of 64 bytes |
+| Za64rs, Ziccif, Ziccrse, Ziccamoa | a reservation covers 8 bytes; `lr`, `sc` and atomics work in all of the cached memory |
+| Zicclsm | **needs firmware:** a misaligned load or store traps, and M mode has to emulate it, as OpenSBI does |
+| Zkt | the instructions of its list take the same time for all values; `sw/tests/zkt.S` measures this |
+| Ss1p13, Sstc, Ssu64xl, Sstvecd, Sstvala | complete |
+| Sv39, Svbare, Svade, Ssccptr, Svinval, Svnapot, Svpbmt | complete; Svnapot has pages of 64 KiB |
+
+This list says what is in the RTL. It is no certification, and the [complete test run](../README.md#verification) of this version is not finished yet.
+The profile RVA23 needs more: vectors, the hypervisor extension, half-precision conversions (Zfhmin) and pointer masking (Supm, Ssnpm).
 
 ## How the main mechanisms work
 
@@ -176,7 +194,7 @@ other's lines for ever.
 stalls. Slots in which neither port loads carry fills, evictions, write-buffer writes and
 prefetch probes. Writes go to both copies of the arrays; the other operations read copy 0. When such work becomes urgent it takes the slot and the load waits in the queue.
 
-**Cache-block operations (Zicbom).** `cbo.clean` writes a dirty line back and keeps it, `cbo.flush` also removes it, and `cbo.inval`
+**Cache-block operations (Zicbom, Zicboz).** `cbo.clean` writes a dirty line back and keeps it, `cbo.flush` also removes it, and `cbo.inval`
 removes it without writing it back. A line has 64 bytes; any address in it will do. The operations are for DMA:
 
 * Before a device reads a buffer: `cbo.clean` for every line, `fence`, then start the device.
@@ -196,13 +214,40 @@ How they work:
 * The right to read is enough. A violation is reported as a page fault or access fault of a store, with the address from the register.
   Devices allow the operations, which have no effect there.
 * The I-cache is not affected. Code that came by DMA needs `cbo.inval` and then `fence.i`.
-* `cbo.zero` and the prefetch instructions are not there; prefetches are hints and do nothing.
+* The prefetch instructions are hints and do nothing.
+
+`cbo.zero` fills a line with zeros and does not read it from memory:
+
+* It needs the right to write and goes through the store queue like a store, so the instructions behind it go on. Only loads and page walks
+  wait for it.
+* After its commit the cache drops the old line, and in the same cycle a line of zeros appears in a miss register, as if the memory had just
+  answered. The fill engine installs it later. So nobody finds the old data in between.
+* The tags are probed between two beats of the line before. A loop therefore needs 11 cycles for each line.
+* `CBZE` in `menvcfg` and `senvcfg` allows it below M mode. On a device or a page that is not cached it raises an access fault.
+
+Cycles to clear a page of 4 KiB, by the memory latency in cycles, with 4 issues:
+
+| | 10 | 30 | 60 | page already in the cache |
+|---|--:|--:|--:|--:|
+| `cbo.zero` | 704 | 704 | 704 | 650 |
+| loop of `sd` | 1243 | 1638 | 2289 | 530 |
 
 **Address translation.** Page tables are walked by hardware through the data cache.
 A and D bits are not set by hardware (Svade): a clear bit raises a page fault. A first-level
 TLB only hits if the permission check passes too, so every fault is confirmed by a new walk.
 A new entry removes all entries that overlap its page, so never more than one matches. If software replaces small pages by a
 large one without `sfence.vma`, an access uses the old or the new translation, as the specification demands, and no mixture.
+A page of 64 KiB (Svnapot) takes one entry of a first-level TLB. The second level only holds cached pages of 4 KiB; all others are found
+by a walk.
+
+**Memory types (Svpbmt).** With `PBMTE` in `menvcfg` an entry of a page table can mark a page as not cached (NC) or as a device (IO).
+
+* Both types work in the same way: loads and stores go around the cache like accesses to a device, one after the other and in the order of the
+  program. This is stricter than NC asks for, and slower.
+* `lr`, `sc`, atomics and `cbo.zero` raise an access fault on such a page.
+* `cbo.clean`, `cbo.flush` and `cbo.inval` work on the line in the cache, because another page may have brought it there. Before memory gets
+  one of these types, software has to flush it from the cache.
+* Instructions are always fetched through the I-cache, whatever the type of their page is.
 
 **Svinval.** `sinval.vma` has to have an effect only after the next `sfence.inval.ir`. So `sinval.vma` and `sfence.w.inval` do
 nothing, and `sfence.inval.ir` does the work of an `sfence.vma`: it waits for all earlier stores and empties the TLBs, once for any
@@ -215,6 +260,26 @@ number of pages. An `sfence.vma` also empties them completely, whatever its oper
 * Zawrs: `wrs.nto` and `wrs.sto` end at once, as if the wait had been cut short, which the specification allows at any time. No other
   hart can write to the reserved memory, so only an interrupt could end a real wait. They never reach a time limit, so `mstatus.TW`
   does not make them trap.
+
+**Event counters (Zihpm, Sscofpmf).** `mhpmcounter3` to `mhpmcounter6` count events. `LV_HPM_N` sets how many of these counters there are;
+the others read as zero. The lowest four bits of `mhpmevent` choose the event:
+
+| | Event | | Event |
+|---|---|---|---|
+| 0 | none | 8 | loads |
+| 1 | cycles | 9 | stores, also `sc`, atomics and `cbo.zero` |
+| 2 | instructions | 10 | cycles without an instruction from the front end |
+| 3 | branches and indirect jumps, also on a wrong path | 11 | cycles in which an instruction waits for a place in a queue |
+| 4 | mispredicted ones of these | 12 | traps |
+| 5 | misses of the I-cache, without prefetches | 13 | interrupts |
+| 6 | misses of the D-cache, without prefetches | 14 | cycles in which instructions issue again, because a load was not ready in time |
+| 7 | page table walks | 15 | restarts, because a load ran ahead of a store to the same address |
+
+* Bits 62, 61 and 60 of `mhpmevent` stop the counter in M, S and U mode. Bit 63 is set when the counter passes zero. If it was clear before,
+  interrupt 13 becomes pending. `scountovf` shows S mode this bit of the counters that `mcounteren` allows.
+* `mcountinhibit` stops `cycle`, `instret` and every event counter.
+* `linux/tessara_rv64.dts` tells OpenSBI the numbers of the events. `perf_event_open` in Linux can then count and take samples.
+* Spike does not count events. In lockstep the values come from the core, and `sw/tests/hpm.S` checks them.
 
 **Addresses that do not exist.** Virtual addresses have 39 bits and physical ones 40. An address with other upper bits must fault
 and must not be cut to a valid one.
@@ -301,8 +366,9 @@ These are easy to break when changing the RTL:
 * The load and store queues learn one cycle late how many of their entries have been committed (`lcn`, `scn`). A flush in
   between spares these entries, and a `fence` waits for them. Performance: 0.2 % less CoreMark.
 * The choice of the integer queue uses the occupancy of the cycle before.
-* The decoder checks the permission of a cache-block operation on the instruction as it was fetched, beside the expansion of the
-  compressed ones. Behind the expansion this check made the decoder the slowest path.
+* The decoder checks whether an instruction is legal on the word as it was fetched, beside the expansion of the compressed ones:
+  `lv_decode` uses `lv_decode_32` twice. Behind the expansion these checks made the decoder one of the slowest paths.
+* The conversion of an integer chooses its operand with two bits of the operation number, without decoding it first.
 * The leading-zero count of the FMA ends at a marker bit where the exponent does, so no comparison
   comes before the normalisation shift.
 * The next fetch address is the latest signal of the front end and goes to all its memories. It is chosen one-hot from
@@ -350,25 +416,25 @@ These are easy to break when changing the RTL:
 * Do not use a signed value as an index. `WW'(1 << i)` keeps the sign, so with three bits it is negative from 4 on. Verilator
   reads the bit that was meant, Yosys an undefined one. `syn/synth.sh` refuses such code.
 
-**Longest paths** of `lv_top` with 2 issues in the synthesis without wires, 1.585 ns in all:
+**Longest paths** of `lv_top` with 2 issues in the synthesis without wires, 1.557 ns in all:
 
 | Period needed | Path |
 |---------------|------|
-| 1.58 ns | integer to floating point, first stage: absolute value, leading zeros, shift |
-| 1.53 to 1.55 ns | data of the BTB, the I-cache and the TLB into their registers. The memories start to read at the falling clock edge, 0.6 ns after the rising one (see [layout.md](layout.md)) |
-| 1.54 ns | choice of the next instruction in an integer queue, then the wakeup of those that wait for its result |
-| 1.54 ns | instruction from the queue behind the instruction buffer through the decoder to the rename stage |
-| 1.52 to 1.54 ns | first and third stage of the multiply-add units |
-| 1.52 ns | result of a conversion to the operands of the next floating-point operation |
+| 1.55 ns | data of the BTB into the fetch stage. The memories start to read at the falling clock edge, 0.6 ns after the rising one (see [layout.md](layout.md)). Only one gate follows, so other gate sizes do not help |
+| 1.53 to 1.54 ns | data of the I-cache and the second-level TLB, in the same way |
+| 1.54 to 1.55 ns | an instruction on its way into a queue: its operands are compared with the results announced in this cycle, for its ready bits |
+| 1.53 to 1.54 ns | first and third stage of the multiply-add units |
+| 1.54 ns | integer to floating point, first stage: absolute value, leading zeros, shift |
+| 1.52 ns | result of a multiply-add to the operands of the next floating-point operation |
 | 1.52 ns | eviction from the D-cache |
 
-The conversion is the slowest path with 1 and 4 issues as well, 1.581 and 1.583 ns. With 4 issues the
-branch predictor follows with 1.56 to 1.58 ns: its history, the training of the direction tables and the return address stack.
+The BTB limits the core with 1 issue as well, at the same 1.557 ns. With 4 issues two other paths of the front end take 1.567 ns: the check of a direct jump
+in the rename stage, which corrects the entry of the BTB, and the instruction buffer, which finds the next four instructions and frees their places.
 
-The gate sizing is a random search. Four different seeds give 1.574 to 1.606 ns with 1 issue, 1.563 to 1.585 ns with 2 and 1.557 to 1.621 ns with 4.
-Differences of this size between two versions of the RTL mean little.
+The gate sizing is a random search. Four different seeds all give 1.557 ns with 1 and 2 issues, and 1.557 to 1.567 ns with 4. The RTL before the last
+extensions of RVB23 is nearly the same, and there the same seeds gave 1.557 to 1.621 ns. Differences of this size between two versions mean little.
 
-About 2100 of the 84,700 registers need more than 1.5 ns with 2 issues, and 6000 of 115,500 with 4, spread over all units. A shorter period
+About 2,000 of the 85,100 registers need more than 1.5 ns with 2 issues, and 4,800 of 115,900 with 4, spread over all units. A shorter period
 would need changes nearly everywhere, and faster memories first.
 
 ## Limits
@@ -382,9 +448,8 @@ would need changes nearly everywhere, and faster memories first.
 * Memory protection has regions of 4 KiB and more, and no Smepmp.
 * Misaligned loads and stores trap and are emulated by firmware or the kernel.
 * No second-level cache and no coherence with other bus masters: single core only,
-  and DMA needs cache maintenance by software, with the instructions of Zicbom.
+  and DMA needs cache maintenance by software, with the instructions of Zicbom, or pages that are not cached.
 * A load that needs the data of the store directly before it takes about 10 cycles.
-* The counters cannot be stopped, `mcountinhibit` is always zero.
 
 ## Size on an FPGA
 

@@ -12,6 +12,8 @@ if grep -q selftest /proc/cmdline; then
   echo "--- self test"
   free -k | head -2
   fptest
+  echo 16 > /sys/kernel/mm/hugepages/hugepages-64kB/nr_hugepages
+  hwtest
   dd if=/dev/zero of=/tmp/f bs=4k count=256 2>/dev/null
   md5sum /tmp/f
   i=0; while [ $i -lt 20 ]; do i=$((i+1)); (echo $i > /tmp/$i) & done; wait

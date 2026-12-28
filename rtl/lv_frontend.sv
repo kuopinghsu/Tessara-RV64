@@ -195,6 +195,7 @@ module lv_frontend
       .lk_asid(vm.asid),
       .lk_hit (itlb_hit),
       .lk_ppn (itlb_ppn),
+      .lk_nc  (),              // instructions always come through their cache
       .fill_v (mmu_fill),
       .fill   (mmu_ent)
   );

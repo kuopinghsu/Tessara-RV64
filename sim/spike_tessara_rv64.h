@@ -3,7 +3,8 @@
 #pragma once
 #include <memory>
 
-#define TESSARA_RV64_ISA "rv64imafdc_zicsr_zifencei_zicntr_zihpm_zicbom_zicbop_zimop_zcb_zcmop_zawrs_zba_zbb_zbs_zicond_sstc_svade_svinval"
+#define TESSARA_RV64_ISA "rv64imafdc_zicsr_zifencei_zicntr_zihpm_zicbom_zicbop_zicboz_zimop_zcb_zcmop_zawrs_zfa_zba_zbb_zbs_zicond_sscofpmf_sstc_svade_svinval_svnapot_svpbmt"
+#define TESSARA_RV64_HPM 4   // event counters, from mhpmcounter3 on
 
 // A program counter has 40 bits.  A target that is not a valid Sv39 address becomes another one that is not valid (lv_exu.sv).
 static inline reg_t tessara_rv64_pc(reg_t a) {
@@ -43,9 +44,21 @@ struct tessara_rv64_tval : csr_t {
 // wrs.nto ends at once, so it never reaches the time limit of mstatus.TW.  In Spike this limit is zero: it traps
 static inline reg_t tessara_rv64_wrs(processor_t*, insn_t, reg_t pc) { return pc + 4; }
 
+// cbo.zero faults with the address in rs1.  Spike writes single bytes from the beginning of the line, reports that address, and
+// would also write to devices, where the core has an access fault
+static inline reg_t tessara_rv64_cbz(processor_t* p, insn_t i, reg_t pc) {
+  auto* s = p->get_state(); auto* m = p->get_mmu(); const reg_t a = s->XPR[i.rs1()], b = a & ~reg_t(63);
+  if ((s->prv < PRV_M && !(s->menvcfg->read() & MENVCFG_CBZE)) || (s->prv == PRV_U && !(s->senvcfg->read() & SENVCFG_CBZE)))
+    throw trap_illegal_instruction(i.bits());
+  if (!m->sim->addr_to_mem(m->translate(m->generate_access_info(a, STORE, {}), 1))) throw trap_store_access_fault(s->v, a, 0, 0);
+  for (int k = 0; k < 64; k += 8) m->store<uint64_t>(b + k, 0);
+  return pc + 4;
+}
+
 static inline void tessara_rv64_choices(processor_t* p) {
-  const insn_func_t w = tessara_rv64_wrs;
+  const insn_func_t w = tessara_rv64_wrs, z = tessara_rv64_cbz;
   p->register_custom_insn({MATCH_WRS_NTO, MASK_WRS_NTO, w, w, w, w, w, w, w, w});
+  p->register_custom_insn({MATCH_CBO_ZERO, MASK_CBO_ZERO, z, z, z, z, z, z, z, z});
   p->build_opcode_map();
   auto* s = p->get_state();
   // senvcfg.FIOM and menvcfg.FIOM can be set: the specification demands it for a core with address translation, Spike has no such bits
@@ -60,7 +73,19 @@ static inline void tessara_rv64_choices(processor_t* p) {
   auto keep = [&](reg_t a, reg_t m) { s->csrmap[a] = std::make_shared<tessara_rv64_masked>(p, a, s->csrmap.at(a), m); };
   fix(CSR_MISA, s->misa->read());                                // extensions cannot be switched off
   fix(CSR_MVENDORID, 0); fix(CSR_MARCHID, 0); fix(CSR_MIMPID, 0);
-  fix(CSR_MCOUNTINHIBIT, 0);                                     // counters always run
+  // Spike has event selectors, but its counters are zero.  Here they can be written, but do not count: the lockstep comparison
+  // takes their values from the core
+  const reg_t run = (((reg_t(1) << TESSARA_RV64_HPM) - 1) << 3) | 5;
+  s->csrmap[CSR_MCOUNTINHIBIT] = s->mcountinhibit = std::make_shared<masked_csr_t>(p, CSR_MCOUNTINHIBIT, run, 0);
+  for (int i = 0; i < N_HPMCOUNTERS; i++) {
+    const reg_t a = CSR_MHPMEVENT3 + i;
+    s->mevent[i] = std::make_shared<masked_csr_t>(p, a, i < TESSARA_RV64_HPM ? MHPMEVENT_OF | MHPMEVENT_MINH | MHPMEVENT_SINH | MHPMEVENT_UINH | 15 : 0, 0);
+    s->csrmap[a] = s->mevent[i];
+    if (i >= TESSARA_RV64_HPM) continue;
+    auto c = std::make_shared<basic_csr_t>(p, CSR_MHPMCOUNTER3 + i, 0);
+    s->csrmap[CSR_MHPMCOUNTER3 + i] = c;
+    s->csrmap[CSR_HPMCOUNTER3 + i] = std::make_shared<counter_proxy_csr_t>(p, CSR_HPMCOUNTER3 + i, c);
+  }
   keep(CSR_MEDELEG, 0xB3FE);                                     // only causes that the core can raise: no misaligned fetch with C
   for (int i = 0; i < 16; i++) keep(CSR_PMPADDR0 + i, (1ull << 38) - 1);   // 40-bit physical addresses
 }

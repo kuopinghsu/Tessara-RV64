@@ -14,7 +14,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ============================================================================
-// lv_decode : decoder for one instruction (combinational)
+// lv_decode.sv : decoder for one instruction (combinational)
 //
 // Turns an instruction into a micro-op (dec_t in lv_pkg): functional unit and operation, source and
 // destination registers, immediate value, and what the pipeline has to know in advance, for example
@@ -22,23 +22,20 @@
 // fetched again (flush).  Stage D has one decoder for each instruction of a group (see
 // lv_frontend).
 //
-// The input i is always an instruction of 32 bits; a compressed one comes expanded from lv_rvc.  If
-// that was not possible (rvc_ill, which is late), i has no meaning.  The instruction as it was
-// fetched is in c.
-//
 // What is legal also depends on the state of the machine: privilege mode, FPU switched off,
 // rounding mode, the bits TVM, TW and TSR, and the permissions for cache-block operations (cbe).
 // Every write to this state flushes the pipeline, so it does not change while an instruction is on
 // its way.  An illegal instruction becomes a micro-op without a unit that carries the exception.
 // Whether a CSR exists and may be accessed is checked later, in lv_csr.
+//
+//   lv_decode_32  an instruction of 32 bits.  d has the fields as if it were legal
+//   lv_decode     an instruction as it was fetched.  It has two of the others, for the expanded
+//                 instruction and for the fetched one, see there
 // ============================================================================
-module lv_decode
+module lv_decode_32
   import lv_pkg::*;
 (
     input  logic [31:0] i,
-    input  logic [31:0] c,
-    input  logic        rvc_ill,
-    input  logic        rvc,
     // current machine state (stable: every write to it flushes the pipeline)
     input  logic [ 1:0] prv,
     input  logic        fs_off,
@@ -47,7 +44,8 @@ module lv_decode
     tw,
     tsr,
     input  cbe_t        cbe,
-    output dec_t        d
+    output dec_t        d,
+    output logic        ill
 );
   logic [6:0] opc, f7;
   logic [2:0] f3;
@@ -66,7 +64,7 @@ module lv_decode
   assign immu = {i[31:12], 12'b0};
   assign immj = {{12{i[31]}}, i[19:12], i[20], i[30:21], 1'b0};
 
-  logic ill, fp, link1, link5, lrs1;
+  logic fp, link1, link5, lrs1;
   logic [2:0] rm_eff;
   logic rm_bad;
   assign rm_eff = (f3 == 3'b111) ? frm : f3;
@@ -75,15 +73,8 @@ module lv_decode
   assign lrs1   = (rs1 == 5'd1) | (rs1 == 5'd5);
   assign link5  = link1 & lrs1 & (rd != rs1);
 
-  // A cache-block operation that is not allowed or does not exist.  It is never compressed, so this check need not wait for
-  // the expansion of compressed instructions; ill is late.
-  logic cbo_ill;
-  assign cbo_ill = (c[6:0] == 7'h0f) & (c[14:12] == 3'd2) & ((|c[31:22]) | (|c[11:7]) | (c[21] & c[20]) |
-                   ((c[21] | c[20]) ? ~cbe.cf : ~cbe.iv));
-
   always_comb begin
     d      = '0;
-    d.rvc  = rvc;
     d.inst = i;
     d.fu   = FU_NONE;
     d.rs1  = rs1;
@@ -385,11 +376,17 @@ module lv_decode
             d.flush = 1;
           end
           3'd2: begin
-            // CBO: i[21:20] is 0 inval, 1 clean, 2 flush; refused by cbo_ill
             d.fu = FU_AMO;
             d.rs1_v = 1;
             d.imm = '0;
-            d.op = {1'b0, 3'b001, ~i[20], i[20] | i[21] | cbe.fl};
+            d.op = i[22] ? {1'b0, CBO_ZERO} : {1'b0, 3'b001, ~i[20], i[20] | i[21] | cbe.fl};
+            case (i[31:20])
+              12'd0: ill = ~cbe.iv;  // cbo.inval
+              12'd1, 12'd2: ill = ~cbe.cf;  // cbo.clean, cbo.flush
+              12'd4: ill = ~cbe.ze;  // cbo.zero
+              default: ill = 1;
+            endcase
+            if (rd != 5'd0) ill = 1;
           end
           default: ill = 1;
         endcase
@@ -447,10 +444,6 @@ module lv_decode
           endcase
           // only sfence.vma and sinval.vma have a register rs1
           if (rd != 5'd0 || ({f7[6:2], f7[0]} != 6'b000101 && rs1 != 5'd0)) ill = 1;
-          if (ill) begin
-            d.exc = 0;
-            d.is_xret = 0;
-          end
         end else if (f3 == 3'd4) begin
           // Zimop: mop.r.n and mop.rr.n write zero.  The result does not depend on rs1 and rs2, also not for the memory order.
           d.fu = FU_ALU;
@@ -537,19 +530,20 @@ module lv_decode
             if (f3 > 3'd2) ill = 1;
           end
           5'b00101: begin
-            d.op = f3[0] ? FP_MAX : FP_MIN;
-            if (f3 > 3'd1) ill = 1;
+            d.op = f3[1] ? (f3[0] ? FP_MAXM : FP_MINM) : f3[0] ? FP_MAX : FP_MIN;
+            if (f3 > 3'd3) ill = 1;
           end
           5'b10100: begin
-            d.op = (f3 == 3'd0) ? FP_LE : (f3 == 3'd1) ? FP_LT : FP_EQ;
+            d.op = f3[2] ? (f3[0] ? FP_LTQ : FP_LEQ) : (f3 == 3'd0) ? FP_LE : (f3 == 3'd1) ? FP_LT : FP_EQ;
             d.rd_fp = 0;
-            if (f3 > 3'd2) ill = 1;
+            if (f3 == 3'd3 || f3 > 3'd5) ill = 1;
           end
-          5'b11000: begin  // fcvt.{w,wu,l,lu}.fmt
-            d.op = FP_F2W + {4'd0, rs2[1:0]};
+          5'b11000: begin  // fcvt.{w,wu,l,lu}.fmt, fcvtmod.w.d
+            d.op = rs2[3] ? FP_F2MOD : FP_F2W + {4'd0, rs2[1:0]};
             d.rs2_v = 0;
             d.rd_fp = 0;
-            if (rm_bad || rs2[4:2] != 3'd0) ill = 1;
+            if (rs2[3] ? (rs2 != 5'd8 || f3 != 3'd1 || !i[25]) : (rm_bad || rs2[4:2] != 3'd0))
+              ill = 1;
           end
           5'b11010: begin  // fcvt.fmt.{w,wu,l,lu}
             d.op = FP_W2F + {4'd0, rs2[1:0]};
@@ -557,10 +551,10 @@ module lv_decode
             d.rs1_fp = 0;
             if (rm_bad || rs2[4:2] != 3'd0) ill = 1;
           end
-          5'b01000: begin  // fcvt.s.d / fcvt.d.s
-            d.op = FP_F2F;
+          5'b01000: begin  // fcvt.s.d / fcvt.d.s, fround, froundnx
+            d.op = ~rs2[2] ? FP_F2F : rs2[0] ? FP_RNDX : FP_RND;
             d.rs2_v = 0;
-            if (rm_bad || rs2[4:1] != 4'd0 || rs2[0] == i[25]) ill = 1;
+            if (rm_bad || rs2[4:3] != 2'd0 || rs2[1] || (!rs2[2] && rs2[0] == i[25])) ill = 1;
           end
           5'b11100: begin
             d.rs2_v = 0;
@@ -572,7 +566,12 @@ module lv_decode
             d.rs2_v = 0;
             d.rs1_fp = 0;
             d.op = FP_MVFX;
-            if (rs2 != 5'd0 || f3 != 3'd0) ill = 1;
+            if (rs2[0]) begin  // fli: rs1 is the number of the constant
+              d.op = FP_LI + {4'd0, rs1[4:3]};
+              d.rm = rs1[2:0];
+              d.rs1_v = 0;
+            end
+            if (rs2[4:1] != 4'd0 || f3 != 3'd0) ill = 1;
           end
           default: ill = 1;
         endcase
@@ -581,7 +580,6 @@ module lv_decode
     endcase
 
     if (fp & fs_off) ill = 1;
-    if (rvc_ill | cbo_ill) ill = 1;
 
     // writes to x0 have no destination
     if (d.rd == 5'd0 && !d.rd_fp) d.rd_v = 0;
@@ -596,11 +594,63 @@ module lv_decode
       d.rs2 = '0;
       d.rs2_fp = 0;
     end
+  end
+endmodule
 
-    if (ill & rvc)
-      d.inst = {
-        16'd0, c[15:0]
-      };  // for mtval: also a valid one that is refused, such as c.fld without FPU
+// ============================================================================
+// Decoder for an instruction as it was fetched, in c.  i is the same with 32 bits (lv_rvc.sv), late and without meaning if
+// rvc_ill is set.  The fields need i.  The rules for legal instructions do not: an instruction of 32 bits is checked as it was
+// fetched, and a compressed one is legal, unless rvc_ill is set or it needs the FPU and that is off.
+// ============================================================================
+module lv_decode
+  import lv_pkg::*;
+(
+    input  logic [31:0] i,
+    input  logic [31:0] c,
+    input  logic        rvc_ill,
+    input  logic        rvc,
+    input  logic [ 1:0] prv,
+    input  logic        fs_off,
+    input  logic [ 2:0] frm,
+    input  logic        tvm,
+    tw,
+    tsr,
+    input  cbe_t        cbe,
+    output dec_t        d
+);
+  dec_t di, dc;
+  logic ill, ill_i, ill_c, cfp;
+  lv_decode_32 u_i (
+      .i,
+      .prv,
+      .fs_off,
+      .frm,
+      .tvm,
+      .tw,
+      .tsr,
+      .cbe,
+      .d  (di),
+      .ill(ill_i)
+  );
+  lv_decode_32 u_c (
+      .i  (c),
+      .prv,
+      .fs_off,
+      .frm,
+      .tvm,
+      .tw,
+      .tsr,
+      .cbe,
+      .d  (dc),
+      .ill(ill_c)
+  );
+  assign cfp = ~c[0] & (c[14:13] == 2'b01);  // c.fld, c.fsd, c.fldsp, c.fsdsp
+  assign ill = rvc ? rvc_ill | (cfp & fs_off) : ill_c;
+
+  always_comb begin
+    d = di;
+    d.rvc = rvc;
+    if (ill & rvc) d.inst = {16'd0, c[15:0]};  // for mtval
     if (ill) begin
       d.fu = FU_NONE;
       d.exc = 1;

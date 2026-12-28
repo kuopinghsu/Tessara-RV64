@@ -1,11 +1,42 @@
 #!/usr/bin/env python3
-"""page table entries change all the time, with walks in flight (wrong paths, other pages) when sfence.vma runs.  usage: gen_pte.py SEED"""
+"""page table entries change all the time, with walks in flight (wrong paths, other pages) when sfence.vma runs.  usage: gen_pte.py SEED
+
+Some pages are not cached (Svpbmt): their physical pages are never mapped in another way, so that a load has only one right value.
+16 pages are now and then one page of 64 KiB (Svnapot).  cbo.zero clears a line of the table: 8 entries at once."""
 import random, sys
 R = random.Random(int(sys.argv[1])); out = []; n = [0]
 def E(s): out.append("  " + s)
 NP = 24                       # virtual pages, more than one set of the caches; tables for them in one page
 def lab(): n[0] += 1; return "L%d" % n[0]
 XR = ["x%d" % i for i in range(12, 28)]
+NCV = list(range(32, 38)); NAP = list(range(48, 64))          # virtual pages that are not cached; that can be one page
+def page(): return R.choice(NCV if R.random() < .15 else NAP) if R.random() < .3 else R.randrange(NP)
+def never(i):                 # the same, but the branch always jumps over them: only a wrong path may use the old entry
+    E("lbu x29, %d(x7)" % (R.randrange(0, 32) * 64)); t = lab(); E("beqz x29, %s" % t)
+    for _ in range(R.randrange(1, 4)): access(i if R.random() < .7 else page(), True)
+    out.append(t + ":")
+def nap():                    # new entries for all 16: 64 KiB somewhere, or single pages in any order
+    b = R.choice([0x80440000, 0x80450000]); bits = R.choice([0xcf, 0xcf, 0xc7, 0xc3, 0x47, 0x00])
+    if R.random() < .5: e = [1 << 63 | (b + 0x8000) >> 2 | bits] * 16
+    else:
+        p = list(range(16)); (R.shuffle(p) if R.random() < .6 else None); e = [(b + 4096 * k) >> 2 | (bits if R.random() < .8 else 0xc7) for k in p]
+    for k, v in enumerate(e):
+        if k == 0 or v != e[k - 1]: E("li x30, %d" % v)
+        E("sd x30, %d(x8)" % ((NAP[0] + k) * 8))
+        if R.random() < .05: never(R.choice(NAP))
+    if R.random() < .4: never(R.choice(NAP))
+    E("sfence.vma")
+    for _ in range(R.randrange(1, 5)): access(R.choice(NAP), R.random() < .6)
+def zero():                   # the entries of 8 pages are gone; most of them get new ones
+    l = R.randrange(NP // 8); E("li x30, %d" % (0x80102000 + l * 64 + R.randrange(64)))
+    for _ in range(R.randrange(0, 3)): access(8 * l + R.randrange(8), R.random() < .6)
+    E("cbo.zero (x30)")
+    if R.random() < .35: never(8 * l + R.randrange(8))
+    for i in R.sample(range(8 * l, 8 * l + 8), R.choice([0, 5, 6, 7, 8])):
+        E("li x30, %d" % (((0x80400000 + R.randrange(NP) * 4096) >> 2) | R.choice([0xc7, 0xc7, 0xcf, 0xc3, 0x47]))); E("sd x30, %d(x8)" % (i * 8))
+    if R.random() < .35: never(8 * l + R.randrange(8))
+    E("sfence.vma")
+    for _ in range(R.randrange(1, 5)): access(8 * l + R.randrange(8), R.random() < .6)
 x = lambda: R.choice(XR)
 def slow():
     E("div x29, x10, x11"); 
@@ -18,34 +49,35 @@ def access(i, ld=True):
     else: E("%s %s, %d(x30)" % (R.choice(["sd", "sw", "sb"]), x(), R.randrange(0, 4) * 8))
 def wrong(i):                 # accesses behind a branch that is resolved late
     t = lab(); slow(); E("%s x29, %s" % (R.choice(["beqz", "bnez"]), t))
-    for _ in range(R.randrange(1, 4)): access(i if R.random() < .6 else R.randrange(NP), R.random() < .7)
+    for _ in range(R.randrange(1, 4)): access(i if R.random() < .6 else page(), R.random() < .7)
     out.append(t + ":")
 for _ in range(R.randrange(120, 220)):
     k = R.random()
-    if k < .55:
-        i = R.randrange(NP)
-        for _ in range(R.randrange(0, 3)): access(R.randrange(NP), R.random() < .6)
+    if k < .03: nap()
+    elif k < .06: zero()
+    elif k < .55:
+        i = R.choice(NCV) if R.random() < .15 else R.randrange(NP)
+        for _ in range(R.randrange(0, 3)): access(page(), R.random() < .6)
         # new entry: other page, or not valid, or no rights
-        p = R.randrange(NP); bits = R.choice([0xc7, 0xc7, 0xc7, 0xc3, 0x47, 0x87, 0x00, 0xc9, 0xc5, 0xcf])
+        p = R.choice(NCV) if i in NCV else R.randrange(NP); bits = R.choice([0xc7, 0xc7, 0xc7, 0xc3, 0x47, 0x87, 0x00, 0xc9, 0xc5, 0xcf])
+        if i in NCV: bits |= R.choice([1, 1, 2, 3 if R.random() < .3 else 1]) << 61           # 3 faults
         E("li x30, %d" % (((0x80400000 + p * 4096) >> 2) | bits)); E("sd x30, %d(x8)" % (i * 8))
-        if R.random() < .35:  # the wrong path between the store and the fence: only it may see the old entry
-            E("lbu x29, %d(x7)" % (R.randrange(0, 32) * 64)); t = lab(); E("beqz x29, %s" % t)
-            for _ in range(R.randrange(1, 4)): access(i if R.random() < .7 else R.randrange(NP), True)
-            out.append(t + ":")
+        if R.random() < .35: never(i)
         if R.random() < .35:  # the same in parts (Svinval), for more than one page: the old entries may be used until sfence.inval.ir
             E("sfence.w.inval")
-            for j in {i, *(R.randrange(NP) for _ in range(R.randrange(0, 4)))}: E("li x30, %d" % (0x40000000 + j * 4096)); E("sinval.vma x30, x0")
+            for j in {i, *(page() for _ in range(R.randrange(0, 4)))}: E("li x30, %d" % (0x40000000 + j * 4096)); E("sinval.vma x30, x0")
             E("sfence.inval.ir")
         else: E(R.choice(["sfence.vma", "sfence.vma", "li x30, %d\n  sfence.vma x30" % (0x40000000 + i * 4096)]))
         access(i, R.random() < .6)
         if R.random() < .5: access(i, R.random() < .6)
-    elif k < .7: wrong(R.randrange(NP))
+    elif k < .7: wrong(page())
     elif k < .8: E("fence")
     elif k < .85:
         E("li x30, %d" % (0x40000000 + R.randrange(NP) * 4096)); E("%s %s, %s, (x30)" % (R.choice(["amoadd.d", "amoswap.w", "amomaxu.d"]), x(), x()))
-    else: access(R.randrange(NP), R.random() < .6)
+    else: access(page(), R.random() < .6)
 print("""  .option norelax
   .option norvc
+  .option arch, +zicbom, +zicboz
   .globl _start
   .text
 _start:
@@ -55,6 +87,8 @@ _start:
   csrw pmpcfg0, t0
   li   t0, -1
   csrw pmpaddr0, t0
+  li   t0, 1 << 62         # PBMTE
+  csrw menvcfg, t0
   li   s0, 0x80102000
   li   t0, 0x80100000
   li   t1, (0x80000000 >> 2) | 0xcf
@@ -77,6 +111,18 @@ _start:
   addi t4, t0, \\o
   sd   t4, 0(t4)
   .endr
+  li   t4, 32              # pages that are not cached: gone from the cache
+  blt  t2, t4, 2f
+  li   t4, 38
+  bge  t2, t4, 2f
+  li   t4, 1 << 61
+  or   t1, t1, t4
+  sd   t1, 0(t3)
+  .irp o, 0,64,128,192
+  addi t4, t0, \\o
+  cbo.flush (t4)
+  .endr
+2:
   addi t2, t2, 1
   li   t0, %d
   blt  t2, t0, 1b
@@ -125,4 +171,4 @@ trap:
 tohost: .dword 0
   .globl fromhost
 fromhost: .dword 0
-""" % (NP, "\n".join(out)))
+""" % (96, "\n".join(out)))

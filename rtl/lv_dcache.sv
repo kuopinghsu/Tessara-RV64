@@ -28,8 +28,8 @@
 //   * stream prefetcher: PS_N ascending streams, up to PS_DEG lines ahead
 //   * NLP load ports, each with its own copy of the tag and data arrays; every write goes to all
 //     copies
-//   * operations on one line (Zicbom): write back, invalidate; write back all dirty lines (for
-//     FENCE.I)
+//   * operations on one line: write back, invalidate (Zicbom), fill with zeros (Zicboz); write back
+//     all dirty lines (for FENCE.I)
 //
 // The array pipeline never stalls.  Array accesses are scheduled at the issue stage: every slot in
 // which no port loads can carry one fill/evict beat, or one write-buffer or prefetch probe (tags)
@@ -78,11 +78,12 @@ module lv_dcache
     // write back all dirty lines
     input  logic                             clean_req,
     output logic                             clean_done,
-    // one line: write it back if it is dirty (cb_wr), invalidate it (cb_inv)
+    // one line: write it back if it is dirty (cb_wr), invalidate it (cb_inv), fill it with zeros (cb_zero, with cb_inv)
     input  logic                             cb_req,
     input  logic        [  PAW-1:6]          cb_line,
     input  logic                             cb_wr,
     input  logic                             cb_inv,
+    input  logic                             cb_zero,
     output logic                             cb_done,
     output logic                             cb_busy,     // such a line is on its way to memory
     // AXI
@@ -120,7 +121,7 @@ module lv_dcache
   logic [   W-1:0][SETS-1:0][PTG_W-1:0] ptg;  // lowest tag bits
   logic [SETS-1:0][     2:0]            plru;
 
-  // MSHRs
+  // MSHRs.  mz: a line of zeros from cbo.zero, newer than the memory
   typedef enum logic [2:0] {
     MS_FREE,
     MS_REQ,
@@ -136,6 +137,7 @@ module lv_dcache
   logic [NMSHR-1:0][  3:0] mbeat;
   logic [NMSHR-1:0][  1:0] mptr;
   logic [NMSHR-1:0]        merr;
+  logic [NMSHR-1:0]        mz;
   logic [      3:0]        mtmr  [0:NMSHR-1];
   logic [      3:0][127:0] mdat  [0:NMSHR-1];
 
@@ -201,6 +203,10 @@ module lv_dcache
 
   // Operation on one line (Zicbom).  It has the fill engine for itself, which stays in FE_IDLE, and probes the tags in
   // the way of the prefetcher, with the line in pf_line.
+  // A line of zeros (Zicboz) begins like an invalidation.  In the cycle in which the old line disappears from the arrays the new
+  // one appears in a miss register, as if the memory had just answered, and the fill engine installs it later.  So a page walk
+  // that looks in between never gets old data from the memory.  The fill engine has no part in it: it may still be busy with a
+  // line of another set, usually the zeros before, and lets the probe pass between two beats.
   typedef enum logic [2:0] {
     CB_IDLE,
     CB_PRB,
@@ -209,7 +215,7 @@ module lv_dcache
     CB_EV
   } cb_e;
   cb_e cst;
-  logic cb_ok, cb_hit, cb_ev, cb_end;
+  logic cb_ok, cb_hit, cb_ev, cb_end, cbz_go, cbz_again, cbz_par;
   logic [WW-1:0] cb_way;
 
   // prefetcher
@@ -269,7 +275,7 @@ module lv_dcache
   always_comb begin
     is_op = '0;
     if (arr_gnt) begin
-      if (fe_op) begin
+      if (fe_op && cst != CB_PRB) begin
         is_op.ev    = (fst == FE_EV) | (fst == FE_CEV);
         is_op.fill  = (fst == FE_FILL);
         is_op.first = (fcnt == 2'd0);
@@ -443,16 +449,20 @@ module lv_dcache
     for (int c = 0; c < NLP; c++)
       for (int w = 0; w < W; w++) ht[c][w] = hw[c][w] & (tq[c][w] == cpa[c][PAW-1:12+PTG_W]);
 `ifndef SYNTHESIS
+  logic [1:0] cbz_q;
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) cbz_q <= '0;
+    else cbz_q <= {cbz_q[0], cbz_go};
   always_ff @(posedge clk or negedge rst_n)
     if (rst_n)
       for (int c = 0; c < NLP; c++) begin
         for (int k = 0; k < NMSHR; k++)
-        if (m3_v[c])
+        if (m3_v[c] && !cbz_q[0])  // a lookup that was in M2 when a line of zeros appeared: before it
           a_ms :
           assert ((msel[c][k] == (ms_v[k] && mline[k] == cpa[c][PAW-1:6] && mbeat[k][cpa[c][5:4]]) || merr[k]) &&
           (!msel[c][k] || mdq[c][k] == mdat[k][cpa[c][5:4]][{m3_pa[c][3], 6'd0} +: 64]))
           else $error("early look at a miss register");
-        if (m3_v[c])
+        if (m3_v[c] && !cbz_q[1])  // it was in M1: finds both, and takes the zeros
           a_mw :
           assert (!((|msel[c]) && (|ht[c])))
           else $error("line in the cache and in a miss register");
@@ -725,17 +735,19 @@ module lv_dcache
       case (fst)
         FE_IDLE:
         if (cst != CB_IDLE) begin
-          fset <= pf_line[11:6];
-          fway <= cb_way;
-          feb  <= ev_sel;
-          fcnt <= '0;
+          if (!cb_zero) begin  // pwait still needs the set of the last fill
+            fset <= pf_line[11:6];
+            fway <= cb_way;
+            feb  <= ev_sel;
+            fcnt <= '0;
+          end
           if (cb_ev) fst <= FE_CEV;
         end else if (fr_v) begin
           fst  <= FE_TAG;
           fm   <= fr_m;
           pset <= fa_r[11:6];
           ptag <= fa_r[12+:PTG_W];
-        end else if (clean_req && !clean_done) begin
+        end else if (clean_req && !clean_done && !(i0.fill | i1.fill)) begin  // a line of zeros is not dirty yet
           fst  <= FE_CSCAN;
           fset <= '0;
         end
@@ -754,12 +766,12 @@ module lv_dcache
           wkeep <= 1'b1;
         end
         FE_EV:
-        if (arr_gnt) begin
+        if (arr_gnt && cst != CB_PRB) begin
           fcnt <= fcnt + 1'b1;
           if (fcnt == 2'd3) fst <= FE_FILL;
         end
         FE_FILL:
-        if (arr_gnt) begin
+        if (arr_gnt && cst != CB_PRB) begin
           fcnt <= fcnt + 1'b1;
           if (fcnt == 2'd3) fst <= FE_IDLE;
         end
@@ -797,15 +809,34 @@ module lv_dcache
     if (!rst_n) cb_ok <= 1'b0;
     else begin
       logic x;
-      x = cb_req & ~cb_done & (cst == CB_IDLE) & (fst == FE_IDLE) & ~pf_busy & ~(i0.fill | i1.fill | i2.fill | i3.fill);
+      x = cb_req & ~cb_done & (cst == CB_IDLE) & ((fst == FE_IDLE) | cbz_par) & ~pf_busy;
+      x &= ~(i0.fill & ~(cb_zero & i0.set != cb_line[11:6])) & ~(i1.fill & ~(cb_zero & i1.set != cb_line[11:6]));
+      x &= ~(i2.fill & ~(cb_zero & i2.set != cb_line[11:6])) & ~(i3.fill & ~(cb_zero & i3.set != cb_line[11:6]));
       for (int k = 0; k < NMSHR; k++) x &= ~(ms_v[k] & (mline[k] == cb_line));
-      for (int k = 0; k < 2; k++) x &= ~(ev_v[k] & (~ev_tok[k] | (ev_line[k] == cb_line)));
+      for (int k = 0; k < 2; k++)
+      x &= ~(ev_v[k] & (ev_tok[k] ? (ev_line[k] == cb_line) : ~cbz_par));  // not known yet: of set pset
       cb_ok <= x;
     end
+  assign cbz_par = cb_zero & (pset != cb_line[11:6]) & (fst == FE_TAG || fst == FE_PICK || fst == FE_EV || fst == FE_FILL);
   logic cb_dir;
   assign cb_dir = dirty[cb_way][pf_line[11:6]] & cb_wr;
   assign cb_ev  = (cst == CB_ACT) & cb_hit & cb_dir & ev_free;
-  assign cb_end = (cst == CB_ACT) & (~cb_hit | ~cb_dir | ev_free);
+  assign cb_end = (cst == CB_ACT) & (cb_zero ? cbz_go : (~cb_hit | ~cb_dir | ev_free));
+  // A page walk may have missed the line since it was probed, or taken the last miss register: do it again, behind its fill.
+  logic cbz_ms, cbz_new;
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) begin
+      cbz_ms  <= 1'b0;
+      cbz_new <= 1'b0;
+    end else begin
+      logic x;
+      x = 1'b0;
+      for (int k = 0; k < NMSHR; k++) x |= ms_v[k] & (mline[k] == cb_line);
+      cbz_ms  <= x;
+      cbz_new <= ev_miss | pf_alloc;
+    end
+  assign cbz_again = (cst == CB_ACT) & cb_zero & (cbz_ms | ~q_free);
+  assign cbz_go    = (cst == CB_ACT) & cb_zero & ~cbz_ms & ~cbz_new & q_free & ~q_v & ~pq_v;
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
       cst <= CB_IDLE;
@@ -815,7 +846,7 @@ module lv_dcache
     end else begin
       cb_done <= 1'b0;
       case (cst)
-        CB_IDLE: if (cb_ok & (fst == FE_IDLE) & ~fr_v) cst <= CB_PRB;
+        CB_IDLE: if (cb_ok & ((fst == FE_IDLE) ? ~fr_v : cbz_par)) cst <= CB_PRB;
         CB_PRB:  if (arr_gnt) cst <= CB_RES;
         CB_RES:
         if (i3.f_v) begin
@@ -824,7 +855,8 @@ module lv_dcache
           cb_way <= hway[0];
         end
         CB_ACT:
-        if (cb_end) begin
+        if (cbz_again) cst <= CB_IDLE;
+        else if (cb_end) begin
           cst <= cb_ev ? CB_EV : CB_IDLE;
           cb_done <= ~cb_ev;
         end
@@ -839,8 +871,15 @@ module lv_dcache
   always_ff @(posedge clk)
     if (rst_n && cst != CB_IDLE)
       a_cb :
-      assert (wb_empty && cb_line == pf_line && !clean_req && (fst == FE_IDLE || cst == CB_EV))
+      assert (wb_empty && cb_line == pf_line && !clean_req && (fst == FE_IDLE || cst == CB_EV || cbz_par))
       else $error("operation on a line: not alone");
+  always_ff @(posedge clk)
+    for (int k = 1; k < NMSHR; k++)
+      for (int j = 0; j < k; j++)
+        if (rst_n && ms_v[k] && ms_v[j])
+          a_two :
+          assert (mline[k] != mline[j])
+          else $error("a line has two miss registers");
 `endif
 
   // ================================================== valid / dirty / PLRU
@@ -868,6 +907,7 @@ module lv_dcache
       if (i0.w_v) dirty[wway[i0.w_e]][wa_0[11:6]] <= 1'b1;
       if (i1.fill & i1.last) begin
         val[i1.way][i1.set] <= 1'b1;
+        if (mz[i1.m]) dirty[i1.way][i1.set] <= 1'b1;
         ptg[i1.way][i1.set] <= fa_1[12+:PTG_W];
       end
       for (int c = 0; c < NLP; c++) begin
@@ -901,6 +941,7 @@ module lv_dcache
       mbeat <= '0;
       mptr  <= '0;
       merr  <= '0;
+      mz    <= '0;
     end else begin
       if (ev_miss | pf_alloc) begin
         mst[q_fid]   <= MS_REQ;
@@ -908,6 +949,14 @@ module lv_dcache
         mptr[q_fid]  <= q_pa[5:4];
         mbeat[q_fid] <= '0;
         merr[q_fid]  <= 1'b0;
+        mz[q_fid]    <= 1'b0;
+      end
+      if (cbz_go) begin
+        mst[q_fid]   <= MS_FULL;
+        mline[q_fid] <= pf_line;
+        mbeat[q_fid] <= '1;
+        merr[q_fid]  <= 1'b0;
+        mz[q_fid]    <= 1'b1;
       end
       if (ar_valid && ar_ready) mst[rq_m] <= MS_WAIT;
       if (r_valid) begin
@@ -932,7 +981,11 @@ module lv_dcache
       end
     end
   end
-  always_ff @(posedge clk) if (r_valid) mdat[r_id][mptr[r_id]] <= r_data;
+  always_ff @(posedge clk)
+    for (int k = 0; k < NMSHR; k++)
+      for (int b = 0; b < 4; b++)
+        if ((r_valid && r_id == MSW'(k) && mptr[k] == 2'(b)) || (cbz_go && q_fid == MSW'(k)))
+          mdat[k][b] <= r_data & {128{ms_v[k]}};  // zeros for one that is free until now
 
   // ============================================================= write buffer
   logic [WB_N-1:0] em;

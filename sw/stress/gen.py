@@ -7,7 +7,8 @@ A program runs in S or U mode behind Sv39 with timer interrupts.  The machine
 mode handler demand-maps pages, and every interrupt takes a random page away
 again, so loads, stores and fetches fault at arbitrary places.  In every second
 program the interrupts also close pages of data, code or page tables with the
-physical memory protection; the access fault opens them again.
+physical memory protection; the access fault opens them again.  In half of the
+programs an event counter overflows again and again, which interrupts as well.
 """
 import random
 import sys
@@ -29,6 +30,11 @@ loops = R.randrange(6, 14)
 tick = R.choice([300, 1000, 4000, 20000])
 U = 0 if S else 0x10
 PMP = R.random() < 0.5                        # interrupts change the memory protection, too
+HPM = R.random() < 0.5                        # interrupts of an event counter: event, privilege modes in which it stands still
+EVT = R.choice([1, 2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) | R.choice([0, 0, 1, 2, 4, 4, 5, 6]) << 60    # 4: M, 2: S, 1: U mode
+OVF = R.choice([500, 2000, 9000])
+ENV = R.choice([0xf0, 0xf0, 0xf0, 0x40, 0x80, 0])   # cache-block operations allowed below M mode: menvcfg, senvcfg
+CTR = R.choice([0x7f, 0x7f, 0x3f, 0x57])      # counters that can be read there
 hot = [R.randrange(0, 4096 - 64) & ~7 for _ in range(4)]
 
 
@@ -88,9 +94,11 @@ AMO = "amoadd amoswap amoxor amoor amoand amomin amomax amominu amomaxu".split()
 
 
 def small():
-    """Zcb, may-be-operations, wrs and the parts of an sfence.vma; the last ones are illegal in U mode"""
+    """Zcb, may-be-operations, wrs, cache blocks and the parts of an sfence.vma; the last ones are illegal in U mode"""
     c = ["x%d" % i for i in R.sample(range(8, 16), 3)]
     k = R.random()
+    if R.random() < 0.15:
+        block()
     if k < 0.35:
         i, o = R.choice([("c.lbu", 1), ("c.lhu", 2), ("c.lh", 2), ("c.sb", 1), ("c.sh", 2)])
         E("addi %s, %s, %d" % (c[0], R.choice(["x3", "x4"]), R.randrange(0, 64) & ~3))
@@ -111,6 +119,22 @@ def small():
         E("sfence.w.inval")
         E("sinval.vma %s, x0" % R.choice(["x0", "x3", "x4"]))
         E("sfence.inval.ir")
+
+
+def block():
+    """a line becomes zero or is written back, with accesses to it around that"""
+    b, a = R.choice(["x2", "x3", "x4"]), R.randrange(-256, 256)
+    if R.random() < 0.2:
+        E("li x29, %d" % (R.choice([W1, W2]) + R.randrange(NPG) * 4096 + R.choice(hot)))
+    else:
+        E("addi x29, %s, %d" % (b, a))
+    for _ in range(R.randrange(0, 3)):
+        ld, st, o = near((a & -64) + (R.randrange(0, 64) & ~7))
+        E("%s %s, %d(%s)" % (R.choice([ld, st, st]), x(), o, b))
+    E("cbo.%s (x29)" % R.choice(["zero", "zero", "zero", "clean", "flush"]))
+    for _ in range(R.randrange(0, 4)):
+        ld, st, o = near((a & -64) + (R.randrange(0, 64) & ~7))
+        E("%s %s, %d(%s)" % (R.choice([ld, ld, st]), x(), o, b))
 
 
 def op(depth):
@@ -241,10 +265,34 @@ def burst():
             E("%s %s, %d(%s)" % (st, x(), d, b))
 
 
+FLI = ("-0x1p+0 min 0x1p-16 0x1p-15 0x1p-8 0x1p-7 0x1p-4 0x1p-3 0x1p-2 0x1.4p-2 0x1.8p-2 0x1.cp-2 0x1p-1 0x1.4p-1 0x1.8p-1 0x1.cp-1 0x1p+0 "
+       "0x1.4p+0 0x1.8p+0 0x1.cp+0 0x1p+1 0x1.4p+1 0x1.8p+1 0x1p+2 0x1p+3 0x1p+4 0x1p+7 0x1p+8 0x1p+15 0x1p+16 inf nan").split()
+
+
+def zfa(s, rm):
+    k = R.random()
+    if k < 0.25:
+        E("%s%s %s, %s, %s" % (R.choice(["fminm", "fmaxm"]), s, f(), f(), f()))
+    elif k < 0.45:
+        E("%s%s %s, %s, %s" % (R.choice(["fltq", "fleq"]), s, xz(), f(), f()))
+    elif k < 0.75:                        # a number near 2^52 or 2^23, too: there the last bits are lost
+        a = f()
+        if R.random() < 0.6:
+            E("srai x29, %s, %d" % (x(), R.randrange(8, 64)))
+            E("fcvt%s.l %s, x29" % (s, a) if R.random() < 0.5 else "fcvt%s.l %s, x29\n    fdiv%s %s, %s, %s" % (s, a, s, a, a, f()))
+        E("%s%s %s, %s, %s" % (R.choice(["fround", "froundnx"]), s, f(), a, rm))
+    elif k < 0.85:
+        E("fcvtmod.w.d %s, %s, rtz" % (xz(), f()))
+    else:
+        E("fli%s %s, %s" % (s, f(), R.choice(FLI)))
+
+
 def fp():
     k = R.random()
     s = R.choice([".s", ".d", ".d"])
     rm = R.choice(RM)
+    if R.random() < 0.08:
+        return zfa(s, rm)
     if k < 0.18:
         i, z = ("flw", 4) if s == ".s" else ("fld", 8)
         a = ea(z)
@@ -326,7 +374,7 @@ def rare():
     elif k < 0.16:
         E("fence.i")
     elif k < 0.24:
-        E("csrr %s, %s" % (x(), R.choice(["cycle", "time", "instret"])))
+        E("csrr %s, %s" % (x(), R.choice(["cycle", "time", "instret", "hpmcounter3", "hpmcounter4", "hpmcounter6", "0xda0"])))
     elif k < 0.36:
         E(R.choice(["csrr %s, fcsr" % x(), "fsrmi %s, %d" % (x(), R.randrange(5)), "fsflags %s, %s" % (x(), x()),
                     "frflags " + x(), "csrrs %s, fflags, %s" % (x(), x()),
@@ -378,9 +426,13 @@ _start:
     csrw mscratch, sp
     la   t0, handler
     csrw mtvec, t0
-    li   t0, 0x7
+    li   t0, @CTR@
     csrw mcounteren, t0
     csrw scounteren, t0
+    li   t0, @ENV@
+    csrw menvcfg, t0
+    csrw senvcfg, t0
+@HPM@
     li   t0, -1             # the last PMP entry opens all memory
     csrw pmpaddr15, t0
     li   t0, 0x1f << 56
@@ -435,7 +487,7 @@ _start:
     addi t1, t1, @FIRST@
     li   t0, 0x2004000
     sd   t1, 0(t0)
-    li   t0, 0x80
+    li   t0, @MIE@
     csrw mie, t0
     li   t0, 0x1800
     csrc mstatus, t0
@@ -456,7 +508,7 @@ handler:
     sd   t2, 16(sp)
     sd   t3, 24(sp)
     csrr t0, mcause
-    bltz t0, irq
+    bltz t0, @IRQ@
     li   t1, 12
     beq  t0, t1, pfault
     li   t1, 13
@@ -528,6 +580,7 @@ pfault:
     bnez t0, hret
     sfence.vma
     j    hret
+@OVF@
 irq:                        # take a page away
     li   t0, 0x200bff8
     ld   t1, 0(t0)
@@ -620,8 +673,23 @@ PMPIRQ = """    ld   t0, 40(sp)         # close a page: data, page tables or cod
     csrs pmpcfg0, t2"""
 
 
+ARM = """    li   t0, -%d
+    csrw mhpmcounter3, t0
+    li   t0, %d
+    csrw mhpmevent3, t0""" % (OVF, EVT)
+OVFIRQ = """ovf:                        # a counter has passed zero: on with the next period
+    andi t0, t0, 63
+    li   t1, 13
+    bne  t0, t1, irq
+    li   t0, 1 << 13
+    csrc mip, t0
+%s
+    j    hret""" % ARM
+
+
 def main():
     rep = {
+        "CTR": CTR, "ENV": ENV, "MIE": 0x2080 if HPM else 0x80, "HPM": ARM if HPM else "", "OVF": OVFIRQ if HPM else "", "IRQ": "ovf" if HPM else "irq",
         "PMPFLT": PMPFLT if PMP else "", "PMPIRQ": PMPIRQ if PMP else "",
         "SEED": seed, "MODE": "S" if S else "U", "TICK": tick, "U": U, "PERM": R.randrange(16), "FIRST": tick % 2000,
         "MPP": 0x800 if S else 0,

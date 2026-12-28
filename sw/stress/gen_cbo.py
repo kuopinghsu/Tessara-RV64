@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Random cache-block operations (Zicbom) mixed with stores, loads, atomics and copies by a DMA device behind the cache, in M mode
+"""Random cache-block operations (Zicbom, Zicboz) mixed with stores, loads, atomics and copies by a DMA device behind the cache, in M mode
 or in S mode with Sv39, with timer interrupts.  usage: gen_cbo.py SEED
 
 The program does what a driver has to do, and no more: it keeps for every line whether the cache may have newer data (dirty),
@@ -29,9 +29,11 @@ def slow(): E("%s x28, %s, %s" % (R.choice(["div", "mul", "remu"]), x(), x()))
 def cbo(op, l):
     addr(l)
     if R.random() < .3: slow(); E("and x28, x28, x0"); E("add x29, x29, x28")            # late address
+    if op == "zero" and R.random() < .4: wrong([l])                                      # a wrong path has just asked for this line
     if R.random() < .3: E("addi x29, x29, %d" % R.randrange(64))
     E("cbo.%s (x29)" % op)
-    if op == "clean": dirty.discard(l)
+    if op == "zero": dirty.add(l); stale.discard(l); lost.discard(l)     # all of the line is new
+    elif op == "clean": dirty.discard(l)
     elif op == "flush" or l not in dirty: dirty.discard(l); stale.discard(l)
     else: dirty.discard(l); lost.add(l)         # the stores are gone, or not if they were written back before
 def wrong(pref=()):                             # the return address is not the one the predictor has; loads of these lines, or of any
@@ -40,7 +42,7 @@ def wrong(pref=()):                             # the return address is not the 
     for _ in range(R.randrange(1, 6)):          # never executed
         l = R.randrange(NL); E("ld %s, %d(x30)" % (x(), (l // SETS) * 4096 % 2048 + (l % SETS) * 64) if R.random() < .3 else "ld %s, 0(x31)" % x())
         if R.random() < .3: E("sd %s, 8(x31)" % x())
-        if R.random() < .3: E("cbo.%s (x31)" % R.choice(["inval", "clean", "flush"]))
+        if R.random() < .3: E("cbo.%s (x31)" % R.choice(["inval", "clean", "flush", "zero"]))
     E("j %s" % t)
     out.append(f + ":"); addr(R.choice(pref) if pref and R.random() < .7 else R.randrange(NL), "x31"); E("la x30, pool"); slow(); E("and x28, x28, x0")
     E("la x1, %s" % t); E("add x1, x1, x28"); E("ret"); out.append(t + ":")
@@ -82,12 +84,13 @@ def op():
         l = R.randrange(NL)
         if l in lost: return
         cbo(R.choice(["clean", "flush"] if l in dirty else ["clean", "flush", "inval", "inval"]), l)
+    elif k < .66: cbo("zero", R.randrange(NL))
     elif k < .72 and stale: cbo(R.choice(["inval", "inval", "flush"]), R.choice(sorted(stale)))
     elif k < .82: dma()
     elif k < .90: wrong()
     elif k < .92: E(R.choice(["fence", "fence r, w", "fence.i", "sfence.vma"] ))
-    elif k < .93: E("cbo.%s (x5)" % R.choice(["inval", "clean", "flush"]))                # a device
-    elif k < .95: E("li x29, 3 << 30"); E("cbo.%s (x29)" % R.choice(["inval", "clean", "flush"]))     # fault
+    elif k < .93: E("cbo.%s (x5)" % R.choice(["inval", "clean", "flush", "zero"]))        # a device: cbo.zero faults
+    elif k < .95: E("li x29, 3 << 30"); E("cbo.%s (x29)" % R.choice(["inval", "clean", "flush", "zero"]))     # fault
     else: E("%s %s, %s, %s" % (R.choice(["add", "xor", "mul", "sub"]), x(), x(), x()))
 def settle():                                   # as at the beginning of the loop: no line stale or lost
     for l in sorted(lost):
@@ -107,7 +110,7 @@ E("fence"); E("li x17, 93"); E("ecall")
 body = "\n".join(out); tick = R.choice([20, 40, 100])
 print("""  .option norelax
   .option norvc
-  .option arch, +zicbom
+  .option arch, +zicbom, +zicboz
   .globl _start
   .text
 _start:
@@ -201,4 +204,4 @@ pool:
   .dword v
   .set v, v * 5 + 0x3039
   .endr
-""" % (0x50 if FL else 0x70, tick, "1 << 11" if S else "3 << 11", body, tick, PAGES * 512))
+""" % (0xd0 if FL else 0xf0, tick, "1 << 11" if S else "3 << 11", body, tick, PAGES * 512))

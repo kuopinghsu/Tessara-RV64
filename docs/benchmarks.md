@@ -158,13 +158,14 @@ cores: typical corner, a fixed 3 fF of wire for each connection, no placement.
 
 | | 1 issue | 2 issues | 4 issues | 2 issues, in order |
 |---|--:|--:|--:|--:|
-| Clock, MHz | 633 | 631 | 632 | 435 |
-| Area without the memories, kGE | 1,083 | 1,519 | 2,342 | 1,472 |
-| CoreMark, `-O2`, at this clock | 2,070 | 3,680 | 5,200 | 1,540 |
+| Clock, MHz | 642 | 642 | 638 | 431 |
+| Area without the memories, kGE | 1,101 | 1,538 | 2,365 | 1,486 |
+| CoreMark, `-O2`, at this clock | 2,110 | 3,750 | 5,250 | 1,520 |
 
-- The three widths reach the same clock. The slowest path is the same in all of them: the conversion of an integer to floating point.
+- The three widths reach nearly the same clock. With 1 and 2 issues the memory of the branch target buffer limits it: its data come 1.43 ns after the clock edge, and only
+  one gate follows. With 4 issues two other paths of the front end are 1 % longer.
 - The second issue brings 78 % more CoreMark for 40 % more area, and two more issues another 41 % for another 54 %.
-- The sizing of the gates is a random search. With four different starting points the clock of one core differs by 1.4 to 4 %.
+- The sizing of the gates is a random search. With four different starting points the clock of one core differs by up to 2 %, and with earlier versions of the RTL by up to 4 %.
 - `OOO=0` is for comparisons, not for a product: it keeps everything the out-of-order core needs, and finding the oldest instruction
   of all queues in one cycle has become its longest path.
 

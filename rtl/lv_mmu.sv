@@ -22,7 +22,8 @@
 //
 //   * Second-level TLB: 4 KiB pages, 512 entries, 4-way.  The entries are in an SRAM macro, the
 //     valid bits in flip-flops, and the ways are replaced in turn
-//   * Larger pages are only in the first-level TLBs
+//   * Pages of 64 KiB (Svnapot), larger ones and pages that are not cached (Svpbmt) are only in the
+//     first-level TLBs
 //   * Page table entries are read through the data cache (pt_*)
 //   * A/D bits are not updated by hardware (Svade): a clear bit raises a page fault
 //   * A flush during a walk makes its result void
@@ -36,6 +37,7 @@ module lv_mmu
     input  logic                flush,
     input  vmctx_t              ivm,
     dvm,
+    input  logic                pbmte,     // the entries may choose the memory type
     // instruction side
     input  logic                i_req,
     input  logic      [   26:0] i_vpn,
@@ -100,7 +102,7 @@ module lv_mmu
   assign stlb_req.wdata = {STLB_WAYS{swd}};
   always_ff @(posedge clk) if (st == S_L2W) srd <= stlb_rd;
   assign swm = STLB_WAYS'(1) << swp;
-  assign swe = (st == S_DONE) & r_fill & (r_ent.lvl == 2'd0) & ~stale & ~flush & ~l2h_q;
+  assign swe = (st == S_DONE) & r_fill & (r_ent.lvl == 2'd0) & ~r_ent.nap & ~r_ent.nc & ~stale & ~flush & ~l2h_q;
   logic l2h_q;
   always_comb begin
     swd.tag = vpn[26:SW];
@@ -148,7 +150,13 @@ module lv_mmu
   tlbe_t pe;
   assign {p_d, p_a, p_g, p_u, p_x, p_w, p_r, p_v} = pte[7:0];
   assign p_leaf = p_r | p_x;
-  assign p_bad = ~p_v | (~p_r & p_w) | (|pte[63:54]) | (~p_leaf & (p_a | p_d | p_u));
+  // Svpbmt: 1 is memory that is not cached, 2 a device; both are accessed in the same way, see lv_lsu.sv
+  logic p_n, p_nb;
+  logic [1:0] p_mt;
+  assign {p_n, p_mt} = pte[63:61];
+  assign p_nb = p_n & ((lvl != 2'd0) | (pte[13:10] != 4'b1000));  // only 64 KiB
+  assign p_bad = ~p_v | (~p_r & p_w) | (|pte[60:54]) | (~p_leaf & (p_a | p_d | p_u | p_n | (|p_mt))) |
+                 p_nb | ((|p_mt) & (~pbmte | (&p_mt)));
   assign p_misal = (lvl == 2'd2) ? (|pte[27:10]) : (lvl == 2'd1) ? (|pte[18:10]) : 1'b0;
   always_comb begin
     pe.ppn = pte[37:10];
@@ -159,6 +167,8 @@ module lv_mmu
     pe.d = p_d;
     pe.g = p_g;
     pe.lvl = lvl;
+    pe.nap = p_n;
+    pe.nc = |p_mt;
     pe.asid = cx.asid;
     pe.vpn = vpn;
   end

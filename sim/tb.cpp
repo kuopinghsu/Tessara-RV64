@@ -314,6 +314,7 @@ int main(int argc, char** argv) {
     dbg_q = t->dbg;
     if (t->st_v) {
       nst++; uint64_t a = t->st_pa; cpg[(a - BASE) >> 12] = true; for (int k = 0; k < 8; k++) if (t->st_mask >> k & 1) cm[a + k - BASE] = t->st_data >> (8 * k);
+      if (!t->st_mask) memset(cm + ((a & ~63ull) - BASE), 0, 64);     // cbo.zero
       if (e.tohost && a == (e.tohost & ~7ull)) { uint64_t v; memcpy(&v, cm + (e.tohost - BASE), 8);
         if (v) { exit_code = v >> 1; exit_why = "tohost"; } } }
     if (t->wfi_idle) { wfi++; lastc = cyc; }
