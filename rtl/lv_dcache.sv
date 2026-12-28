@@ -20,7 +20,7 @@
 //   * non-blocking: NMSHR outstanding line fills, critical beat first; loads can take their data
 //     straight from a filling MSHR
 //   * WB_N x 16-byte coalescing write buffer; loads see it as an overlay; can be reduced to one
-//     register (SB_ON)
+//     register (SB_ON); beside a port for store addresses it collects stores for longer (WALL)
 //   * a line that a store has waited for stays until this store is written (wown): lines that have
 //     to share a way, see below, would otherwise replace each other for ever before any store gets
 //     through
@@ -231,14 +231,22 @@ module lv_dcache
   logic whold, ms_full;
   logic pick_now;  // a victim is being chosen in this cycle
   assign pick_now = (fst == FE_PICK) | (fst == FE_CSCAN);
-  // the fill level is a scheduling hint: one cycle old is good enough
+  // While only a few entries are in use, the one that was used last waits for more stores.  Beside a port for store
+  // addresses (NSP) loads leave more slots free, and the buffer would write too early: fewer stores would meet in an
+  // entry, and more would have to wait for one that is just being written.  There all entries wait that still have
+  // bytes to collect, and for longer.
+  localparam bit          WALL = NSP != 0;
+  localparam int unsigned WLOW = !WALL ? 4 : (WB_N < 8) ? (WB_N + 1) / 2 : 5;
+  // the fill level and the full entries are scheduling hints: one cycle old is good enough
   logic wlow, whigh;
+  logic [WB_N-1:0] wful;
+  always_ff @(posedge clk) for (int e = 0; e < WB_N; e++) wful[e] <= &wmsk[e];
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
       wlow  <= 1'b1;
       whigh <= 1'b0;
     end else begin
-      wlow  <= (wcnt < WC_W'(4));
+      wlow  <= (wcnt < WC_W'(WLOW));
       whigh <= (wcnt >= WC_W'(6));
     end
   assign whold = SB_ON & ~wb_drain & (widle != 4'd15) & wlow;
@@ -249,7 +257,7 @@ module lv_dcache
     for (int e = 0; e < WB_N; e++) begin
       wv[e]    = wst[e] != W_IDLE;
       wcnt     = wcnt + WC_W'(wv[e]);
-      wcanw[e] = (wst[e] == W_HIT) & ~pick_now & ~(whold && wlast == WB_W'(e) && !wurg[e]);
+      wcanw[e] = (wst[e] == W_HIT) & ~pick_now & ~(whold && (WALL ? !wful[e] : wlast == WB_W'(e)) && !wurg[e]);
       wcanp[e] = (wst[e] == W_VALID) & ~(whold && wlast == WB_W'(e) && !wurg[e]);
     end
     // without waiting for more bytes, and first

@@ -120,6 +120,11 @@ store are read from the registers separately, one store per cycle, so more than 
 on this port, while without it that takes a slot from the loads. Only one exception is reported per cycle: if a store and a load on port 0 have
 one at the same time, the store reports it and the load is replayed.
 
+Beside this port the store buffer writes later. It can write to the D-cache in every cycle in which no load starts, and with the port there are more
+of them. If it used them all, few stores would meet in an entry, and a store would often have to wait for an entry that is just being written. So
+an entry that still has free bytes waits for more stores while fewer than five of the eight entries are in use, but only until no store has come for
+15 cycles. Without the port only the entry that was used last waits.
+
 **Memories have a whole cycle.** Every SRAM output goes directly into a register, so nothing else
 is in the path of a memory access: the address is chosen in one stage, the access fills the next, and
 the stage after that works with registers. The macros keep their data for one cycle only. A stage that
