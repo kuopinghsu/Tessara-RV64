@@ -1,7 +1,32 @@
 // ============================================================================
-// Bus interface: merges instruction fills, data fills, write-backs and
-// uncached accesses onto one AXI4 master (128-bit data).
-//   ID[3:2]: 00 data cache, 01 instruction cache, 10 uncached
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_biu : bus interface, the AXI4 master of the core (128-bit data)
+//
+// Merges instruction fills, data fills, write-backs and uncached accesses onto one port.
+//   ID[3:2]: 00 data cache, 01 instruction cache, 10 uncached;  ID[1:0]: given by the source
+//
+//   * Reads: the next request waits in a register; uncached accesses go first, then the D-cache,
+//     then the I-cache.  A line is a wrapping burst of 4 beats that starts with the one that is
+//     needed first
+//   * Writes: a line is an incrementing burst of 4 beats from the evict buffers of the D-cache.  An
+//     uncached write waits until no line is being written
+//   * Uncached accesses are single beats, naturally aligned, up to 8 bytes
+//   * Answers are always accepted and go through a register; SLVERR and DECERR become r_err or
+//     uc_err
 // ============================================================================
 module lv_biu
   import lv_pkg::*;

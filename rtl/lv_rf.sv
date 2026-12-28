@@ -1,14 +1,40 @@
 // ============================================================================
-// Physical register file, flip-flop based, no internal bypass
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
 //
-// Wires decide the size of this block.  It is an array of tiles of 16 registers by 16 bits; the select and
-// data lines come inverted and every tile drives its own loads, so that no buffer serves cells that stand far
-// apart.  Reads and writes are one-hot AND-OR structures.  syn/pnr/array.tcl places the flip-flops as an array.
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
 //
-// Simulating these gates takes several times as long as the rest of the core.  Simulation therefore uses a plain
-// array with the same behaviour; +define+LV_RF_TILES simulates the tiles and compares them with that array.
+//     http://www.apache.org/licenses/LICENSE-2.0
 //
-// LV_RF_LUTRAM=1, for an FPGA: LUT RAM in place of the flip-flops, with the same behaviour.
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_rf.sv : physical register files, without a bypass inside
+//
+//   lv_rf       N registers of 64 bits with NR read and NW write ports; with Z = 1 register 0 is
+//               always zero.  lv_core has one for integers and one for floating-point numbers
+//   lv_rf_tile  16 registers by 16 bits, made of flip-flops
+//   lv_rf_ram   the same function as lv_rf made of LUT RAM, for an FPGA (`LV_RF_LUTRAM = 1): a bank
+//               for every pair of a write and a read port, and a table with the bank of the newest
+//               value
+//   lv_lutram   one bank of it
+//
+// A value that is written in a cycle can be read in the next one; the bypass of lv_core (lv_byp)
+// delivers it until then.
+//
+// Wires decide the size of this block.  It is an array of tiles of 16 registers by 16 bits; the
+// select and data lines come inverted and every tile drives its own loads, so that no buffer serves
+// cells that stand far apart.  Reads and writes are one-hot AND-OR structures.  syn/pnr/array.tcl
+// places the flip-flops as an array.
+//
+// Simulating these gates takes several times as long as the rest of the core.  Simulation therefore
+// uses a plain array with the same behaviour; +define+LV_RF_TILES simulates the tiles and compares
+// them with that array.
 // ============================================================================
 `ifndef LV_RF_LUTRAM
 `define LV_RF_LUTRAM 0

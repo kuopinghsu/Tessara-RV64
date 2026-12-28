@@ -1,5 +1,27 @@
 // ============================================================================
-// RV64C, Zcb and Zcmop -> 32-bit instruction expander (combinational)
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_rvc : expander for compressed instructions (combinational)
+//
+// Turns an instruction of 16 bits (C with the loads and stores of D, Zcb, Zcmop) into the
+// instruction of 32 bits that does the same, so that lv_decode only has to know one format.  For a
+// reserved encoding ill is set, and x has no meaning.
+//
+// Stage D has one expander for each instruction of a group (see lv_frontend).  sim/decode compares
+// it with Spike for every encoding.
 // ============================================================================
 module lv_rvc (
     input  logic [15:0] c,

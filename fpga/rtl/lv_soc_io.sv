@@ -1,8 +1,28 @@
 // ============================================================================
-// Devices of the FPGA system: CLINT, PLIC, UART, test finisher, information registers (addresses: lv_soc_pkg)
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
 //
-// One access at a time.  The core makes only single, naturally aligned accesses here, up to 8 bytes; the data are where the
-// address puts them on the bus.  An address without a device gives an error, which the core reports as an access fault.
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_soc_io : devices of the FPGA system: CLINT, PLIC (lv_plic), UART (lv_uart), test finisher and
+// information registers (addresses: lv_soc_pkg)
+//
+// One access at a time.  The core makes only single, naturally aligned accesses here, up to 8
+// bytes; the data are where the address puts them on the bus.  An address without a device gives an
+// error, which the core reports as an access fault.
+//
+// The time of the CLINT counts with 10 MHz, derived from the clock (MHZ), and goes on while the
+// core is in reset.
 // ============================================================================
 module lv_soc_io
   import lv_soc_pkg::*;

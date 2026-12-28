@@ -1,11 +1,25 @@
 // ============================================================================
-// Behavioural models of the SRAM macros connected to the sram_* ports.
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
 //
-// They promise no more than the contract in lv_pkg: contents are random after
-// power-up, and read data are there for one cycle only; from then on the output is
-// inverted in every cycle.  A core that relied on friendlier behaviour would fail the
-// lockstep comparison.  A read that collides with a write of the same word is
-// reported as an error.
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// sram_model.sv : behavioural models of the SRAM macros connected to the sram_* ports of lv_core
+//
+// They promise no more than the contract in lv_pkg: contents are random after power-up, and read
+// data are there for one cycle only; from then on the output is inverted in every cycle.  A core
+// that relied on friendlier behaviour would fail the lockstep comparison.  A read that collides
+// with a write of the same word is reported as an error.
 // ============================================================================
 
 // +define+LV_SRAM_INIT=1'b0: the same start for every build, to compare cycle counts

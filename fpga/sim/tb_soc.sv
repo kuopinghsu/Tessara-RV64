@@ -1,12 +1,33 @@
 // ============================================================================
-// Test of lv_soc without a board: the boot program runs, a debugger halts the core over JTAG, reads registers and memory, sets
-// breakpoints, steps through a program and resets the system, and a program is loaded and started, over the UART and with
-// lv_soc_load.  Runs in the simulator of Vivado (make sim).
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
 //
-// The DDR4 with its controller is a simple AXI memory that answers after LAT cycles and stops now and then.
-// +prog=file: bytes of the program for DDR4 as hexadecimal numbers, +bytes=n of them
-// +part=n: 1 debugger, 2 UART, 3 and 4 resets, 5 loader, 6 breakpoints and single steps with sim/debug.S; they do not depend
-// on each other and can run at the same time
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// tb_soc : test of lv_soc without a board
+//
+// The boot program runs, a debugger halts the core over JTAG, reads registers and memory, sets
+// breakpoints, steps through a program and resets the system, and a program is loaded and started,
+// over the UART and with lv_soc_load.  Runs in the simulator of Vivado (make sim).
+//
+// The DDR4 with its controller is a simple AXI memory that answers after LAT cycles and stops now
+// and then.
+//
+//   +prog=file, +bytes=n   program for DDR4: a file with the bytes as hexadecimal numbers, and how
+//                          many
+//   +part=n                1 debugger, 2 UART, 3 and 4 resets, 5 loader, 6 breakpoints and single
+//                          steps with sim/debug.S; they do not depend on each other and can run at
+//                          the same time
 // ============================================================================
 `timescale 1ns / 1ps
 module tb_soc;

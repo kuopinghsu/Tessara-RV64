@@ -1,7 +1,24 @@
 // ============================================================================
-// Simulation wrapper: connects behavioural SRAM models to the sram_* ports of
-// the core, flattens the trace port for the C++ side and holds the protocol
-// assertions that are only meaningful in simulation.
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// tb_top : simulation wrapper around lv_core
+//
+// Connects behavioural SRAM models (sram_model.sv) to the sram_* ports of the core, flattens the
+// trace port for the C++ side (tb.cpp, cosim.cpp) and holds the protocol assertions that are only
+// meaningful in simulation.
 // ============================================================================
 module tb_top import lv_pkg::*; (
   input  logic          clk, rst_n,

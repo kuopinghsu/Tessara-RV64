@@ -1,20 +1,39 @@
 // ============================================================================
-// Debugging over JTAG: test access port, debug transport and debug module
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_dbg : debugging over JTAG: test access port, debug transport and debug module
 // (RISC-V External Debug Support 1.0, one hart)
 //
-// JTAG is sampled with the core clock, so the chip has a single clock.  TDO changes up to four core clocks after the falling
-// edge of TCK: the low phase of TCK has to be longer than that by the delay of pads, cable and probe, for example with a TCK
-// of a twentieth of the core clock.  The high phase needs four core clocks as well.
-// The system may stop the clock only while clk_req is low.  An edge of TCK raises it without the clock.
-// The reset rst_n belongs to this module alone.  It must stay inactive while ndmreset resets the core and the system.
+// lv_top has it next to the core; dbg_req_t and dbg_rsp_t in lv_pkg are the signals between them.
 //
-// Registers of the hart are read and written by short programs of ordinary instructions, which the front end of the
-// halted core fetches from here (dbg_req_t.prog) instead of the cache:
+// JTAG is sampled with the core clock, so the chip has a single clock.  TDO changes up to four core
+// clocks after the falling edge of TCK: the low phase of TCK has to be longer than that by the
+// delay of pads, cable and probe, for example with a TCK of a twentieth of the core clock.  The
+// high phase needs four core clocks as well.  The system may stop the clock only while clk_req is
+// low.  An edge of TCK raises it without the clock.  The reset rst_n belongs to this module alone.
+// It must stay inactive while ndmreset resets the core and the system.
+//
+// Registers of the hart are read and written by short programs of ordinary instructions, which the
+// front end of the halted core fetches from here (dbg_req_t.prog) instead of the cache:
 //     slot  0- 3   access to the register; x8 is saved in the CSR DTMP and restored in slot 3
 //           4- 7   ebreak, or nop if the program buffer follows
 //           8-11   program buffer
 //          12-15   ebreak (added by the front end)
-// The CSR DDATA is the data register of the debug module.  Memory is accessed with the program buffer.
+// The CSR DDATA is the data register of the debug module.  Memory is accessed with the program
+// buffer.
 // ============================================================================
 module lv_dbg
   import lv_pkg::*;

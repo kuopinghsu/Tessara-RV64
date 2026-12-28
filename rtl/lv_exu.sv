@@ -1,5 +1,28 @@
 // ============================================================================
-// Integer execution units: ALU, branch unit, multiplier, divider
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_exu.sv : integer execution units
+//
+//   lv_alu  one cycle: RV64I, Zba, Zbb, Zbs and Zicond, except multiplication, division and bit
+//           count.  Every integer queue has one
+//   lv_bru  branch unit: outcome of conditional branches and target of JALR, compared with the
+//           prediction; queues 0 to NBR-1 have one
+//   lv_mul  pipelined multiplier, 64 x 64 bits, 3 cycles; also counts bits (cpop)
+//   lv_div  divider, radix-4, one division at a time; the time depends on the operands, because
+//           leading zeros are skipped.  Keeps its result until it is taken
 // ============================================================================
 // The control signals come decoded from a register (alu_dec), so the operands meet no decoder.
 module lv_alu

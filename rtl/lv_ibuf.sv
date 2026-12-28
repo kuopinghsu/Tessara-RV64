@@ -1,12 +1,36 @@
 // ============================================================================
-// Instruction buffer: a circular queue of halfwords plus one record per fetch.
-// Up to 8*FSB halfwords are pushed and up to DW instructions (of 1 or 2 halfwords) are popped
-// per cycle, across fetches and across predicted-taken branches.
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
 //
-// The pop decides how far the read position moves and the next pop starts there, so this loop has no
-// arithmetic: the 2*DW halfwords in view are marked by one-hot registers (win, rot) that only rotate, every
-// halfword brings its valid bit and what the cut into instructions needs, and its address comes from
-// the record of its fetch.  The number of halfwords (cnt) learns of a pop one cycle later (uq).
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_ibuf : instruction buffer between fetch (F2) and decode (D)
+//
+// A circular queue of halfwords plus one record per fetch, which has the address and the branch
+// prediction that all instructions of the fetch share.  Up to 8*FSB halfwords are pushed and up to
+// DW instructions (of 1 or 2 halfwords) are popped per cycle, across fetches and across
+// predicted-taken branches.
+//
+// The pop decides how far the read position moves and the next pop starts there, so this loop has
+// no arithmetic: the 2*DW halfwords in view are marked by one-hot registers (win, rot) that only
+// rotate, every halfword brings its valid bit and what the cut into instructions needs, and its
+// address comes from the record of its fetch.  The number of halfwords (cnt) learns of a pop one
+// cycle later (uq).
+//
+// A predicted branch that ends in the middle of an instruction is reported as bogus; lv_core then
+// fetches again without a prediction.  A fetch with a fault is pushed as one halfword that carries
+// the cause; if only the memory protection forbids it, which is known late, all its halfwords do
+// (push_deny).
 // ============================================================================
 module lv_ibuf
   import lv_pkg::*;

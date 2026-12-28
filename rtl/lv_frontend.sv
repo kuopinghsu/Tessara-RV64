@@ -1,12 +1,40 @@
 // ============================================================================
-// Instruction fetch and decode
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_frontend : instruction fetch and decode, stages F0 to D
+//
 //   F0  next-PC selection, table/array addresses
 //   F1  SRAM access, ITLB; the next-block table gives the address of the next fetch
 //   F2  the SRAM outputs are in registers: tag check, way select, push into the instruction buffer;
 //       branch prediction, which corrects the choice of the next-block table
 //   D   extract DW instructions from the buffer, expand RVC, decode
-// F1 always holds the address of the next block.  The SRAMs keep their read data for one cycle only: as long as the
-// block cannot go on to F2, its address is issued again, so that in every cycle the data are there to be taken.
+//
+// Units inside: branch prediction (lv_bpu), I-cache (lv_icache), first-level TLB (lv_tlb), memory
+// protection (lv_pmp), instruction buffer (lv_ibuf) and, for each instruction of a group, an
+// expander (lv_rvc) and a decoder (lv_decode).
+//
+// F1 always holds the address of the next block.  The SRAMs keep their read data for one cycle
+// only: as long as the block cannot go on to F2, its address is issued again, so that in every
+// cycle the data are there to be taken.
+//
+// Redirects come from the back end (be_rd) and, with lower priority, from the check of direct jumps
+// before renaming (dc_rd).  A page fault, access fault or bus error goes through the buffer with
+// the instruction and only becomes an exception when that reaches the commit.  A pending interrupt
+// takes the place of the next instruction in the same way.  In debug mode every fetch gets the
+// program of the debug module instead of the cache.
 // ============================================================================
 module lv_frontend
   import lv_pkg::*;

@@ -1,9 +1,41 @@
 // ============================================================================
-// lv_pkg : global parameters and types of the Tessara-RV64 core
-//          RV64GC (+Zba/Zbb/Zbs/Zicond), M/S/U, Sv39, out-of-order
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
 //
-// The width of the core is one parameter, `LV_ISSUE: 1, 2 or 4 instructions per cycle.  Everything else
-// follows from it, and most sizes can be set on their own as well, e.g. +define+LV_ISSUE=2 +define+LV_ROB_N=32
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_pkg : parameters, types and shared functions of the Tessara-RV64 core
+//
+// The core executes RV64GC with Zba, Zbb, Zbs, Zicond, Zcb, Zimop, Zcmop, Zawrs, Zicbom, Sstc and
+// Svinval.  It has M, S and U mode and virtual memory with Sv39, and it works out of order.
+//
+// The width of the core is one parameter, `LV_ISSUE: 1, 2 or 4 instructions are decoded, renamed,
+// dispatched and committed per cycle.  Everything else follows from it through by_w(), and most
+// sizes can be set on their own as well, e.g. +define+LV_ISSUE=2 +define+LV_ROB_N=32.
+// docs/interfaces.md lists all options; lv_core stops the build for most values that are not
+// allowed.
+//
+// Contents, roughly in this order
+//   sizes        latencies of the FPU, issue width, addresses, instruction window, front end,
+//                caches, TLBs, memory protection, cacheable and device addresses
+//   tags         age of instructions, program counters, pipeline kill
+//   operations   functional units and their operations, floating-point classes, exceptions
+//   prediction   records and hash functions of the branch predictor
+//   debugging    signals between the core and lv_dbg
+//   memories     contract for the SRAM macros, and the types of the ports sram_* of lv_core
+//   micro-ops    decoded and renamed instructions, wakeup and result buses, control signals of the
+//                ALU, entries of the issue queues, exception reports
+//   others       address translation, entries of the memory protection, AXI4, commit trace
 // ============================================================================
 // Floating-point latencies (cycles, 2 to 8), one per operation class and format.
 // Override on the command line, e.g. +define+LV_FP_LAT_FMA_D=6

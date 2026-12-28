@@ -1,9 +1,25 @@
 // ============================================================================
-// Simulation models of the OpenRAM macros in lv_top, with the pins OpenRAM gives them.
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
 //
-// Like the macros they take the inputs with the rising clock edge and work after the falling one.  With the next
-// rising edge the read data are lost: from then on dout is the inverse of what was read, until the next read.
-// Contents are random after power-up; reading and writing one word in the same cycle is an error.
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lvram_model.sv : simulation models of the OpenRAM macros in lv_top, with the same pins
+//
+// Like the macros they take the inputs with the rising clock edge and work after the falling one.
+// With the next rising edge the read data are lost: from then on dout is the inverse of what was
+// read, until the next read.  Contents are random after power-up; reading and writing one word in
+// the same cycle is an error.
 // ============================================================================
 
 // W: bits, D: words, G: bits per write mask

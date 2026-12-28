@@ -1,8 +1,33 @@
 // ============================================================================
-// L1 instruction cache: 32 KiB, 8-way, 64-byte lines, VIPT.  A fetch reads FSB blocks of 16 bytes
-// from one line; with two of them the data arrays have two banks, for the even and the odd blocks.
-// Two fill buffers: one for the demand miss (critical beat first, streamed to
-// the fetch pipe while it fills), the other for the next-line prefetch.
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_icache : L1 instruction cache, 32 KiB, 8 ways, 64-byte lines, VIPT
+//
+// A fetch reads FSB blocks of 16 bytes from one line; with two of them the data arrays have two
+// banks, for the even and the odd blocks.  The arrays are addressed in F0 and read in F1; F2
+// compares the tags with the physical address and selects the way.
+//
+// Two fill buffers: one for the demand miss (critical beat first, streamed to the fetch pipe while
+// it fills), the other for the next-line prefetch.  A complete line is used from its buffer until
+// no fetch needs the arrays, or until a miss needs the buffer; then it is written to the way that
+// the tree-PLRU chooses.  The number of ways, 4 KiB each, is an option (`LV_IC_WAYS).
+//
+// FENCE.I (inval) invalidates all lines.  A line with a bus error is given up after the fault, so
+// that the next try asks the bus again.  The answer of the memory protection comes one cycle after
+// the start of a miss, and f2_deny withdraws the request before it is on the bus.
 // ============================================================================
 module lv_icache
   import lv_pkg::*;

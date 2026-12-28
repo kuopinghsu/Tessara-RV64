@@ -1,23 +1,46 @@
 // ============================================================================
-// L1 data cache with post-commit write buffer
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_dcache : L1 data cache with post-commit write buffer
+//
 //   * 16 KiB, 4-way, 64-byte lines, VIPT, write-back, write-allocate
-//   * non-blocking: NMSHR outstanding line fills, critical beat first; loads
-//     can take their data straight from a filling MSHR
-//   * WB_N x 16-byte coalescing write buffer; loads see it as an overlay; can be reduced to one register (SB_ON)
-//   * a line that a store has waited for stays until this store is written (wown): lines that have to share a way, see
-//     below, would otherwise replace each other for ever before any store gets through
+//   * non-blocking: NMSHR outstanding line fills, critical beat first; loads can take their data
+//     straight from a filling MSHR
+//   * WB_N x 16-byte coalescing write buffer; loads see it as an overlay; can be reduced to one
+//     register (SB_ON)
+//   * a line that a store has waited for stays until this store is written (wown): lines that have
+//     to share a way, see below, would otherwise replace each other for ever before any store gets
+//     through
 //   * two evict buffers
 //   * stream prefetcher: PS_N ascending streams, up to PS_DEG lines ahead
-//   * NLP load ports, each with its own copy of the tag and data arrays;
-//     every write goes to all copies
-// The array pipeline never stalls.  Array accesses are scheduled at the issue
-// stage: every slot in which no port loads can carry one fill/evict beat, or one
-// write-buffer or prefetch probe (tags) together with one write-buffer write
-// (data).  Evictions and probes read copy 0 and use the lookup of port 0.
+//   * NLP load ports, each with its own copy of the tag and data arrays; every write goes to all
+//     copies
+//   * operations on one line (Zicbom): write back, invalidate; write back all dirty lines (for
+//     FENCE.I)
+//
+// The array pipeline never stalls.  Array accesses are scheduled at the issue stage: every slot in
+// which no port loads can carry one fill/evict beat, or one write-buffer or prefetch probe (tags)
+// together with one write-buffer write (data).  Evictions and probes read copy 0 and use the lookup
+// of port 0.
 //   IS grant -> i0 (RR) -> i1 (M1: arrays addressed) -> i2 (M2: SRAM access) -> i3 (M3)
-// The SRAM outputs go straight into registers, so tags and data can be used in M3.  To have the data of the
-// right way at once, the lowest PTG_W bits of all tags are kept in flip-flops and compared in M2: at most one way
-// of a set matches, because a line replaces the one with the same bits.  M3 compares the rest.
+//
+// The SRAM outputs go straight into registers, so tags and data can be used in M3.  To have the
+// data of the right way at once, the lowest PTG_W bits of all tags are kept in flip-flops and
+// compared in M2: at most one way of a set matches, because a line replaces the one with the same
+// bits.  M3 compares the rest.
 // ============================================================================
 module lv_dcache
   import lv_pkg::*;

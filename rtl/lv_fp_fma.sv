@@ -1,12 +1,34 @@
 // ============================================================================
-// Fused multiply-add for one format, fully pipelined, LAT = 2..8 cycles.
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_fp_fma.sv : fused multiply-add for one format, fully pipelined, LAT = 2..8 cycles
+//
 //   stage 1  unpack, Booth array (carry-save product), exponent difference
 //   stage 2  addend alignment
 //   stage 3  addition of product and addend (sum and negated sum in parallel)
 //   stage 4  leading-zero count, normalisation shift
 //   stage 5  final normalisation, rounding
-// Pipeline registers are placed on the cuts selected by LAT; latencies above
-// five append plain delay stages.
+//
+// Pipeline registers are placed on the cuts selected by LAT; latencies above five append plain
+// delay stages.
+//
+//   lv_fp_fma  the unit; FMT is 1 for double and 0 for single precision.  Its seven operations are
+//              the four fused ones, multiplication (a * b + 0) and addition or subtraction (a * 1 +
+//              b)
+//   lv_fp_reg  a pipeline register, or a wire if the cut is not selected; lv_fp_conv uses it too
 // ============================================================================
 module lv_fp_reg #(
     parameter int unsigned W = 1,

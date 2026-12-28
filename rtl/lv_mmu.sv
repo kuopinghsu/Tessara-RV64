@@ -1,7 +1,31 @@
 // ============================================================================
-// Shared second-level TLB (4 KiB pages, 512 entries, 4-way) and Sv39 page
-// table walker.  Page table entries are read through the data cache.  A/D bits
-// are not updated by hardware (Svade): a clear bit raises a page fault.
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_mmu : second-level TLB and page table walker (Sv39), shared by fetch and load/store unit
+//
+// Serves one miss of the first-level TLBs at a time, the data side first.  It looks into the
+// second-level TLB and then, if necessary, walks through up to three levels of the page table.  The
+// result is an entry for the TLB that asked, or a page fault or access fault.
+//
+//   * Second-level TLB: 4 KiB pages, 512 entries, 4-way.  The entries are in an SRAM macro, the
+//     valid bits in flip-flops, and the ways are replaced in turn
+//   * Larger pages are only in the first-level TLBs
+//   * Page table entries are read through the data cache (pt_*)
+//   * A/D bits are not updated by hardware (Svade): a clear bit raises a page fault
+//   * A flush during a walk makes its result void
 // ============================================================================
 module lv_mmu
   import lv_pkg::*;

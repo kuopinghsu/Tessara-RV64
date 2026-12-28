@@ -283,3 +283,15 @@ Third-party sources are not part of this directory tree. They are expected in `b
 | `fpga/` | system for an XCKU5P board: RTL, DDR4 controller, boot program, test, its own Makefile; see [docs/fpga.md](docs/fpga.md) |
 
 The devices in the testbench (UART, PLIC, CLINT, a DMA device that copies lines, memory with its DDR5 controller) are C++ models. They are not RTL.
+
+## License
+
+Copyright 2026 Kuoping Hsu. Tessara-RV64 is licensed under the [Apache License, Version 2.0](LICENSE); every Verilog file has the notice in its
+header. Two files come from other projects and keep their own license, which is in the file:
+
+| File | From | License |
+|------|------|---------|
+| `sw/archtest/rvmodel_macros.h` | riscv-arch-test | BSD-3-Clause |
+| `sw/freertos/samples/perf.c` | Cadence Design Systems | MIT |
+
+What `make` needs from [other projects](#running-it) in `build/dl` is not part of this repository and has licenses of its own.

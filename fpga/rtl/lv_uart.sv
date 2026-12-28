@@ -1,9 +1,26 @@
 // ============================================================================
-// UART with the registers of a 16550A, FIFOs of 16 bytes, always 8 data bits, no parity, 1 stop bit
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
 //
-// The baud rate generator starts from BASE Hz, as if the chip had a crystal of this frequency: 1.8432 MHz, the classic value,
-// gives 115200 baud with the divisor 1.  That is also the divisor after a reset, so programs that never set one work as well.
-// The received data interrupt comes with the first byte, whatever trigger level is set.
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_uart : UART of the FPGA system, with the registers of a 16550A
+//
+// FIFOs of 16 bytes; always 8 data bits, no parity, 1 stop bit.  The baud rate generator starts
+// from BASE Hz, as if the chip had a crystal of this frequency: 1.8432 MHz, the classic value,
+// gives 115200 baud with the divisor 1.  That is also the divisor after a reset, so programs that
+// never set one work as well.  The received data interrupt comes with the first byte, whatever
+// trigger level is set.
 // ============================================================================
 module lv_uart #(
     parameter int unsigned HZ   = 100_000_000,  // clk

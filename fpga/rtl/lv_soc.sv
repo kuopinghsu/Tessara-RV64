@@ -1,8 +1,34 @@
 // ============================================================================
-// lv_soc : the core with boot memory, devices and an AXI port for the main memory, all with one clock
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
 //
-// The number of instructions per cycle is that of the core, `LV_ISSUE.  Nothing here depends on an FPGA or a board: clocks, pads
-// and the DDR4 controller are in the top level of the board (fpga/xcku5p).
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_soc : the core with boot memory, devices and an AXI port for the main memory; one clock
+//
+//   lv_top       the core with its memories and the debug module
+//   lv_soc_bus   connects it with the main memory, the boot memory and the devices
+//   lv_soc_boot  boot memory
+//   lv_soc_io    interrupt controllers, UART, test finisher, information registers
+//   lv_soc_load  loads and starts programs from outside
+//
+// The core is reset by the debugger, by the program (test finisher) or by lv_soc_load.  The reset
+// begins at once; the devices follow when the bus is idle, and 16 cycles later the core starts
+// again.
+//
+// The number of instructions per cycle is that of the core, `LV_ISSUE.  Nothing here depends on an
+// FPGA or a board: clocks, pads and the DDR4 controller are in the top level of the board
+// (fpga/xcku5p).
 // ============================================================================
 module lv_soc
   import lv_soc_pkg::*;

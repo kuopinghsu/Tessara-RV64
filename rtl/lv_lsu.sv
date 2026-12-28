@@ -1,18 +1,43 @@
 // ============================================================================
-// Load/store unit
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_lsu : load/store unit with load queue, store queue, data TLB and D-cache
+//
 //   RR   base register read (outside) / internal operations wait one stage
 //   M1   address generation, cache arrays addressed, consumers woken
 //   M2   DTLB, SRAM access, store-queue search on untranslated bits
 //   M3   tag check, store-queue data merge, alignment -> result
 //   M4   write-back, miss allocation, queue state, ordering check
 //
-// There are two pipelines.  Port 0 takes every kind of operation, port 1 only loads
-// from the issue queue.  A load of port 1 that ends with an exception, or that loses
-// the miss allocation to port 0, is simply replayed on port 0.
+// There are two pipelines.  Port 0 takes every kind of operation, port 1 only loads from the issue
+// queue.  A load of port 1 that ends with an exception, or that loses the miss allocation to port
+// 0, is simply replayed on port 0.  With one load port (NLP = 1) there is only port 0.
 //
-// Loads execute speculatively ahead of older stores.  A store that finds a
-// younger load that already consumed stale data marks it for replay, and a
-// one-bit predictor makes that load wait for older store addresses next time.
+// Loads execute speculatively ahead of older stores.  A store that finds a younger load that
+// already consumed stale data marks it for replay, and a one-bit predictor makes that load wait for
+// older store addresses next time.
+//
+// A load that cannot finish in the pipeline waits in the load queue, for a translation, a cache
+// line, a free miss entry, or the address or the data of an older store, and is started again from
+// there.  The address and the data of a store come independently of each other; the store leaves
+// the store queue after the commit, for the write buffer of the D-cache.
+//
+// Atomics, accesses to devices, fences and cache-block operations wait until they are the oldest
+// instruction.  Page table entries for lv_mmu are read through port 0.  An arbiter gives the slots
+// of port 0 to these internal operations or to the issue queue.
 // ============================================================================
 module lv_lsu
   import lv_pkg::*;

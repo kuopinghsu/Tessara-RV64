@@ -1,9 +1,29 @@
 // ============================================================================
-// Physical memory protection: checks one access against all entries.
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
 //
-// The regions have a granularity of 4 KiB, so only the page number is compared: aligned accesses, fetch blocks and the
-// prefetched lines behind them never cross a page.  All entries are compared in parallel; a tree then finds the first
-// one that matches, whose permission decides.  Without a match only machine mode has access.
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_pmp : physical memory protection, checks one access against all entries (combinational)
+//
+// There is one instance for instruction fetches (lv_frontend, stage F2) and one for each memory
+// pipeline (lv_lsu, stage M3).  lv_csr delivers the PMP_N entries already decoded.
+//
+// The regions have a granularity of 4 KiB, so only the page number is compared: aligned accesses,
+// fetch blocks and the prefetched lines behind them never cross a page.  All entries are compared
+// in parallel, as a range (TOR) or as an aligned region (NAPOT); a tree then finds the first one
+// that matches, whose permission decides.  For machine mode only locked entries count.  Without a
+// match only machine mode has access.
 // ============================================================================
 module lv_pmp
   import lv_pkg::*;

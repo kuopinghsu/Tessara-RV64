@@ -1,7 +1,23 @@
 // ============================================================================
-// Simulation wrapper for lv_top, in place of tb_top.sv (make TOP=1): the core with the OpenRAM macros, modelled
-// in lvram_model.sv.  lv_top leaves the trace of the core open, so it is taken from inside.  The assertions about
-// the core are in tb_top.sv only.
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// tb_top : simulation wrapper around lv_top, in place of tb_top.sv (make TOP=1)
+//
+// The core with the OpenRAM macros, modelled in lvram_model.sv.  lv_top leaves the trace of the
+// core open, so it is taken from inside.  The assertions about the core are in tb_top.sv only.
 // ============================================================================
 module tb_top import lv_pkg::*; (
   input  logic          clk, rst_n,

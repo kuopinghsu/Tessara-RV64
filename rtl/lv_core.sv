@@ -1,7 +1,48 @@
 // ============================================================================
-// lv_core : RV64GC out-of-order core with one AXI4 master, 1, 2 or 4 instructions per cycle (`LV_ISSUE, see lv_pkg)
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
 //
-//  F0 F1 F2 | D | RN | DS | IS | RR | EX ...      (see docs/architecture.md)
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_core : out-of-order RV64GC core with one AXI4 master, `LV_ISSUE instructions per cycle
+//
+//   F0 F1 F2 | D | RN | DS | IS | RR | EX ...      (see docs/architecture.md)
+//
+// This module connects the units and holds what lies between them.  Its sections:
+//
+//   frontend            lv_frontend: fetch, branch prediction, decode
+//   RN                  check of the predicted direct jumps, renaming (lv_rename)
+//   DS                  entries in the reorder buffer, load and store queue and issue queues, state
+//                       of the source registers
+//   issue queues        lv_iq: one for each ALU, one for memory, one for the FPU; order of the
+//                       instructions for in-order issue (`LV_OOO = 0)
+//   RR                  register files (lv_rf) and bypass (lv_byp)
+//   EX                  ALUs and branch units; CSR and system instructions, which wait until they
+//                       are the oldest; multiplier and divider (lv_exu.sv)
+//   FP pipe             operands and results of the unit behind lv_fpu_if
+//   long-latency port   the integer write port that multiplier, FPU, CSR reads and divider share
+//   write-back          write ports of the register files
+//   LSU                 lv_lsu with the D-cache, lv_mmu, lv_biu
+//   ROB and CSRs        lv_rob, lv_csr
+//   trace               commit trace and event pulses, for simulation
+//
+// Up to 7 instructions start per cycle with `LV_ISSUE = 4: 4 integer, 2 memory and 1 FP; 5 with 2
+// and 3 with 1.  Loads wake their consumers before the hit is known; every value carries a vector
+// of the unconfirmed loads it depends on (ldv in lv_pkg), and a cancel sends exactly these
+// consumers back.
+//
+// The core contains no large memory: each one is a pair of ports sram_*, with the contract in
+// lv_pkg.  lv_top is the core with its memories and the debug module.
 // ============================================================================
 module lv_core
   import lv_pkg::*;

@@ -1,5 +1,20 @@
 // ============================================================================
-// lv_xcku5p : top level for the XCKU5P board (xcku5p-ffvb676-1-e, one DDR4 chip of 1 GiB with 16 bits)
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_xcku5p : top level for the XCKU5P board (xcku5p-ffvb676-1-e, one DDR4 chip, 1 GiB, 16 bits)
 //
 //     100 MHz -> DDR4 controller -> ui_clk, 300 MHz -> MMCM -> clk, MHZ -> core and devices
 //                     |  AXI, 128 bits              xpm_fifo_axif             |
@@ -7,7 +22,9 @@
 //     JTAG port of the FPGA (J4) -> JTAG to AXI bridge -> lv_soc_load: loads and starts programs
 //     JTAG port of the core (J2) -> debug module of the core
 //
-// The DDR4 controller is Xilinx' DDR4 SDRAM IP (ddr4.tcl).  Pins: pins.xdc.
+// Contains what depends on the board and the FPGA: clocks, resets, pads, the DDR4 controller and
+// the bridge.  The system itself is lv_soc.  The DDR4 controller is Xilinx' DDR4 SDRAM IP
+// (ddr4.tcl).  Pins: pins.xdc.
 // ============================================================================
 module lv_xcku5p
   import lv_soc_pkg::*;

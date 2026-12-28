@@ -1,17 +1,38 @@
 // ============================================================================
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
 // lv_soc_pkg : address map and bus types of the FPGA system
 //
-// The map is the one of the simulator (sim/tb.cpp), so the same programs run on both.  Only the boot memory and the
-// information registers are new.
+// The map is the one of the simulator (sim/tb.cpp), so the same programs run on both.  Only the
+// boot memory and the information registers are new.
 //
 //     0010_0000  test finisher: 5555 power off, 3333 failed, 7777 reset
-//     0010_1000  information: +0 bit 0 DDR4 is ready, +4 core clock in MHz, +8 instructions per cycle
-//     0010_1020  program to start, 4 x 8 bytes, from lv_soc_load: address, a1, zeros from, length.  A write to the first clears it
+//     0010_1000  information: +0 bit 0 DDR4 is ready, +4 core clock in MHz, +8 instructions per
+//                cycle
+//     0010_1020  program to start, 4 x 8 bytes, from lv_soc_load: address, a1, zeros from, length.
+//                A write to the first clears it
 //     0200_0000  CLINT
 //     0C00_0000  PLIC, the UART is source 10
 //     1000_0000  UART, 16550
 //     8000_0000  DDR4, 1 GiB
-//     C000_0000  boot memory (block RAM).  The core fetches from cacheable memory only, so it stands right behind the DDR4
+//     C000_0000  boot memory (block RAM).  The core fetches from cacheable memory only, so it
+//                stands right behind the DDR4
+//
+// axi_req_t and axi_rsp_t have all signals of an AXI4 port with 128 bits, one structure for each
+// direction.
 // ============================================================================
 package lv_soc_pkg;
   localparam int unsigned AW = lv_pkg::PAW, DW = lv_pkg::AXI_DW, IDW = lv_pkg::AXI_IDW;

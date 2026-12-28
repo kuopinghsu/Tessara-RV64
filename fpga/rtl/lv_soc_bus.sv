@@ -1,11 +1,28 @@
 // ============================================================================
-// Connects the AXI port of the core with the DDR4 controller, the boot memory and the devices
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
 //
-// Bursts are not interleaved.  The order between slaves needs no care: the core has at most one transfer with a given ID.
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
 //
-// The debugger or the program can reset the core while transfers are under way, but the DDR4 controller cannot forget them.
-// So this module is not reset with the core.  While run is low it takes nothing new, drops the answers, and finishes the
-// write bursts itself with beats that write no byte.  When idle rises, the core can start again.
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_soc_bus : connects the AXI port of the core with main memory, boot memory and devices
+//
+// Bursts are not interleaved.  The order between slaves needs no care: the core has at most one
+// transfer with a given ID.
+//
+// The debugger or the program can reset the core while transfers are under way, but the DDR4
+// controller cannot forget them.  So this module is not reset with the core.  While run is low it
+// takes nothing new, drops the answers, and finishes the write bursts itself with beats that write
+// no byte.  When idle rises, the core can start again.
 // ============================================================================
 module lv_soc_bus
   import lv_soc_pkg::*;

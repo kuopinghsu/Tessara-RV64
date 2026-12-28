@@ -1,7 +1,33 @@
 // ============================================================================
-// Reference floating-point unit behind lv_fpu_if.  Replace this module (or a
-// single sub-unit) to attach another implementation; only the latencies in
-// lv_pkg have to match.
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_fpu : reference floating-point unit behind lv_fpu_if
+//
+//   lv_fp_fma      add, subtract, multiply, fused multiply-add; one instance for each precision
+//   lv_fp_conv     conversions
+//   lv_fp_simple   sign injection, minimum and maximum, comparisons, classification, moves
+//   lv_fp_divsqrt  divide and square root
+//
+// The first three are pipelined with a fixed latency for each precision (lv_pkg::FP_LAT_*).
+// Conversions and simple operations have a second instance only if single and double precision
+// differ in their latency.  A delay line follows every request and selects the unit whose result
+// appears in a cycle.
+//
+// Replace this module (or a single sub-unit) to attach another implementation; only the latencies
+// in lv_pkg have to match.
 // ============================================================================
 module lv_fpu
   import lv_pkg::*;

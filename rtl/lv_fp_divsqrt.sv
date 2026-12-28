@@ -1,5 +1,26 @@
 // ============================================================================
-// Iterative divide (radix-4, 2 bits/cycle) and square root (1 bit/cycle).
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_fp_divsqrt : iterative divide (radix-4, 2 bits/cycle) and square root (1 bit/cycle)
+//
+// One operation at a time, in single or double precision: start takes the operands, done stays high
+// with the result until take, and kill ends the operation at once.  The operands are normalised
+// first, the quotient or root is calculated with a remainder that gives the sticky bit, and the
+// result is rounded.  Zeros, infinities and NaNs need no iterations.
+//
 // Single precision finishes in about half the cycles of double precision.
 // ============================================================================
 module lv_fp_divsqrt

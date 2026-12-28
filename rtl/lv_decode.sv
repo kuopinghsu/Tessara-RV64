@@ -1,6 +1,36 @@
 // ============================================================================
-// Instruction decoder (combinational).  Input is always a 32-bit instruction; for an illegal
-// compressed one (rvc_ill, late) i has no meaning.  The instruction as it was fetched is in c.
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_decode : decoder for one instruction (combinational)
+//
+// Turns an instruction into a micro-op (dec_t in lv_pkg): functional unit and operation, source and
+// destination registers, immediate value, and what the pipeline has to know in advance, for example
+// that the instruction needs a rename checkpoint (snap) or that everything behind it has to be
+// fetched again (flush).  Stage D has one decoder for each instruction of a group (see
+// lv_frontend).
+//
+// The input i is always an instruction of 32 bits; a compressed one comes expanded from lv_rvc.  If
+// that was not possible (rvc_ill, which is late), i has no meaning.  The instruction as it was
+// fetched is in c.
+//
+// What is legal also depends on the state of the machine: privilege mode, FPU switched off,
+// rounding mode, the bits TVM, TW and TSR, and the permissions for cache-block operations (cbe).
+// Every write to this state flushes the pipeline, so it does not change while an instruction is on
+// its way.  An illegal instruction becomes a micro-op without a unit that carries the exception.
+// Whether a CSR exists and may be accessed is checked later, in lv_csr.
 // ============================================================================
 module lv_decode
   import lv_pkg::*;

@@ -1,9 +1,35 @@
 // ============================================================================
-// Register renaming, DW instructions per cycle
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_rename : register renaming, DW instructions per cycle
+//
+// Gives every instruction the physical registers of its sources and a new one for its result, and
+// notes the register that this one replaces: it is free again when the instruction commits.
+// Sources that an older instruction of the same group writes get the new register of that
+// instruction.
+//
 //   * separate integer and FP map tables, explicit physical register files
-//   * free lists are circular FIFOs, so recovering from a misprediction only
-//     needs the read pointer of the checkpoint
+//   * free lists are circular FIFOs, so recovering from a misprediction only needs the read pointer
+//     of the checkpoint
 //   * one checkpoint per conditional branch / JALR, up to NSN per cycle, released in order
+//   * a second pair of map tables follows the committed instructions; a flush of the whole pipeline
+//     goes back to it
+//
+// A group may be taken in parts: fit marks the instructions that find a checkpoint, take those that
+// really go, for which registers have to be free and the next stage ready.
 // ============================================================================
 module lv_rename
   import lv_pkg::*;

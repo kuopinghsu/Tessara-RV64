@@ -1,8 +1,27 @@
 // ============================================================================
-// lv_chip : the core with its SRAM macros, the top level for place and route
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
 //
-// The macros are black boxes (abstracts made by macros.py).  The commit trace and the event outputs
-// only serve simulation: they stay open, and synthesis removes the logic behind them.
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_chip : older top level for place and route, the core with its SRAM macros
+//
+// The macros are black boxes (abstracts made by macros.py).  They belong to older models of the
+// memories, which no longer fit the ports of the core; rtl/lv_top.sv is the top level today (see
+// docs/layout.md).
+//
+// The commit trace and the event outputs only serve simulation: they stay open, and synthesis
+// removes the logic behind them.
 // ============================================================================
 module lv_chip import lv_pkg::*; (
   input  logic                clk,

@@ -1,21 +1,41 @@
 // ============================================================================
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
 // lv_top : the core with its memories and the debug module, the top level for synthesis and layout
+//
+//   lv_core   the core, with ports for its memories
+//   lvram_*   the memories, macros of OpenRAM; sim/lvram_model.sv models them for simulation, and
+//             fpga/rtl/lvram_fpga.sv makes them of block RAM and LUT RAM
+//   lv_dbg    debug module with the JTAG port
 //
 // The memories are the OpenRAM macros of syn/openram/macros.py, one for each row of the table in
 // lv_pkg.  Their shapes are fixed: after a change of a size in lv_pkg the widths below no longer
 // fit, and the macro has to be made again.  This file is not in files.f, which is the core alone.
 //
-// The enables of the macros are active low.  They take their inputs with the rising clock edge, work while the clock
-// is low, and drop the read data after the next rising edge.  That is what the core expects (see lv_pkg): each
-// output goes to a register in the core and nowhere else.
+// The enables of the macros are active low.  They take their inputs with the rising clock edge,
+// work while the clock is low, and drop the read data after the next rising edge.  That is what the
+// core expects (see lv_pkg): each output goes to a register in the core and nowhere else.
 //
 //     clk        __/~~~\___/~~~\___/~~~\___
 //     addr       <A----->                       taken at the first edge
 //     dout                 <A--->               valid from the middle of the next cycle, gone after its end
 //     register                     <A------     in the core: tq, dq, tag_q, f2_dq, re, ctr, te, srd
 //
-// The commit trace and the event outputs only serve simulation: they stay open, and synthesis removes
-// the logic behind them.
+// The commit trace and the event outputs only serve simulation: they stay open, and synthesis
+// removes the logic behind them.
 // ============================================================================
 
 module lv_top

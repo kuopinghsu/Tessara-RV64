@@ -1,10 +1,32 @@
 // ============================================================================
-// Fully associative first-level TLB (4K/2M/1G pages), tree-PLRU
-// A lookup only hits if the permission check passes too; permission failures
-// are treated as misses so that every fault is confirmed by a fresh walk.
-// A refill takes two cycles: entries that overlap the new page are searched first, then it is written and they are dropped.
-// So never more than one entry matches, also when software replaces pages by a larger one without a fence: the
-// specification allows the old or the new translation then, but no mixture.
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_tlb : fully associative first-level TLB (4K/2M/1G pages), tree-PLRU
+//
+// N entries and NP lookup ports: the front end has one with 16 entries and one port, the load/store
+// unit one with 32 entries and a port for each memory pipeline.  Entries carry the ASID and the
+// global bit.
+//
+// A lookup only hits if the permission check passes too; permission failures are treated as misses
+// so that every fault is confirmed by a fresh walk (lv_mmu).
+//
+// A refill takes two cycles: entries that overlap the new page are searched first, then it is
+// written and they are dropped.  So never more than one entry matches, also when software replaces
+// pages by a larger one without a fence: the specification allows the old or the new translation
+// then, but no mixture.
 // ============================================================================
 module lv_tlb
   import lv_pkg::*;

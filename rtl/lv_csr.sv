@@ -1,5 +1,37 @@
 // ============================================================================
-// CSR file, trap entry/return and interrupt selection
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_csr : CSR file, trap entry/return and interrupt selection
+//
+//   * CSRs of M, S and U mode, among them the FP state, the cycle, time and instruction counters,
+//     the timer compare register of S mode (Sstc) and the memory protection with PMP_N entries,
+//     delivered decoded to lv_pmp
+//   * A CSR instruction is executed when it is the oldest one (ex_*).  ex_ill: the CSR does not
+//     exist or may not be accessed in this mode
+//   * Traps and returns come from lv_rob (ev_*), one cycle after they have reached the head of the
+//     reorder buffer.  This module changes the state in that cycle and gives the address to go on
+//     with (ev_tgt)
+//   * Interrupts: the inputs go through two flip-flops, the enabled one with the highest priority
+//     is selected, and int_pend asks the front end for a place in the instruction stream to take it
+//   * Debug mode: entered by ebreak, by a request to halt or after a single step.  dbg_rv starts
+//     the front end at dbg_rpc, to go on with the program or to run one of the debug module.  The
+//     CSRs DDATA and DTMP exist only there (see lv_dbg)
+//
+// The mode, the translation contexts of fetches (ivm) and data accesses (dvm), rounding mode and
+// the permissions for cache-block operations are outputs for the other units.
 // ============================================================================
 module lv_csr
   import lv_pkg::*;

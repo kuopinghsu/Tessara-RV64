@@ -1,6 +1,32 @@
 // ============================================================================
-// Floating-point helpers: unpacking and IEEE-754 rounding (tininess is
-// detected after rounding, as RISC-V requires)
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_fp_pkg : functions shared by the floating-point units, for single and double precision
+//
+//   unpack()    splits an operand into sign, exponent and fraction (left aligned) and tells whether
+//               it is zero, subnormal, infinite or a NaN.  A single-precision operand that is not
+//               NaN-boxed counts as the canonical NaN
+//   pack()      puts a result together; single-precision results are NaN-boxed
+//   inf_of()    infinity
+//   round_up()  the decision of the five rounding modes
+//   fp_round()  rounds a result and sets the flags for overflow, underflow and inexact
+//
+// Rounding follows IEEE 754; tininess is detected after rounding, as RISC-V requires.  A result is
+// a res_t: the value and the flags {NV, DZ, OF, UF, NX}.  fmt is 0 for single and 1 for double
+// precision.
 // ============================================================================
 package lv_fp_pkg;
   typedef struct packed {

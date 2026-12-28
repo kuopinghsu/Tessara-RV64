@@ -1,15 +1,37 @@
 // ============================================================================
-// Issue queue: N entries, takes up to NE of the DW instructions of a cycle, oldest first (age matrix).
-// Port 0 issues the oldest instruction.  With NI = 2, port 1 issues the youngest one
-// of class 1 (loads): the two selections do not wait for each other, and in loops
-// that follow pointers the youngest load is the one the next iteration waits for.
-// Loads wake their consumers before the hit is known; every
-// source keeps a vector of the unconfirmed loads it depends on.  An issued
-// entry stays in the queue until that vector is empty and is re-armed when
-// the load reports a cancel.
-// IO: in-order issue.  The queue offers its oldest entry (with NI = 2 also the next one, if it is a load) and the core
-// decides, because the order goes across all queues.  An instruction that was issued after a consumer of an unconfirmed
-// load depends on that load as well (io_lx): if the load has no hit, both go back and start again in order.
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_iq : issue queue with N entries, one instance for each ALU, for memory and for the FPU
+//
+// Takes up to NE of the DW instructions of a cycle and issues the oldest ones that have their
+// operands (age matrix).  Every entry watches the wakeup buses for the tags of its NSRC sources; PW
+// is the width of what it keeps for the instruction.
+//
+// Port 0 issues the oldest instruction.  With NI = 2, port 1 issues the youngest one of class 1
+// (loads): the two selections do not wait for each other, and in loops that follow pointers the
+// youngest load is the one the next iteration waits for.
+//
+// Loads wake their consumers before the hit is known; every source keeps a vector of the
+// unconfirmed loads it depends on.  An issued entry stays in the queue until that vector is empty
+// and is re-armed when the load reports a cancel.
+//
+// IO: in-order issue.  The queue offers its oldest entry (with NI = 2 also the next one, if it is a
+// load) and the core decides, because the order goes across all queues.  An instruction that was
+// issued after a consumer of an unconfirmed load depends on that load as well (io_lx): if the load
+// has no hit, both go back and start again in order.
 // ============================================================================
 module lv_iq
   import lv_pkg::*;

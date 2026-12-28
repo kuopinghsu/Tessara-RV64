@@ -1,18 +1,48 @@
 // ============================================================================
-// Branch prediction unit
-//   * BTB with two ways, two branches per 16-byte block; `LV_BTB_N entries, 1024 unless the fetch is 32 bytes wide; can be left out
-//   * with a fetch of 32 bytes all SRAM tables have a second bank: each 16-byte block is predicted as
-//     before, and the first taken branch in program order ends the fetch
-//   * TAGE direction predictor: 8192 bimodal counters and four tagged tables that
-//     are indexed with 8, 18, 36 and 64 bits of global history
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_bpu.sv : branch prediction unit
+//
+// Predicts for every fetch the first taken branch in it, and with that the address of the next
+// fetch.
+//
+//   * BTB with two ways, two branches per 16-byte block; `LV_BTB_N entries, 1024 unless the fetch
+//     is 32 bytes wide; can be left out
+//   * with a fetch of 32 bytes all SRAM tables have a second bank: each 16-byte block is predicted
+//     as before, and the first taken branch in program order ends the fetch
+//   * TAGE direction predictor: 8192 bimodal counters and four tagged tables that are indexed with
+//     8, 18, 36 and 64 bits of global history
 //   * return address stack with pointer + top-of-stack repair
 //   * next-block table: 64 entries in flip-flops with the last prediction for a block
-// The tables are read with the next fetch address (F0), the SRAMs deliver in F1 into registers, and the
-// prediction is made in F2.  By then the block after it is in F1 already.  The next-block table has chosen it, so
-// that a taken branch costs nothing when the table is right, and one cycle when F2 has to correct it (f2_fix).
-// The rows of the tagged tables use the history at the entry of the block before, so
-// the prediction loop does not have to go through the history hash.  The branch just
-// before is not lost: the tags are compared with the full history.
+//
+// The tables are read with the next fetch address (F0), the SRAMs deliver in F1 into registers, and
+// the prediction is made in F2.  By then the block after it is in F1 already.  The next-block table
+// has chosen it, so that a taken branch costs nothing when the table is right, and one cycle when
+// F2 has to correct it (f2_fix).  The rows of the tagged tables use the history at the entry of the
+// block before, so the prediction loop does not have to go through the history hash.  The branch
+// just before is not lost: the tags are compared with the full history.
+//
+// Training: resolved conditional branches train the direction tables (trn).  The BTB learns taken
+// branches that were predicted wrong and jumps that it did not know, and forgets an entry that
+// points into the middle of an instruction (upd).  After reset it is cleared row by row.
+//
+//   lv_wrbuf  queue for the writes of one table: a table must not read and write the same row in
+//             one cycle
+//   lv_bpu    everything else
+//
 // sim/bpmodel.cpp is a fast model of the direction predictor and the BTB.
 // ============================================================================
 

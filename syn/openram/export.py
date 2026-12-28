@@ -73,6 +73,26 @@ def cell(name, area, runs, pts):
                   arc(ck, "rising_edge", [min(x["stays"] for x in runs)] * len(pts), sl), "  }"]
     return o + [" }"]
 
+VHEAD = """// ============================================================================
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lvram.v : the SRAM macros of rtl/lv_top.sv as black boxes for synthesis: names and pins only
+//
+// Made by syn/openram/export.py together with the timing (lvram.lib) and the outlines (lvram.lef).
+// ============================================================================"""
 def verilog(name):
     return "(* blackbox *) module %s (\n%s\n);\nendmodule\n" % (name, ",\n".join("  %s %s%s" % (d, "[%d:0] " % (n - 1) if n else "", p) for p, n, d, _ in pins(name)))
 
@@ -85,7 +105,7 @@ HEAD = ["library(lvram) {", ' technology (cmos); delay_model : table_lookup; tim
        " operating_conditions(tt) { process : 1; temperature : 25; voltage : 1.1; tree_type : balanced_tree; } default_operating_conditions : tt;"]
 
 def provisional(out, src):
-    B = list(HEAD); V = []; no = []
+    B = list(HEAD); V = [VHEAD]; no = []
     for n in MACROS:
         d = "%s/%s" % (src, n); runs, pts = simulated(n, d) if made(n, d) else ([], [])
         if len(pts) < 2: no.append(n); runs = pts = ASSUMED; B.append(" /* %s: assumed timing */" % n)
@@ -102,7 +122,7 @@ def main():
     root = os.path.dirname(os.path.dirname(HERE))
     if prov: return provisional(a[0], a[1] if len(a) > 1 else root + "/syn/build/openram")
     src = a[0] if a else root + "/syn/build/openram"; out = a[1] if len(a) > 1 else root + "/syn/lib"
-    miss = 0; L = ["VERSION 5.7 ;", 'BUSBITCHARS "[]" ;', 'DIVIDERCHAR "/" ;']; V = []; B = list(HEAD)
+    miss = 0; L = ["VERSION 5.7 ;", 'BUSBITCHARS "[]" ;', 'DIVIDERCHAR "/" ;']; V = [VHEAD]; B = list(HEAD)
     print("%-13s %18s %12s   %s" % ("macro", "size um", "um2 per bit", "data after the falling clock edge / kept after the rising one, ns"))
     for n in MACROS:
         d = "%s/%s" % (src, n)

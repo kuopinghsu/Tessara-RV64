@@ -1,11 +1,36 @@
 // ============================================================================
-// Reorder buffer and commit control
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_rob : reorder buffer and commit control
+//
+// Holds the instructions from dispatch to commit in program order, up to ROB_N, with what the
+// commit needs: PC, result register, the physical register that it replaces, and FP flags.  The
+// units report through NCP ports that an instruction has finished.
+//
 //   * DW dispatches and DW commits per cycle; only the oldest instruction can cause an event
-//   * traps, interrupts, xRET, serialising instructions and memory-order
-//     replays are all handled when the instruction reaches the head:
+//   * of all exceptions reported so far only the oldest one is kept, with its cause and value
+//   * traps, interrupts, xRET, serialising instructions and memory-order replays are all handled
+//     when the instruction reaches the head:
 //       cycle c    head is examined, event registered
 //       cycle c+1  the whole pipeline is killed, CSRs updated
 //       cycle c+2  fetch redirect
+//   * a mispredicted branch does not wait for that: it kills everything that is younger at once
+//     (kill)
+//   * single step and halt for the debug module
+//   * commit trace for the comparison with Spike, only in simulation
 // ============================================================================
 module lv_rob
   import lv_pkg::*;

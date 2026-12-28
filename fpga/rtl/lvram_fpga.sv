@@ -1,9 +1,29 @@
 // ============================================================================
-// The memories of lv_top for an FPGA: the names and pins of the OpenRAM macros, made of block RAM and LUT RAM
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
 //
-// lv_top expects the read data at the end of the cycle after the address, and only then (see lv_pkg).  A block RAM without its
-// output register does exactly that, and so does LUT RAM with a register behind it.  The small and wide tag arrays are LUT RAM:
-// in block RAM they would use an eighth of every block.  A group of bits with its own write enable is a memory of its own, because
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lvram_fpga.sv : the memories of lv_top for an FPGA, with the names and pins of the OpenRAM macros
+//
+//   lvram_1rw_fpga, lvram_1r1w_fpga   memories of any size with one port, or with a write and a
+//                                     read port
+//   lvram_ic_tag ... lvram_tage       the macros, made of these
+//
+// lv_top expects the read data at the end of the cycle after the address, and only then (see
+// lv_pkg).  A block RAM without its output register does exactly that, and so does LUT RAM with a
+// register behind it.  The small and wide tag arrays are LUT RAM: in block RAM they would use an
+// eighth of every block.  A group of bits with its own write enable is a memory of its own, because
 // the byte enables of a block RAM fit only the data arrays of the caches.
 // ============================================================================
 

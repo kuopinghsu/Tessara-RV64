@@ -1,15 +1,33 @@
 // ============================================================================
-// Loads and starts programs from outside: an AXI port with 64 bits for a JTAG to AXI bridge
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
 //
-// Addresses from 8000_0000 on are the main memory.  It can only be written, and only while the core is held in reset; otherwise
-// the write gives an error.  So the caches never have an older copy of what is loaded.  The others are registers of 64 bits:
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
 //
-//     00  bit 0 hold: keeps the core in reset.  Read: bit 1 the memory can be written, bit 2 DDR4 is ready, bit 3 the program has
-//         ended, bit 4 with an error
-//     08  start address, 0: none.  The boot program goes there instead of waiting for a program, and clears this register
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_soc_load : loads and starts programs from outside, through a JTAG to AXI bridge
+//
+// The port is AXI with 64 bits.  Addresses from 8000_0000 on are the main memory.  It can only be
+// written, and only while the core is held in reset; otherwise the write gives an error.  So the
+// caches never have an older copy of what is loaded.  The others are registers of 64 bits:
+//
+//     00  bit 0 hold: keeps the core in reset.  Read: bit 1 the memory can be written, bit 2 DDR4
+//         is ready, bit 3 the program has ended, bit 4 with an error
+//     08  start address, 0: none.  The boot program goes there instead of waiting for a program,
+//         and clears this register
 //     10  second argument of the program (a1), for example the address of a device tree
 //     18  start and 20 length of a region that the boot program fills with zeros first
-//     1000 to 1FFF  console: every beat takes one character the program has written to the UART, bit 8: there was one
+//     1000 to 1FFF  console: every beat takes one character the program has written to the UART,
+//                   bit 8: there was one
 // ============================================================================
 module lv_soc_load
   import lv_soc_pkg::*;

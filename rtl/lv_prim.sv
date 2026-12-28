@@ -1,5 +1,39 @@
 // ============================================================================
-// Arithmetic building blocks with logarithmic depth
+// Copyright 2026 Kuoping Hsu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ============================================================================
+// lv_prim.sv : small building blocks that the other modules share (combinational, except lv_dup)
+//
+// Arithmetic with logarithmic depth
+//   lv_lzc       number of leading zeros
+//   lv_csa_tree  3:2 compressors that reduce R operands to a sum and a carry word
+//   lv_mul_csa   unsigned product as sum and carry word: radix-4 Booth digits and the compressors,
+//                or the plain product for the DSP slices of an FPGA (`LV_MUL_DSP = 1)
+//
+// Multiplexers with one-hot selects
+//   lv_aomux     AND-OR multiplexer
+//   lv_f0mux     address of the next fetch for one group of memories
+//   lv_byp       operand of an instruction: register file, or a result that is not written yet
+//   lv_late      the last gates of lv_byp, for the results that arrive last
+//
+// Copies and buffers
+//   lv_dup       copy of a register for readers far away from the others
+//   lv_inv       inverters in front of a group of loads that will stand together
+//
+// Some of them are modules only because synthesis maps every module alone: it can neither merge the
+// copies again nor move a late signal deeper into the logic.
 // ============================================================================
 
 // Leading zero count.  n is 0..W-1; z is set (and n is all ones in the padded
