@@ -28,19 +28,21 @@ The default core with 4 issues, simulated with 60 cycles from a read request to 
 |---------|------------------------|------|
 | CoreMark, `-O2` | 2.49 | 8.37 CoreMark/MHz |
 | CoreMark, tuned `-O3` | 2.44 | 8.66 CoreMark/MHz, flags in `sw/coremark.mk` |
+| CoreMark, built by Clang 23 | 2.34 | 10.50 CoreMark/MHz with only 10 iterations; 21 % fewer instructions, see [docs/benchmarks.md](docs/benchmarks.md#coremark-with-clang) |
 | Dhrystone | 2.56 | 5.05 DMIPS/MHz, see below |
 | rsort, multiply, vvadd | 1.94, 3.44, 3.77 | |
 | mm (double-precision matrix multiply) | 1.55 | 1.82 flops per cycle |
 | qsort, median | 0.74, 1.43 | limited by unpredictable branches |
 | Linux boot and self test | 0.82 | 94.8 million instructions, 116 million cycles; limited by cache misses and branches |
 
-CoreMark is the 2K performance run with 100 iterations (GCC 15.2); all check values are
+CoreMark is the 2K performance run, with GCC 15.2 and 100 iterations if the table does not say otherwise; all check values are
 correct. It is not an official score: the rules ask for a run of at least 10 seconds, which
 would take hours in simulation. 10 iterations, as in [docs/benchmarks.md](docs/benchmarks.md), give up
 to 2 % less, because the branch predictor is still learning.
 
 All memories start with zeros here, as in [docs/benchmarks.md](docs/benchmarks.md). `make coremark` and `make bench` start the branch predictor with random
-contents instead. That changes CoreMark by less than 0.5 % (8.34 and 8.63) and the shortest programs by up to 10 %.
+contents instead. That changes CoreMark by less than 0.5 % with GCC (8.34 and 8.63), by about 1 % with Clang and 10 iterations (10.4), and the
+shortest programs by up to 10 %.
 
 Dhrystone uses the `strcmp` and `strcpy` in `sw/bench/rt.c`, which are written with the
 Zbb instruction `orc.b`. Do not compare the number with results from a plain C library.
@@ -207,7 +209,7 @@ the FPGA system needs only Vivado and also runs from PowerShell, see [docs/fpga.
 make help           # this list; on Windows outside WSL2 only synthesis, layout and the FPGA
 make sim            # build the simulator
 make bench          # benchmarks
-make coremark       # CoreMark in lockstep, 10 iterations (CM_ITER=100 for more)
+make coremark       # CoreMark in lockstep, 10 iterations (CM_ITER=100 for more), built by GCC and, if there is one, by Clang
 make isa            # instruction set tests
 make ddr5-test      # checks the DDR5 memory model of the testbench against the spacing rules of the standard
 make ramulator-test # the DDR5 model and Ramulator 2 against each other: rules, latency, bandwidth
@@ -227,6 +229,8 @@ make -C syn sram    # SRAM macros with OpenRAM (slow); then make -C syn lib puts
 make fpga ISSUE=2   # bitstream for the XCKU5P board with Vivado, also on Windows; fpga-sim, fpga-prog, fpga-run: docs/fpga.md
 ```
 
+* `CLANG=path` chooses the Clang for the third CoreMark build. It needs the RISC-V target, which the Clang of Xcode does not have; the one of Homebrew
+  (`brew install llvm`) has it and is found by itself. Without such a Clang, or with `CLANG=`, `make coremark` runs the two builds of GCC only.
 * `FAST=1` leaves out assertions. `TRACE=1` adds waveforms (`--wave file.fst`).
 * `TOP=1` simulates `rtl/lv_top.sv`, the core with models of its OpenRAM macros, for example `make isa TOP=1`.
 * `DEFS="+define+LV_FP_LAT_FMA_D=6" TAG=_fma6` builds a variant in its own directory.

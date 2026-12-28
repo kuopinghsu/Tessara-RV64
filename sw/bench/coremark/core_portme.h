@@ -20,7 +20,11 @@ typedef size_t    ee_size_t;
 typedef uint64_t  CORE_TICKS;         // core clock cycles
 #define align_mem(x) (void *)(4 + (((ee_ptr_int)(x)-1) & ~(ee_ptr_int)3))
 
+#ifdef __clang__
+#define COMPILER_VERSION __VERSION__  // the name is part of it
+#else
 #define COMPILER_VERSION "GCC " __VERSION__
+#endif
 #ifndef COMPILER_FLAGS
 #define COMPILER_FLAGS "?"
 #endif

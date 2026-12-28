@@ -7,7 +7,8 @@ branch target buffer (BTB), the store queue, the store buffer and the reorder bu
 
 In short:
 
-- **CoreMark/MHz**, `-O2` / `-O3`: 3.28 / 3.47 with 1 issue, 5.84 / 6.07 with 2 and 8.23 / 8.46 with 4.
+- **CoreMark/MHz**, `-O2` / `-O3`: 3.28 / 3.47 with 1 issue, 5.84 / 6.07 with 2 and 8.23 / 8.46 with 4. [Clang](#coremark-with-clang) reaches
+  4.34, 7.39 and 10.50.
 - **Over all 12 programs** 2 issues are 61 % faster than one, and 4 issues 27 % faster than two.
 - **Issue order**: out of order is worth 6 %, 30 % and 48 % over all programs at 1, 2 and 4 issues, for CoreMark more.
 - **BTB and store buffer** are needed: without the BTB the core loses 37 to 56 % of its speed, without the store buffer 25 to 49 %.
@@ -114,6 +115,23 @@ Caches are the same everywhere: 32 KiB for instructions, 16 KiB for data, no sec
 - `memcpy`, `mm` and `towers` gain at most 2 % from 4 issues or get up to 7 % slower. `memcpy` waits for the memory: the
   copy loop in the table below moves 1.2 to 1.3 bytes per cycle at every width. The number of loads per cycle is two for both.
 - `qsort` and `median` have 37 to 49 mispredictions for every 1000 instructions. More issues do not shorten these waits.
+
+### CoreMark with Clang
+
+A good part of the score is the work of the compiler. `make coremark` also builds CoreMark with Clang, if there is one with the RISC-V target, with
+`-O3 -mllvm -inline-threshold=1000 -mtune=sifive-p670`. The same measurement with Clang 23.1.8, 10 iterations:
+
+| | Instructions | 1 issue | 2 issues | 4 issues |
+|---|--:|--:|--:|--:|
+| CoreMark/MHz, GCC `-O2` | 2,980,778 | 3.28 | 5.84 | 8.23 |
+| CoreMark/MHz, GCC `-O3` and unrolling | 2,814,539 | 3.47 | 6.07 | 8.46 |
+| CoreMark/MHz, Clang | 2,230,781 | 4.34 | 7.39 | 10.50 |
+| Instructions per cycle, Clang | | 0.97 | 1.65 | 2.34 |
+
+- Clang is 22 to 25 % faster than the better set of GCC flags. It needs 21 % fewer instructions, and the core executes about as many of them per
+  cycle. The tuning for the P670 mainly unrolls more loops.
+- The gain comes from the compiler, not from the core. Compare scores of different cores only with the same compiler and flags. All other
+  tables in this document, and the speed over the 12 programs, use GCC.
 
 Latencies and rates from `sw/bench/latency.c`:
 
