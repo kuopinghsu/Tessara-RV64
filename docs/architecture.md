@@ -90,13 +90,13 @@ The core has the mandatory extensions of the RISC-V profiles RVB23U64 and RVB23S
 | Zicntr, Zihpm, Sscofpmf, Sscounterenw | `cycle`, `time`, `instret` and four counters for events |
 | Zicbom, Zicboz, Zic64b | blocks of 64 bytes |
 | Za64rs, Ziccif, Ziccrse, Ziccamoa | a reservation covers 8 bytes; `lr`, `sc` and atomics work in all of the cached memory |
-| Zicclsm | **needs firmware:** a misaligned load or store traps, and M mode has to emulate it, as OpenSBI does |
+| Zicclsm | **needs firmware:** a misaligned load or store traps, and M mode has to emulate it, as OpenSBI does; `make linux-test` checks this |
 | Zkt | the instructions of its list take the same time for all values; `sw/tests/zkt.S` measures this |
 | Ss1p13, Sstc, Ssu64xl, Sstvecd, Sstvala | complete |
 | Sv39, Svbare, Svade, Ssccptr, Svinval, Svnapot, Svpbmt | complete; Svnapot has pages of 64 KiB |
 
-This list says what is in the RTL. It is no certification, and the [complete test run](../README.md#verification) of this version is not finished yet.
-The profile RVA23 needs more: vectors, the hypervisor extension, half-precision conversions (Zfhmin) and pointer masking (Supm, Ssnpm).
+This list says what is in the RTL and passes the tests in the [README](../README.md#verification). It is no certification. The profile RVA23 needs
+more: vectors, the hypervisor extension, half-precision conversions (Zfhmin) and pointer masking (Supm, Ssnpm).
 
 ## How the main mechanisms work
 

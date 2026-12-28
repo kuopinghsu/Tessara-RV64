@@ -9,6 +9,7 @@ In short:
 
 - **CoreMark/MHz**, `-O2` / `-O3`: 3.28 / 3.47 with 1 issue, 5.84 / 6.07 with 2 and 8.23 / 8.46 with 4. [Clang](#coremark-with-clang) reaches
   4.34, 7.39 and 10.50.
+- **Embench-IoT** 2.0, `-O2`: [1.52, 2.58 and 3.68 times](#embench-iot) the speed of a Cortex-M4 at the same clock with 1, 2 and 4 issues.
 - **Over all 12 programs** 2 issues are 61 % faster than one, and 4 issues 27 % faster than two.
 - **Issue order**: out of order is worth 6 %, 30 % and 48 % over all programs at 1, 2 and 4 issues, for CoreMark more.
 - **BTB and store buffer** are needed: without the BTB the core loses 37 to 56 % of its speed, without the store buffer 25 to 49 %.
@@ -82,7 +83,7 @@ Caches are the same everywhere: 32 KiB for instructions, 16 KiB for data, no sec
 * "Speed" is the geometric mean over the 12 programs (both CoreMark builds and ten kernels), relative to the default of
   the same issue width.
 * With 4 issues the tables were measured without the [port for store addresses](#a-port-for-store-addresses), which has been added since then (`LV_NSP=0` leaves it out). It makes the
-  core 1.1 % faster over the 12 programs.
+  core 1.5 % faster over the 12 programs.
 * Results per cycle say nothing about the clock. A wider core or a larger buffer can cost clock frequency; see
   [Clock and area](#clock-and-area).
 
@@ -164,26 +165,98 @@ the place of a load, and at most seven instructions start.
 <!-- table port -->
 | Program | Cycles without the port | with the port | Speed | Cycles that start more than 4 instructions |
 |---|--:|--:|--:|--:|
-| coremark -O2 | 1,214,925 | 1,199,499 | +1.3 % | 10.9 % |
-| coremark -O3 | 1,182,509 | 1,174,635 | +0.7 % | 7.9 % |
-| dhrystone | 56,356 | 56,401 | -0.1 % | 11.3 % |
+| coremark -O2 | 1,214,925 | 1,200,256 | +1.2 % | 11.0 % |
+| coremark -O3 | 1,182,509 | 1,171,816 | +0.9 % | 8.0 % |
+| dhrystone | 56,356 | 56,277 | +0.1 % | 10.4 % |
 | median | 2,785 | 2,846 | -2.1 % | 3.4 % |
 | multiply | 6,865 | 6,850 | +0.2 % | 1.6 % |
-| qsort | 166,834 | 166,403 | +0.3 % | 2.3 % |
-| rsort | 75,481 | 73,526 | +2.7 % | 8.1 % |
-| towers | 2,722 | 2,469 | +10.2 % | 0.9 % |
+| qsort | 166,834 | 165,517 | +0.8 % | 2.3 % |
+| rsort | 75,481 | 73,046 | +3.3 % | 8.2 % |
+| towers | 2,722 | 2,399 | +13.5 % | 0.9 % |
 | vvadd | 639 | 625 | +2.2 % | 4.8 % |
-| memcpy | 11,504 | 11,503 | +0.0 % | 2.5 % |
-| mm | 15,835 | 15,835 | +0.0 % | 0.5 % |
+| memcpy | 11,504 | 11,503 | 0.0 % | 2.5 % |
+| mm | 15,835 | 15,837 | 0.0 % | 0.5 % |
 | spmv | 17,274 | 17,614 | -1.9 % | 4.6 % |
-| **all 12 programs** | | | **+1.1 %** | |
+| **all 12 programs** | | | **+1.5 %** | |
 <!-- end -->
 
 - The gain is small. Four instructions are renamed and committed per cycle, so more than four can start only when others have waited before.
-- Programs that load and store at the same time gain most: `towers`, which saves registers all the time, `rsort` and `vvadd`.
-- In the synthesis the port costs 1.9 % more logic (2,410 instead of 2,365 kGE). The clock is 642 MHz with the port and 642 MHz without, the best of four random starts of the sizing for both.
+- Programs that load and store at the same time gain most: `towers`, which saves registers all the time, and `rsort`.
+- The short programs also depend on what the branch predictor contains at the start. With random contents instead of zeros the port is worth +2.4 % over the 12 programs,
+  `towers` gains +16.1 %, and `median` +4.5 % instead of -2.1 %.
+- The memory queue takes two new instructions per cycle. Three (`LV_IQ_MEM_E=3`) bring nothing: -0.9 % over the 12 programs, -0.2 % for CoreMark.
+- [Embench-IoT](#embench-iot) gains nothing on average: 3.68 with the port and 3.67 without. The single programs are between -1.8 % (`statemate`) and +3.9 % (`sglib-combined`).
+- Beside the port a store can join an entry of the store buffer that is just being written, see [architecture.md](architecture.md#how-the-main-mechanisms-work). Before, it had to
+  wait, and with the port that happened so often that `statemate` was 7.4 % slower than without. Joining changes the score of
+  Embench-IoT by +0.4 %; most of all `statemate` +6.1 %, `picojpeg` +1.0 %, `wikisort` +0.8 %; the least is -0.3 % (`slre`). CoreMark changes by +1.0 % and +0.5 % (`-O2`, `-O3`, 10 iterations),
+  but that is mostly luck with the branch prediction: with the same number of mispredicted branches it would be +0.1 % and 0.0 %.
+- In the synthesis the port costs 1.6 % more logic (2,402 instead of 2,365 kGE). The clock is 642 MHz with the port and 642 MHz without, the best of four random starts of the sizing for both.
 - `sw/tests/eight.S` shows that eight instructions do start in one cycle. None of the 12 programs gets that far; seven is the most.
 - The tables for 4 issues in the other sections were measured with `LV_NSP=0`, and so were clock, power and area [after the layout](#after-the-layout).
+
+## Embench-IoT
+
+[Embench-IoT](https://github.com/embench/embench-iot) is a free collection of small real programs for embedded systems. It compares the time of each
+program with that on a reference platform, an STM32F407 with a Cortex-M4 at 16 MHz. The score is the geometric mean of these ratios, and
+for each MHz the Cortex-M4 has 1.00.
+
+<!-- table embench -->
+| Speed per MHz, Cortex-M4 = 1.00 | 1 issue | 2 issues | 4 issues |
+|---|--:|--:|--:|
+| **GCC `-O2`** | **1.52** | **2.58** | **3.68** |
+<!-- end -->
+
+![Embench-IoT: speed of 19 programs with 1, 2 and 4 issues](embench.png)
+
+<!-- table embench_prog -->
+| Program | Instructions | IPC, 1 issue | 2 issues | 4 issues | Speed, 1 issue | 2 issues | 4 issues |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| statemate | 1,625,080 | 0.98 | 1.45 | 1.57 | 3.86 | 5.72 | 6.22 |
+| wikisort | 1,339,750 | 0.93 | 1.65 | 2.13 | 2.51 | 4.47 | 5.77 |
+| md5sum | 2,319,547 | 0.99 | 1.95 | 3.33 | 1.68 | 3.31 | 5.64 |
+| aha-mont64 | 2,133,487 | 0.98 | 1.80 | 2.98 | 1.83 | 3.39 | 5.59 |
+| matmult-int | 2,711,639 | 0.99 | 1.97 | 3.74 | 1.47 | 2.92 | 5.53 |
+| tarfind | 1,087,628 | 0.95 | 1.37 | 1.42 | 3.48 | 5.05 | 5.22 |
+| depthconv | 3,035,461 | 1.00 | 1.98 | 3.90 | 1.26 | 2.50 | 4.93 |
+| nettle-sha256 | 3,182,097 | 1.00 | 1.99 | 3.63 | 1.26 | 2.51 | 4.56 |
+| picojpeg | 2,648,022 | 0.97 | 1.84 | 2.83 | 1.43 | 2.73 | 4.18 |
+| nsichneu | 2,411,062 | 0.98 | 1.67 | 2.23 | 1.74 | 2.98 | 3.98 |
+| ud | 2,715,025 | 0.98 | 1.82 | 2.73 | 1.42 | 2.63 | 3.96 |
+| edn | 3,147,647 | 0.99 | 1.94 | 3.08 | 1.26 | 2.47 | 3.92 |
+| nettle-aes | 3,792,898 | 1.00 | 1.97 | 3.44 | 1.04 | 2.05 | 3.59 |
+| slre | 2,653,317 | 0.96 | 1.71 | 2.32 | 1.45 | 2.58 | 3.49 |
+| huffbench | 2,079,319 | 0.78 | 1.17 | 1.56 | 1.50 | 2.26 | 3.00 |
+| qrduino | 2,700,402 | 0.80 | 1.19 | 1.59 | 1.17 | 1.73 | 2.32 |
+| sglib-combined | 2,410,220 | 0.74 | 1.02 | 1.29 | 1.27 | 1.75 | 2.22 |
+| crc32 | 3,657,767 | 1.00 | 1.24 | 1.24 | 1.09 | 1.35 | 1.36 |
+| xgboost | 3,323,007 | 0.66 | 0.90 | 1.06 | 0.70 | 0.96 | 1.13 |
+<!-- end -->
+
+- 2 issues are 70 % faster than one at the same clock, and 4 issues 43 % faster than two.
+- Programs that calculate on arrays use the width best: `matmult-int`, `depthconv`, `nettle-sha256` and `nettle-aes` run 3.4 to 3.9 instructions per cycle
+  with 4 issues.
+- What holds the others back with 4 issues:
+  * *Branches that are hard to predict:* `xgboost`, `huffbench`, `sglib-combined` and `qrduino` have 26 to 33 mispredicted branches per 1,000 instructions. `xgboost` also
+    has more data than the D-cache holds.
+  * *One store per cycle:* half of the instructions in `statemate` are stores.
+  * *A chain through the memory:* `crc32` keeps its random number in a variable and reads it back in every round, so a round takes 17 cycles with 2 and with 4 issues. The
+    way from the store to the load takes 11 of them.
+- The [port for store addresses](#a-port-for-store-addresses) changes the average by 0.3 %. The single programs are between -1.8 and 3.9 % faster.
+
+How it is measured:
+
+* `make embench` builds the programs of version 2.0 and runs them in lockstep with Spike. `EMB_SETS="o2 o3 clang"` adds the two other sets of flags from
+  [CoreMark](#coremark-with-clang).
+* The flags are those of the reference, `-O2 -ffunction-sections -fdata-sections`, with GCC 15.2 and its newlib. `-march` is the same as for the other programs.
+* Scale 1 of the suite is the work of about 4 million cycles of the Cortex-M4. As its rules say, everything runs once before the measurement to fill the caches,
+  and each program checks its own results. The speed is the reference time in ms x 1000 / cycles.
+* The branch predictor and the caches start with random contents here, as with every `make` run without `DEFS`, not with zeros as in the other sections. With zeros the score with 4 issues would be
+  3.74 instead of 3.68: `sglib-combined`, `huffbench`, `aha-mont64`, `qrduino` and `ud` need 15.1, 7.1, 4.3, 3.4 and 2.8 % more cycles with random contents, the others change by 1.0 % at most. Everything runs once before the measurement, but
+  the branch predictor still carries old entries then: its tagged tables give up a useful one only at every fourth search that finds no free place.
+* The suite asks for runs of about four seconds. That would be 2.4 billion cycles for each program at 600 MHz, too many for a simulation, so these are not official scores.
+* The geometric standard deviation with `-O2` is 1.48, 1.52 and 1.60 with 1, 2 and 4 issues.
+* `EMB_VER=1.0` runs the older version, which has 4 floating-point programs instead of 4 of the integer ones. Its score is not given here: GCC 15 finds out that
+  one loop of `nbody` calculates the same value 100 times and calls the function only once, so the program looks about a hundred times too fast.
 
 ## Clock and area
 
@@ -658,7 +731,8 @@ python3 sim/bench_matrix.py run i4_b2048_q16_s8     # only one
 JOBS=4 python3 sim/bench_matrix.py ddr5             # the default cores with DDR5 memory
 JOBS=4 python3 sim/bench_matrix.py ramulator        # 2 issues with the memory controller of Ramulator 2
 python3 sim/bench_matrix.py doc                     # write the tables of this file
+make embench ISSUE=2                                # Embench-IoT; its tables are not written by the script
 ```
 
 `run` skips what is newer than its simulator and its programs. Results and logs are in `build/matrix`. The
-CoreMark sources and riscv-tests have to be in `build/dl`, see the [README](../README.md).
+CoreMark and Embench-IoT sources and riscv-tests have to be in `build/dl`, see the [README](../README.md).
