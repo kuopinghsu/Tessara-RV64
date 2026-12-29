@@ -537,6 +537,9 @@ module lv_dcache
           assert ((msel[c][k] == (ms_v[k] && mline[k] == cpa[c][PAW-1:6] && mbeat[k][cpa[c][5:4]]) || merr[k]) &&
           (!msel[c][k] || mdq[c][k] == mdat[k][cpa[c][5:4]][{m3_pa[c][3], 6'd0} +: 64]))
           else $error("early look at a miss register");
+        a_one :  // the data of several ways would be mixed
+        assert ($onehot0(hw[c]))
+        else $error("two lines of a set have the same low tag bits");
         if (m3_v[c] && !cbz_q[1])  // it was in M1: finds both, and takes the zeros
           a_mw :
           assert (!((|msel[c]) && (|ht[c])))

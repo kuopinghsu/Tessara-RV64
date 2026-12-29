@@ -222,7 +222,7 @@ package lv_pkg;
   `define LV_IC_WAYS 8
 `endif
 `ifndef LV_DC_WAYS
-  `define LV_DC_WAYS 4
+  `define LV_DC_WAYS by_w(4, 4, 8)
 `endif
   localparam int unsigned IC_WAYS = `LV_IC_WAYS;  // power of two; 4 KiB each
   localparam int unsigned DC_WAYS = `LV_DC_WAYS;  // 4, 8 or 16
@@ -900,8 +900,8 @@ package lv_pkg;
   //   port       macros  words x bits            type  write mask
   //   ic_tag       1       64 x  8*TAG_W (224)   1RW   per way
   //   ic_dat       8      256 x 128              1RW   none     [way]
-  //   dc_tag       2       64 x  4*DTG_W (80)    1RW   per way  [copy], one for each load port
-  //   dc_dat      2x4     256 x 128              1RW   per byte [copy][way]
+  //   dc_tag      2x2      64 x  4*DTG_W (80)    1RW   per way  [copy], one for each load port
+  //   dc_dat      2x8     256 x 128              1RW   per byte [copy][way]
   //   stlb         1      128 x  4*STLB_EW (280) 1RW   per way
   //   btb          2      BTB_SETS (512) x BTB_EW (59)  1R1W  none  [way]
   //   bht          1     2048 x   8              1R1W  per 2-bit counter
@@ -909,6 +909,7 @@ package lv_pkg;
   //
   // This is for a fetch of 16 bytes.  With 32 (`LV_ISSUE = 4) ic_dat has two banks of 128 words, and
   // btb, bht and tage have two banks of the size above.  With one load port there is one copy of dc_*.
+  // With 4 ways in the D-cache a copy has one dc_tag and 4 dc_dat, with 16 ways 4 and 16.
   // --------------------------------------------------------------------------
   typedef struct packed {
     logic              v;       // cleared by the core itself after reset
