@@ -11,7 +11,7 @@
 # The exit code says where it has failed: the number of the check, or for part 2 (context, MXR, PMM, page, operation), see "bad".
   .option norelax
   .option norvc
-  .option arch, +zicbom, +zicboz, +zicbop
+  .option arch, +zicbom, +zicboz, +zicbop, +zfhmin
   .globl _start
   .section .text.init, "ax"
 
@@ -22,7 +22,7 @@
   .equ  D0, 0x8182838485868788          # what the memory has before an operation
   .equ  D1, 0x1122334455667799          # what a store writes
   .equ  MARK, 0x5a5a                    # a2 if the operation writes no register
-  .equ  OPS, 28
+  .equ  OPS, 30
   .equ  ENV, 0xd0                       # menvcfg, senvcfg: cache operations are allowed, cbo.inval writes back
   .equ  MPRV, 1 << 17
   .equ  SUM, 1 << 18
@@ -864,12 +864,14 @@ ops:
   op    "lbu a2, 0(a0)"
   op    "fld fa0, 0(a0)", "fmv.x.d a2, fa0"
   op    "flw fa0, 0(a0)", "fmv.x.d a2, fa0"
+  op    "flh fa0, 0(a0)", "fmv.x.d a2, fa0"
   op    "sd a1, 0(a0)"
   op    "sw a1, 0(a0)"
   op    "sh a1, 0(a0)"
   op    "sb a1, 0(a0)"
   op    "fsd fa1, 0(a0)"
   op    "fsw fa1, 0(a0)"
+  op    "fsh fa1, 0(a0)"
   op    "lr.d a2, (a0)"
   op    "lr.w a2, (a0)"
   op    "lr.d t0, (a3)", "sc.d a2, a1, (a0)"
@@ -884,13 +886,13 @@ ops:
   op    ".option rvc", "c.ld a2, 0(a0)", "c.nop", ".option norvc"
   op    ".option rvc", "c.sd a1, 0(a0)", "c.nop", ".option norvc"
 op_info:
-  .byte 3, 2, 1, 0, 2, 1, 0, 3, 2, 7, 6, 5, 4, 7, 6, 3, 2, 7, 6, 7, 6, 24, 24, 24, 20, 28, 3, 7
+  .byte 3, 2, 1, 0, 2, 1, 0, 3, 2, 1, 7, 6, 5, 4, 7, 6, 5, 3, 2, 7, 6, 7, 6, 24, 24, 24, 20, 28, 3, 7
   .p2align 3
   .equ  L32, 0xffffffff85868788
   .equ  S32, 0x8182838455667799
 results:                                # a2 and the memory
-  .dword D0, D0, L32, D0, 0xffffffffffff8788, D0, 0xffffffffffffff88, D0, 0x85868788, D0, 0x8788, D0, 0x88, D0, D0, D0, L32, D0
-  .dword MARK, D1, MARK, S32, MARK, 0x8182838485867799, MARK, 0x8182838485868799, MARK, D1, MARK, S32
+  .dword D0, D0, L32, D0, 0xffffffffffff8788, D0, 0xffffffffffffff88, D0, 0x85868788, D0, 0x8788, D0, 0x88, D0, D0, D0, L32, D0, 0xffffffffffff8788, D0
+  .dword MARK, D1, MARK, S32, MARK, 0x8182838485867799, MARK, 0x8182838485868799, MARK, D1, MARK, S32, MARK, 0x8182838485867799
   .dword D0, D0, L32, D0, 0, D1, 0, S32, D0, D0 + D1, L32, S32
   .dword MARK, D0, MARK, D0, MARK, D0, MARK, 0, MARK, D0, D0, D0, MARK, D1
 
