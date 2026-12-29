@@ -14,7 +14,7 @@ digits := 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26
 
 PDK    ?= $(subst \,/,$(USERPROFILE))/opt/nangate
 # variables of make and of the scripts that go into the container when they are set here (command line or environment)
-PASS   := ISSUE BTB SQ SB ROB OOO PS JOBS MACROS FORCE FROM TO PERIOD_PS HIGH_PS HIGH THREADS MEM OPTS ROUNDS RUNS WIRE SIZE_TIME ABC IMAGE CXX SV2V DOCKER_USER
+PASS   := ISSUE BTB SQ SB ROB OOO DC PS JOBS MACROS FORCE FROM TO PERIOD_PS HIGH_PS HIGH THREADS MEM OPTS ROUNDS RUNS WIRE SIZE_TIME ABC IMAGE CXX SV2V DOCKER_USER
 PATHS  := SYN OUT SRAM RTL LIBDIR OPENRAM
 given   = $(filter environment command%,$(origin $1))
 ENVS   := $(foreach v,$(PASS),$(if $(call given,$v),-e "$v=$($v)")) $(foreach v,$(PATHS),$(if $(call given,$v),-e "$v=$(call engine,$($v))")) \

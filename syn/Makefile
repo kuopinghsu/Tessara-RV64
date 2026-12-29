@@ -8,14 +8,14 @@ include $(SYNDIR)/windows.mk
 else
 RTL    := $(addprefix $(ROOT)/rtl/,$(shell cat $(ROOT)/rtl/files.f) lv_top.sv)
 
-# The core: ISSUE=1, 2 or 4 instructions per cycle, 4 without it, and the options BTB= SQ= SB= ROB= OOO= as in the main Makefile (docs/benchmarks.md).
+# The core: ISSUE=1, 2 or 4 instructions per cycle, 4 without it, and the options BTB= SQ= SB= ROB= OOO= DC= as in the main Makefile (docs/benchmarks.md).
 # Every core has its own results: build/synth_i4 and build/pnr_i4 for the default one, build/synth_i1, build/pnr_i2_r32 ... for the others
 ISSUE  ?= 4
 ifeq ($(filter 1 2 4,$(ISSUE)),)
   $(error ISSUE=$(ISSUE): the core has 1, 2 or 4 issues)
 endif
 include $(SYNDIR)/variant.mk
-export ISSUE BTB SQ SB ROB OOO
+export ISSUE BTB SQ SB ROB OOO DC
 
 PS     ?= 500
 JOBS   ?= 4

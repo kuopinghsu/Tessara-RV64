@@ -2,7 +2,10 @@
 source /syn/setup.tcl
 libs; lefs; read_verilog $O/netlist.v; link_design lv_top; rules; clean_cells
 timing "without wires"
-array set opt [list w $core(w) h $core(h) macros /syn/macros.tcl]; array set opt $::env(OPTS)
+# ways of the data cache: the netlist knows
+set ways 0; foreach i [[ord::get_db_block] getInsts] { if {[regexp {^g_dcc\[0\]\.g_w\[\d+\]\.u_dc_dat$} [string map {\\ {}} [$i getName]]]} { incr ways } }
+switch $ways { 4 { set h $core(h) } 8 { set h $core(h8) } default { puts "ERROR: no floorplan for a data cache with $ways ways"; exit 1 } }
+array set opt [list w $core(w) h $h macros /syn/macros.tcl]; array set opt $::env(OPTS)
 set W $opt(w); set H $opt(h)
 initialize_floorplan -site FreePDK45_38x28_10R_NP_162NW_34O -die_area "0 0 $W $H" -core_area "10.07 11.2 [expr {$W - 10.07}] [expr {$H - 11.2}]"
 source $P/tracks_1.2.0.info

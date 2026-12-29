@@ -1,5 +1,6 @@
 # Positions of the memories: lower left corner in um, orientation.  Sizes are those of the OpenRAM macros.
-# For the default sizes of the cores with 1, 2 and 4 issues; other options (BTB=4096, LV_IC_WAYS) have other memories.
+# For the default sizes of the cores with 1, 2 and 4 issues, and 4 or 8 ways of the data cache (ways, from floorplan.tcl); other
+# options (BTB=4096, LV_IC_WAYS) have other memories.
 # Pins of a macro with one port (R0): data at the bottom edge, address, enable and clock at the left edge near the bottom.
 # With two ports: write port as before, read data at the top edge, read address mostly at the right edge.
 #
@@ -12,6 +13,9 @@ set xc [expr {$xl + $w + $g}]; set xe [expr {$xr - $g}]
 set ch 28.0; set p [expr {2 * $h + $ch}]         ;# channel, height of a pair
 proc pair {side y a b} { upvar xl xl xr xr h h ch ch       ;# a below, b above the channel
   if {$side eq "l"} { put $a $xl $y R180; put $b $xl [expr {$y + $h + $ch}] MY } else { put $a $xr $y MX; put $b $xr [expr {$y + $h + $ch}] R0 } }
+proc dc_tags {copies} { upvar xc xc xe xe yl yl ways ways   ;# below the second level TLB, copy 0 on the left, copy 1 on the right; ways 4 to 7 below ways 0 to 3
+  foreach c $copies { for {set t 0} {$t < $ways / 4} {incr t} { set y [expr {$yl - ($t + 1) * (28.0 + 133.425)}]
+    if {$c == 0} { put "g_dcc\[$c\].g_t\[$t\].u_dc_tag" $xc $y MX } else { put "g_dcc\[$c\].g_t\[$t\].u_dc_tag" [expr {$xe - 278.405}] $y R180 } } } }
 if {$ISSUE != 4} {
 # ---- fetch: the next address goes from the predictor to all of these memories in one cycle
 set y0 11.2; set yt [expr {$y0 + $p + 16.8}]; set y1 [expr {$yt + 163.93 + 21.0}]; set ye [expr {$y1 + $p}]
@@ -31,15 +35,18 @@ set yl [expr {$opt(h) - 11.2 - 261.665}]; set y3 [expr {$yl - 28.0 - $p}]; set y
 put u_stlb $xl $yl R0
 foreach {c s} {0 l 1 r} {
   pair $s $y2 "g_dcc\[$c\].g_w\[0\].u_dc_dat" "g_dcc\[$c\].g_w\[1\].u_dc_dat"
-  pair $s $y3 "g_dcc\[$c\].g_w\[2\].u_dc_dat" "g_dcc\[$c\].g_w\[3\].u_dc_dat" }
-put {g_dcc[0].u_dc_tag} $xc [expr {$yl - 28.0 - 133.425}] MX
-put {g_dcc[1].u_dc_tag} [expr {$xe - 278.405}] [expr {$yl - 28.0 - 133.425}] R180
+  pair $s $y3 "g_dcc\[$c\].g_w\[2\].u_dc_dat" "g_dcc\[$c\].g_w\[3\].u_dc_dat"
+  for {set n 4} {$n < $ways} {incr n 2} {                    ;# more ways: more pairs below
+    pair $s [expr {$y2 - ($n / 2 - 1) * (16.8 + $p)}] "g_dcc\[$c\].g_w\[$n\].u_dc_dat" "g_dcc\[$c\].g_w\[[expr {$n + 1}]\].u_dc_dat" } }
+dc_tags {0 1}
 } elseif {$ISSUE == 1} {
 # ---- load and store with 1 issue: one copy, half of it on each side
 set yl [expr {$opt(h) - 11.2 - 261.665}]; set y3 [expr {$yl - 28.0 - $p}]
 put u_stlb $xl $yl R0
 pair l $y3 {g_dcc[0].g_w[0].u_dc_dat} {g_dcc[0].g_w[1].u_dc_dat}; pair r $y3 {g_dcc[0].g_w[2].u_dc_dat} {g_dcc[0].g_w[3].u_dc_dat}
-put {g_dcc[0].u_dc_tag} $xc [expr {$yl - 28.0 - 133.425}] MX
+if {$ways == 8} { set y2 [expr {$y3 - 16.8 - $p}]
+  pair l $y2 {g_dcc[0].g_w[4].u_dc_dat} {g_dcc[0].g_w[5].u_dc_dat}; pair r $y2 {g_dcc[0].g_w[6].u_dc_dat} {g_dcc[0].g_w[7].u_dc_dat} }
+dc_tags 0
 } else {
 # ==== 4 issues: 42 memories.  Fetch reads two banks in a cycle, bank 0 on the left and bank 1 on the right.  Two columns of memories on
 # each side, with a strip beside each for its address pins; the middle is as wide as the second level TLB.
@@ -60,8 +67,10 @@ put u_ic_tag [expr {($opt(w) - 733.31) / 2}] [expr {$ye + 21.0}] R0
 set y3 [expr {$opt(h) - 11.2 - $p}]; set yl [expr {$opt(h) - 11.2 - 261.665}]
 foreach {c s xa xb} [list 0 l $xl $xi 1 r $xj $xr] {
   quad $s $xa $y3 "g_dcc\[$c\].g_w\[0\].u_dc_dat" "g_dcc\[$c\].g_w\[1\].u_dc_dat"
-  quad $s $xb $y3 "g_dcc\[$c\].g_w\[2\].u_dc_dat" "g_dcc\[$c\].g_w\[3\].u_dc_dat" }
+  quad $s $xb $y3 "g_dcc\[$c\].g_w\[2\].u_dc_dat" "g_dcc\[$c\].g_w\[3\].u_dc_dat"
+  if {$ways == 8} { set y2 [expr {$y3 - 16.8 - $p}]          ;# a second row below
+    quad $s $xa $y2 "g_dcc\[$c\].g_w\[4\].u_dc_dat" "g_dcc\[$c\].g_w\[5\].u_dc_dat"
+    quad $s $xb $y2 "g_dcc\[$c\].g_w\[6\].u_dc_dat" "g_dcc\[$c\].g_w\[7\].u_dc_dat" } }
 put u_stlb [expr {($opt(w) - 893.58) / 2}] $yl R0
-put {g_dcc[0].u_dc_tag} $xc [expr {$yl - 28.0 - 133.425}] MX
-put {g_dcc[1].u_dc_tag} [expr {$xe - 278.405}] [expr {$yl - 28.0 - 133.425}] R180
+dc_tags {0 1}
 }

@@ -3,14 +3,14 @@
 # Top level: rtl/lv_top.sv, the core with its memory macros.  The macros stay black boxes; their timing comes from syn/lib when
 # that has the OpenRAM macros, before that from a provisional model (openram/export.py -p).
 # WIRE: wire capacitance per fanout in fF (3), SIZE_TIME: limit for the gate sizing in seconds (60)
-# ISSUE, BTB, SQ, SB, ROB, OOO: options of the core as for make, see docs/benchmarks.md
+# ISSUE, BTB, SQ, SB, ROB, OOO, DC: options of the core as for make, see docs/benchmarks.md
 # SV2V: sv2v of this computer; without it the one of the image tessara-rv64-sv2v (make -C syn tools) runs in a container
 # HIGH: time in ns from the rising to the falling clock edge, where the memories start to read (0.6, see "Clock" in docs/layout.md)
 # MEM: memory limit of a container (6g), more goes to swap.  If Docker runs out of memory, it stops these containers before any other one.
 set -e -o pipefail
 . "$(dirname "$0")/env.sh"; OUT=$(absolute "${OUT:-$ROOT/syn/build/synth$VARIANT}"); RTL=$(absolute "${RTL:-$ROOT/rtl}"); PS=${1:-800}; JOBS=${2:-4}
 LIBDIR=${LIBDIR:-$PDK/lib}; LIB=$LIBDIR/$LIBFILE; WIRE=${WIRE:-3}; HIGH=${HIGH:-0.6}; M=${MEM:-6g}
-DEF="-DLV_ISSUE=$ISSUE ${BTB:+-DLV_BTB_N=$BTB} ${SQ:+-DLV_SQ_N=$SQ} ${SB:+-DLV_SB_N=$SB} ${ROB:+-DLV_ROB_N=$ROB} ${OOO:+-DLV_OOO=$OOO}"
+DEF="-DLV_ISSUE=$ISSUE ${BTB:+-DLV_BTB_N=$BTB} ${SQ:+-DLV_SQ_N=$SQ} ${SB:+-DLV_SB_N=$SB} ${ROB:+-DLV_ROB_N=$ROB} ${OOO:+-DLV_OOO=$OOO} ${DC:+-DLV_DC_WAYS=$((DC / 4))}"
 mkdir -p "$OUT/lib"; rm -f "$OUT/timing.txt"; echo "$DEF" | sed "s/-DLV_//g; s/  */ /g; s/ $//" > "$OUT/core.txt"; echo "core: $(cat "$OUT/core.txt")"
 if grep -qs csb0 "$SRAM/lvram.v"; then cp "$SRAM/lvram.lib" "$SRAM/lvram.v" "$OUT/lib/"; echo "memories: $SRAM" > "$OUT/memories.txt"
 else python3 "$ROOT/syn/openram/export.py" -p "$OUT/lib" > "$OUT/memories.txt"; fi

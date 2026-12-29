@@ -8,12 +8,13 @@ case $SYSTEM in MINGW*|MSYS*|CYGWIN*)
 absolute() { case $1 in /*) printf '%s\n' "$1" ;; *) printf '%s\n' "$PWD/$1" ;; esac; }     # Docker takes a relative path for the name of a volume
 export ISSUE=${ISSUE:-4}
 case $ISSUE in 1|2|4) ;; *) echo "ISSUE=$ISSUE: the core has 1, 2 or 4 issues" >&2; exit 1 ;; esac
+case ${DC:-16} in 16|32|64) ;; *) echo "DC=$DC: the data cache has 16, 32 or 64 KiB" >&2; exit 1 ;; esac
 export PERIOD_PS=${PERIOD_PS:-1667}             # clock of the layout, 600 MHz: about 95 % of what the synthesis reaches
 export PDK=${PDK:-$HOME/opt/nangate} SRAM=$(absolute "${SRAM:-$ROOT/syn/lib}") IMAGE=${IMAGE:-ghcr.io/librelane/librelane:3.0.4}
 TOOLS=tessara-rv64-tools; SV2V_IMAGE=tessara-rv64-sv2v; LIBFILE=NangateOpenCellLibrary_typical.lib
 HOST=${SYSTEM}_$(uname -m)                         # part of the name of programs compiled here: a folder may be used from two systems
 # the results of a core have its options in the name, the issues always: build/synth_i4, build/pnr_i4, build/synth_i2_r32 ...
-VARIANT=_i$ISSUE${BTB:+_b$BTB}${SQ:+_q$SQ}${SB:+_s$SB}${ROB:+_r$ROB}${OOO:+_o$OOO}
+VARIANT=_i$ISSUE${BTB:+_b$BTB}${SQ:+_q$SQ}${SB:+_s$SB}${ROB:+_r$ROB}${OOO:+_o$OOO}${DC:+_d$DC}
 # On Linux a container works as root, and so do its files.  Docker on macOS and rootless Docker map them to the user.
 if [ -z "${DOCKER_USER+set}" ]; then
   DOCKER_USER=

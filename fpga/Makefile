@@ -11,7 +11,7 @@ make boot           compile only the boot program and the self test
 make gui            open the project of make bit in Vivado
 make clean          remove the results of this configuration;  make distclean: all of them
 Options: ISSUE=1|2|4 instructions per cycle (2), 4: with smaller queues;  MHZ= clock of the core;  BTB= SQ= SB= ROB= OOO= as in the main Makefile
-         VIVADO= path of vivado;  JOBS= threads
+         DC=16|32|64 KiB of data cache (16);  VIVADO= path of vivado;  JOBS= threads
 endef
 
 ISSUE ?= 2
@@ -28,6 +28,14 @@ ifeq ($(filter 1 2 4,$(ISSUE)),)
 endif
 # With its normal sizes the core with 4 issues is larger than the XCKU5P, with these it fits (docs/fpga.md).  The options below come first.
 SIZES_4 := LV_ROB_N:64 LV_NPI:96 LV_NSNAP:8 LV_IQ_INT:8 LV_IQ_MEM:12 LV_IQ_FP:8 LV_LQ_N:16 LV_SB_N:4 LV_NSP:0 LV_MSHR_N:4 LV_EV_N:2 LV_PS_DEG:3
+# ways of 4 KiB; every width has 16 KiB here without DC=
+DC_W_16 := 4
+DC_W_32 := 8
+DC_W_64 := 16
+DC_W    := $(DC_W_$(or $(strip $(DC)),16))
+ifeq ($(DC_W),)
+  $(error DC=$(DC): the data cache has 16, 32 or 64 KiB)
+endif
 
 # the newest Vivado of the usual folders, or the one in the search path
 ifeq ($(OS),Windows_NT)
@@ -48,7 +56,7 @@ ADDR  ?= 0x80000000
 A1    ?= 0
 export PROG ADDR A1
 # with a colon: vivado.bat on Windows would break an argument at an equals sign
-DEFS  := LV_ISSUE:$(ISSUE) $(if $(BTB),LV_BTB_N:$(BTB)) $(if $(SQ),LV_SQ_N:$(SQ)) $(if $(SB),LV_SB_N:$(SB)) $(if $(ROB),LV_ROB_N:$(ROB)) $(if $(OOO),LV_OOO:$(OOO))
+DEFS  := LV_ISSUE:$(ISSUE) $(if $(BTB),LV_BTB_N:$(BTB)) $(if $(SQ),LV_SQ_N:$(SQ)) $(if $(SB),LV_SB_N:$(SB)) $(if $(ROB),LV_ROB_N:$(ROB)) $(if $(OOO),LV_OOO:$(OOO)) LV_DC_WAYS:$(DC_W)
 DEFS  += $(foreach s,$(SIZES_$(ISSUE)),$(if $(filter $(firstword $(subst :, ,$s)):%,$(DEFS)),,$s))
 TCL    = $(VIVADO) -mode batch -notrace -nojournal -log build/$(NAME)_$1.log -source flow.tcl -tclargs $1 $(BOARD) $(OUT) $(MHZ) $(JOBS) $(DEFS)
 
