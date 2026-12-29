@@ -24,6 +24,7 @@ In short:
 | `BTB=` | `LV_BTB_N` | 0, or 64 to 16384 entries, power of two | 2048, with `ISSUE=1` and `2` 1024 |
 | `SQ=` | `LV_SQ_N` | 4 to 64 entries, power of two, at least twice `ISSUE` | 16 |
 | `SB=` | `LV_SB_N` | 0, or 2 to 64 entries, power of two | 8 |
+| `DC=` | `LV_DC_WAYS` | [size of the D-cache](#data-cache) in KiB: 16, 32, 64 | 32, with `ISSUE=1` and `2` 16 |
 | `ROB=` | `LV_ROB_N` | 4 to 256 entries, power of two, at least twice `ISSUE` | 128, with `ISSUE=2` 64, with `ISSUE=1` 32 |
 | `OOO=` | `LV_OOO` | 1: out of order, 0: in order | 1 |
 
@@ -67,7 +68,7 @@ The issue width also sets the other sizes. They have macros of their own, see [i
 | Load queue | 16 | 32 | 32 |
 | Memory issue queue | 8 | 12 | 24 |
 
-Caches are the same everywhere: 32 KiB for instructions, 16 KiB for data, no second level.
+The I-cache has 32 KiB everywhere. The [D-cache](#data-cache) has 16 KiB with 1 and 2 issues and 32 KiB with 4. There is no second level.
 
 ## Method
 
@@ -84,6 +85,7 @@ Caches are the same everywhere: 32 KiB for instructions, 16 KiB for data, no sec
   the same issue width.
 * The tables were measured with 4 [miss registers](#miss-registers) in the D-cache. There are 8 now: `memcpy` is 41 to 55 % faster and `spmv` 1 to 4 %. Of the other programs only two
   change by more than 1 %, `median` (-4.7 %) and `vvadd` (-1.3 %) with 4 issues.
+* With 4 issues the tables were measured with a [D-cache](#data-cache) of 16 KiB. The core has 32 KiB now, which makes it 2.3 % faster over the 12 programs.
 * With 4 issues the tables were measured without the [port for store addresses](#a-port-for-store-addresses), which has been added since then (`LV_NSP=0` leaves it out). It makes the
   core 1.5 % faster over the 12 programs.
 * Results per cycle say nothing about the clock. A wider core or a larger buffer can cost clock frequency; see
@@ -199,8 +201,8 @@ the place of a load, and at most seven instructions start.
 ## Miss registers
 
 A miss register holds a line on its way from the memory to the D-cache, an evict buffer a changed line on its way back. There are 8 and 4 of them (`LV_MSHR_N`, `LV_EV_N`), and the
-prefetcher reads up to 6 lines ahead (`LV_PS_DEG`). Before, it was 4, 2 and 3 lines. These programs (`sw/bench/membw.c`) work on arrays that are four times as large as
-the D-cache. The memory answers after 60 cycles and moves 16 bytes per cycle; the bytes are those that the program loads and stores.
+prefetcher reads up to 6 lines ahead (`LV_PS_DEG`). Before, it was 4, 2 and 3 lines. These programs (`sw/bench/membw.c`) work on arrays of 64 KiB, four times as much
+as the D-cache of 16 KiB with which this table was measured. The memory answers after 60 cycles and moves 16 bytes per cycle; the bytes are those that the program loads and stores.
 
 <!-- table miss -->
 | Bytes per cycle | 4 issues, before | **8 registers** | 16 | 2 issues, before | **8** | 1 issue, before | **8** |
@@ -240,6 +242,34 @@ the D-cache. The memory answers after 60 cycles and moves 16 bytes per cycle; th
   With 4 issues the best of the four is 621 MHz instead of 642. The longest path is the same as before, from a mispredicted branch to the reorder buffer, and has no part of the new logic.
 - With `sw/include/tessara_pmu.h` a program can count for itself how many misses are open and how often one has to wait, see [performance-counters.md](performance-counters.md).
 - The tables in the other sections were measured with 4 registers.
+
+## Data cache
+
+The D-cache has 16 KiB with 1 and 2 issues and 32 KiB with 4. `DC=16`, `DC=32` or `DC=64` chooses the size (`LV_DC_WAYS`, ways of 4 KiB). The programs in this table change with it:
+
+<!-- table dcache -->
+| Cycles with 4 issues | 16 KiB | **32 KiB** | 64 KiB | Speed, 32 KiB | Speed, 64 KiB |
+|---|--:|--:|--:|--:|--:|
+| rsort | 72,858 | 60,084 | 60,084 | +21.3 % | +21.3 % |
+| memcpy | 8,180 | 7,794 | 7,794 | +5.0 % | +5.0 % |
+| spmv | 16,991 | 16,544 | 14,822 | +2.7 % | +14.6 % |
+| **all 12 programs** | | | | **+2.3 %** | +3.2 % |
+| xgboost | 2,979,809 | 2,646,611 | 2,531,406 | +12.6 % | +17.7 % |
+| huffbench | 1,228,313 | 1,267,376 | 1,267,376 | -3.1 % | -3.1 % |
+| **Embench-IoT, all 19** | | | | **+0.5 %** | +0.7 % |
+<!-- end -->
+
+![Speed of five programs with a data cache of 16, 32 and 64 KiB](data_cache.png)
+
+- **`xgboost`** walks through the same 400 trees for each of 128 samples, 30 KiB from the beginning to the end. In a cache of 16 KiB no line is still there when the next sample needs it. The program has
+  20,447 misses with 16 KiB, 4,318 with 32 KiB and 110 with 64 KiB (event `DC_MISS`). What holds it back then are its branches, which depend on the data.
+- `rsort` and `memcpy` fit into 32 KiB with their data. `spmv` needs 64 KiB.
+- **`huffbench` is slower**, although it misses the cache less often. Its loads finish at other times, so the branch predictor learns in another order, and it predicts 60,323 branches wrong instead of 56,771.
+- The other 26 programs change by less than 0.05 %. With 16 KiB all 31 need exactly the cycles that they needed before the size became an option.
+- `membw` from the section above has arrays of 64 KiB and goes to the memory with every size. With 32 KiB its programs move up to 5 % more bytes per cycle, only `copy` moves 1 % less.
+- **Clock and area** with 4 issues, from the same synthesis as [below](#clock-and-area): 621 MHz with both sizes, the best of four random starts, and 2,498 instead of 2,449 kGE of logic (+2.0 %). The memories
+  of the cache are twice as large.
+- The tables in the other sections were measured with 16 KiB.
 
 ## Embench-IoT
 

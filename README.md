@@ -180,7 +180,7 @@ made are in [docs/benchmarks.md](docs/benchmarks.md).
 | Decoders against Spike: 55 million encodings in 6 machine states, all compressed instructions | `make decode` | 57 million cases, no difference |
 | All 4096 CSR addresses in M, S and U mode | `make csr` | 16 of 16, 12 million instructions |
 | Floating-point units against SoftFloat | `make fpu FPU_N=10000000` | 10 million results, no difference |
-| Directed tests: bugs found with Linux, Zephyr, random programs, the architecture tests and a review; memory protection, also with random regions; cache operations; Svinval, Zawrs, Svnapot, Svpbmt; pointer masking; what the profile RVB23 demands beyond the other suites; event counters and all kinds of events; instructions with constant time (Zkt); bus errors | `make directed` | 48 of 48, three of them with 7 more memory delays |
+| Directed tests: bugs found with Linux, Zephyr, random programs, the architecture tests and a review; memory protection, also with random regions; cache operations; Svinval, Zawrs, Svnapot, Svpbmt; pointer masking; what the profile RVB23 demands beyond the other suites; event counters and all kinds of events; instructions with constant time (Zkt); bus errors | `make directed` | 38 of 38, three of them with 7 more memory delays |
 | Debugger over JTAG: registers, memory, steps, breakpoints, reset, stopped clock; random programs stopped at any place | `make jtag` | 14 of 14 |
 | RISC-V architecture tests (riscv-arch-test, ACT4) | `make archtest` | 602 of 602, 7.3 million instructions; see below |
 | FreeRTOS, four programs | `make freertos` | 4 of 4, 14 million instructions |
@@ -192,7 +192,7 @@ The table is for the default core with 4 issues. With 2 issues everything but Ze
 68 random programs each.
 
 These results are from a complete run with 8 miss registers and the larger performance monitoring unit. Zephyr and Linux ran with 4 issues only; with 2 issues they passed with the
-version before.
+version before. Zfhmin, pointer masking, the D-cache of 32 KiB and 12 more directed tests, most of them for the profile RVB23, came later: the complete run with them has not ended yet.
 
 All of these except `make fpu` run in lockstep with Spike: every committed instruction is
 compared, including its result, traps with `mtval` and `stval`, every access to a device, and the memory at the end.
