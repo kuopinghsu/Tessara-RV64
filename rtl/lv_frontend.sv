@@ -31,10 +31,11 @@
 // cycle the data are there to be taken.
 //
 // Redirects come from the back end (be_rd) and, with lower priority, from the check before renaming
-// (dc_rd): direct jumps, and branches that only the direction tables know (late).  A page fault, access fault or bus error goes through the buffer with
-// the instruction and only becomes an exception when that reaches the commit.  A pending interrupt
-// takes the place of the next instruction in the same way.  In debug mode every fetch gets the
-// program of the debug module instead of the cache.
+// (dc_rd): direct jumps, and branches that only the direction tables know (late).  A page fault,
+// access fault or bus error goes through the buffer with the instruction and only becomes an
+// exception when that reaches the commit.  A pending interrupt takes the place of the next
+// instruction in the same way.  In debug mode every fetch gets the program of the debug module
+// instead of the cache.
 // ============================================================================
 module lv_frontend
   import lv_pkg::*;

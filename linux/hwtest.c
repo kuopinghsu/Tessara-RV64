@@ -43,7 +43,7 @@ static uint64_t walk(char *p, size_t size, int rounds) {
 }
 
 /* misaligned loads and stores trap, and the firmware does them.  All offsets around the end of a page, so they also cross lines and pages.
-   Not flh and fsh: neither OpenSBI nor Linux knows them there */
+   Not flh and fsh: OpenSBI does not know them there and would stop the system, see "Limits" in docs/architecture.md */
 #define LOAD(op, type) { type t; for (unsigned k = 0; k < sizeof t; k++) ((unsigned char *)&t)[k] = p[k]; \
   uint64_t x; asm volatile(#op " %0, 0(%1)" : "=r"(x) : "r"(p) : "memory"); ok &= x == (uint64_t)t; }
 #define FLOAD(op, type) { type t; asm volatile(#op " %0, 0(%1)" : "=f"(t) : "r"(p) : "memory"); ok &= !memcmp(&t, p, sizeof t); }

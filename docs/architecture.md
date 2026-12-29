@@ -104,7 +104,7 @@ Names that end in `.S` are programs in `sw/tests` (`make directed`). "ISA" stand
 | Ziccif | an aligned instruction of 32 bits is fetched in one piece, also while a store changes it | `lv_icache` | `patch.S` |
 | Ziccrse | `lr` and `sc` work in all of the cached memory, and a loop of them ends, whatever the interrupts in between do | `lv_lsu` | `lrsc.S` |
 | Ziccamoa | all of Zaamo works in the cached memory. Memory that is not cached and devices give an access fault | `lv_lsu` | ISA, ACT, `svpbmt.S` |
-| Zicclsm | **needs firmware:** a misaligned load or store traps, and M mode has to emulate it, as OpenSBI does | `lv_lsu` | the trap: ISA, ACT; with OpenSBI: `make linux-test` |
+| Zicclsm | **needs firmware:** a misaligned load or store traps, and M mode has to emulate it, as OpenSBI does, but not for `flh` and `fsh`: see [Limits](#limits) | `lv_lsu` | the trap: ISA, ACT; with OpenSBI: `make linux-test` |
 | Za64rs | a reservation covers 8 aligned bytes. An `sc` ends it, and so does a cache-block operation | `lv_lsu` | `lrsc.S` |
 | Zic64b | blocks of 64 bytes, the lines of both caches | `lv_pkg` | `cbo.S`, `cboz.S` |
 | Zicbom | complete | `lv_lsu`, `lv_dcache` | ACT, `cbo.S`, `cbo_err.S`, `cbo_evict.S`, random with a DMA device |
@@ -138,9 +138,10 @@ Names that end in `.S` are programs in `sw/tests` (`make directed`). "ISA" stand
 | Sscofpmf | overflow interrupts, filters by mode and `scountovf`. Beyond the profile: Smcntrpmf | `lv_csr` | `hpm.S`, Linux |
 | Ssu64xl | `sstatus.UXL` is always 2 | `lv_csr` | `smode.S` |
 
-**What firmware has to do.** OpenSBI does all of this when the device tree lists the extensions:
+**What firmware has to do.** OpenSBI does all of this when the device tree lists the extensions, except for two instructions in the first point:
 
-* emulate misaligned loads and stores (Zicclsm). Each of them costs a trap into M mode, so programs should avoid them
+* emulate misaligned loads and stores (Zicclsm). Each of them costs a trap into M mode, so programs should avoid them. OpenSBI cannot do it for `flh` and `fsh`,
+  and that is dangerous: see [Limits](#limits)
 * permit what is off after reset: Sstc and Svpbmt (`STCE` and `PBMTE` in `menvcfg`), Zicbom and Zicboz (`CBIE`, `CBCFE`, `CBZE`), the counters (`mcounteren`), and the
   traps and interrupts for S mode (`medeleg`, `mideleg`)
 * choose the events of the counters: their registers belong to M mode, so a kernel asks for them through the SBI
@@ -586,8 +587,12 @@ would need changes nearly everywhere, and faster memories first.
 * The debug module has no triggers (hardware breakpoints and watchpoints), no access to the bus while the core runs, and no
   abstract command for memory.
 * Memory protection has regions of 4 KiB and more, and no Smepmp.
-* Misaligned loads and stores trap and are emulated by firmware or the kernel. OpenSBI and Linux 6.12 do not do that for `flh` and `fsh`: a program gets
-  the signal `SIGBUS`.
+* Misaligned loads and stores trap, and firmware or the kernel emulates them. **A misaligned `flh` or `fsh` in any program stops the whole system with
+  OpenSBI 1.7:** it takes the two instructions of Zfhmin for vector instructions and reads a vector register that this core does not have ("Failed to
+  access CSR 0xc20 from M-mode"). The source of version 1.9 has the same code. The way out is a kernel that asks OpenSBI to pass these traps on (SBI
+  extension FWFT, feature `MISALIGNED_EXC_DELEG`). In the simulation with OpenSBI 1.7 the traps then arrive in S mode, and nothing stops. Linux 6.16 asks
+  for it and sends such a program the signal `SIGBUS`, because it does not emulate the two instructions either. Linux 6.12, which `make linux-image`
+  builds, does not ask.
 * No second-level cache and no coherence with other bus masters: single core only,
   and DMA needs cache maintenance by software, with the instructions of Zicbom, or pages that are not cached.
 * A load that needs the data of the store directly before it takes about 10 cycles.
