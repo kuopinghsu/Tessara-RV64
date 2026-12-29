@@ -260,7 +260,9 @@ again:
   .endr
   csrw  mcountinhibit, x0
   csrr  s8, mcycle
-  li    a0, 0x80400000
+  srli  t1, s8, 63                     # zero.  The addresses need it, so that no load starts before the counters count:
+  li    a0, 0x80400000                 # a line that comes too early is not counted, and with enough ways it stays
+  add   a0, a0, t1
   li    t0, 64
   li    t2, 3 * 4096                   # not a stream
 1:
@@ -279,8 +281,8 @@ again:
   bltz  t0, fail
   sltiu t0, t0, 60
   beqz  t0, fail
-  csrr  t0, mhpmcounter4
-  sltiu t1, t0, 60
+  csrr  t0, mhpmcounter4               # 64, some more on a wrong path
+  sltiu t1, t0, 64
   bnez  t1, fail
   sltiu t1, t0, 80
   beqz  t1, fail
