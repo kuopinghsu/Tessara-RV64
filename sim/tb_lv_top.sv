@@ -25,14 +25,14 @@ module tb_top import lv_pkg::*; (
   input  logic [63:0]   mtime,
   input  logic          irq_msip, irq_mtip, irq_meip, irq_seip,
   output logic          wfi_idle,
-  output logic          arvalid, input logic arready, output logic [39:0] araddr, output logic [3:0] arid,
+  output logic          arvalid, input logic arready, output logic [39:0] araddr, output logic [AXI_IDW-1:0] arid,
   output logic [7:0]    arlen, output logic [2:0] arsize, output logic [1:0] arburst,
-  input  logic          rvalid, output logic rready, input logic [127:0] rdata, input logic [3:0] rid,
+  input  logic          rvalid, output logic rready, input logic [127:0] rdata, input logic [AXI_IDW-1:0] rid,
   input  logic [1:0]    rresp, input logic rlast,
-  output logic          awvalid, input logic awready, output logic [39:0] awaddr, output logic [3:0] awid,
+  output logic          awvalid, input logic awready, output logic [39:0] awaddr, output logic [AXI_IDW-1:0] awid,
   output logic [7:0]    awlen, output logic [2:0] awsize, output logic [1:0] awburst,
   output logic          wvalid, input logic wready, output logic [127:0] wdata, output logic [15:0] wstrb, output logic wlast,
-  input  logic          bvalid, output logic bready, input logic [3:0] bid, input logic [1:0] bresp,
+  input  logic          bvalid, output logic bready, input logic [AXI_IDW-1:0] bid, input logic [1:0] bresp,
   // commit
   output logic [3:0]    c_v, c_rdv, c_fp, c_rvc,       // [DW-1:0] are used
   output logic [4:0]    c_rd   [0:3],
@@ -45,6 +45,9 @@ module tb_top import lv_pkg::*; (
   output logic [11:0]   perf,
   output logic [3:0]    nstart,       // instructions that leave the queues in this cycle
   output logic [6:0]    pmp_n,        // number of PMP entries, for the reference model
+  output logic [4:0]    hpm_n,        // number of event counters, for the reference model
+  output logic [2:0]    dw,           // instructions per cycle
+  output logic [63:0]   evs    [0:127],  // how often each event has happened outside of debug mode, see lv_pkg.sv
   // debugging
   input  logic          dbg_rst_n, jtag_tck, jtag_tms, jtag_tdi, jtag_trst_n,
   output logic          jtag_tdo, ndmreset, dbg_clk_req,
@@ -54,6 +57,11 @@ module tb_top import lv_pkg::*; (
   output logic [63:0]   mtval, stval
 );
   assign pmp_n = 7'(PMP_N);
+  assign hpm_n = 5'(HPM_N);
+  assign dw    = 3'(DW);
+  always_ff @(posedge clk)
+    for (int k = 0; k < EVT_N; k++)
+      evs[k] <= !rst_n ? '0 : u_top.u_core.dbg ? evs[k] : evs[k] + 64'((k < EVT_M) ? u_top.u_core.hpm_ev.many[k%EVT_M] : EVT_W'(u_top.u_core.hpm_ev.one[(k < EVT_M) ? EVT_M : k]));
   lv_top u_top (
     .clk, .rst_n, .boot_pc, .dram_end, .mtime, .irq_msip, .irq_mtip, .irq_meip, .irq_seip, .wfi_idle,
     .dbg_rst_n, .jtag_tck, .jtag_tms, .jtag_tdi, .jtag_trst_n, .jtag_tdo, .jtag_tdo_oe(), .ndmreset, .dbg_clk_req,

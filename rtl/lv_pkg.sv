@@ -221,20 +221,56 @@ package lv_pkg;
 `ifndef LV_IC_WAYS
   `define LV_IC_WAYS 8
 `endif
-  localparam int unsigned IC_WAYS   = `LV_IC_WAYS;    // power of two; 4 KiB each
-  localparam int unsigned DC_WAYS   = 4;
-  localparam int unsigned SETS      = 64;
-  localparam int unsigned SET_W     = 6;
-  localparam int unsigned TAG_W     = PAW - 12;
+  localparam int unsigned IC_WAYS = `LV_IC_WAYS;    // power of two; 4 KiB each
+  localparam int unsigned DC_WAYS = 4;
+  localparam int unsigned SETS    = 64;
+  localparam int unsigned SET_W   = 6;
+  localparam int unsigned TAG_W   = PAW - 12;
   // The lowest bits of the D-cache tags are flip-flops: they choose the way before the SRAM has delivered
   // the rest of the tag.  No two lines of a set have the same ones (see the fill engine in lv_dcache).
-  localparam int unsigned PTG_W     = 8;
-  localparam int unsigned DTG_W     = TAG_W - PTG_W;  // D-cache tag in the SRAM
-  localparam int unsigned NMSHR     = 4;
-  localparam int unsigned MSW       = $clog2(NMSHR);
+  localparam int unsigned PTG_W   = 8;
+  localparam int unsigned DTG_W   = TAG_W - PTG_W;  // D-cache tag in the SRAM
+  // Miss registers of the D-cache: lines on their way from the memory, demand misses and prefetches.  4, 8 or 16
+`ifndef LV_MSHR_N
+  `define LV_MSHR_N 8
+`endif
+  localparam int unsigned NMSHR = `LV_MSHR_N;
+  localparam int unsigned MSW   = $clog2(NMSHR);
+  // Evict buffers of the D-cache: lines on their way to the memory, until its answer.  2 or 4
+`ifndef LV_EV_N
+  `define LV_EV_N 4
+`endif
+  localparam int unsigned NEV = `LV_EV_N;
+  localparam int unsigned EVW = $clog2(NEV);
+  // Fill buffers of the I-cache, 2 or 4, and lines that are fetched ahead after a miss, at most one fewer
+`ifndef LV_IC_FB_N
+  `define LV_IC_FB_N 2
+`endif
+  localparam int unsigned NFB = `LV_IC_FB_N;
+  localparam int unsigned FBW = $clog2(NFB);
+`ifndef LV_IC_PF_N
+  `define LV_IC_PF_N 1
+`endif
+  localparam int unsigned IC_PF    = `LV_IC_PF_N;
+  // Reads that can be open on the bus, one of them is not cached
+  localparam int unsigned BUS_RD_N = NMSHR + NFB + 1;
+  // Stream prefetcher of the D-cache: streams, a power of two; lines that a stream runs ahead, 1 to 15; miss registers that have to be
+  // free before it takes one, so that the others stay for loads and stores
+`ifndef LV_PS_N
+  `define LV_PS_N 4
+`endif
+  localparam int unsigned PS_N = `LV_PS_N;
+`ifndef LV_PS_DEG
+  `define LV_PS_DEG 6
+`endif
+  localparam int unsigned PS_DEG = `LV_PS_DEG;
+`ifndef LV_PS_FREE
+  `define LV_PS_FREE 2
+`endif
+  localparam int unsigned PS_FREE   = `LV_PS_FREE;
   localparam int unsigned ITLB_N    = 16;
   localparam int unsigned DTLB_N    = 32;
-  localparam int unsigned STLB_SETS = 128;            // unified second-level TLB
+  localparam int unsigned STLB_SETS = 128;          // unified second-level TLB
   localparam int unsigned STLB_WAYS = 4;
   localparam int unsigned ASIDW     = 16;
   // Physical memory protection: entries that can be written, 1 to 64; the others of the 64 read as zero
@@ -242,12 +278,150 @@ package lv_pkg;
   `define LV_PMP_N 16
 `endif
   localparam int unsigned PMP_N = `LV_PMP_N;
-  // Event counters mhpmcounter3 and up, 1 to 29; the others read as zero
+  // Performance monitoring: counters mhpmcounter3 and up, 1 to 29; the others read as zero
 `ifndef LV_HPM_N
-  `define LV_HPM_N 4
+  `define LV_HPM_N 8
 `endif
   localparam int unsigned HPM_N = `LV_HPM_N;
-  typedef logic [15:0][2:0] evt_t;  // how often each event happens in a cycle, see the end of lv_core.sv
+  // Events: mhpmevent has EVT_S bits to choose one of EVT_N.  Those below EVT_M can count several in a cycle, the others one: where more
+  // can happen together, lv_ev_ser hands them on one after the other.  The numbers are documented in docs/performance-counters.md and used by
+  // the device tree and by programs: do not change them.
+  localparam int unsigned EVT_S = 7;
+  localparam int unsigned EVT_N = 1 << EVT_S;
+  localparam int unsigned EVT_M = 32;
+  localparam int unsigned EVT_W = (BUS_RD_N > 15) ? 5 : 4;  // the largest ones: reads on the bus, instructions that start (8)
+  typedef struct packed {
+    logic [EVT_N-1:EVT_M]        one;
+    logic [EVT_M-1:0][EVT_W-1:0] many;
+  } evt_t;
+  localparam int unsigned EV_CYCLES = 1,  // cycles
+  EV_INSTRET = 2,  // instructions that retire
+  EV_BR_EXEC = 3,  // branches and indirect jumps executed, also on a wrong path
+  EV_BR_MISP = 4,  // ... mispredicted
+  EV_IC_MISS = 5,  // lines requested by the instruction cache
+  EV_DC_MISS = 6,  // ... by the data cache for loads, stores and page table walks
+  EV_WALK = 7,  // page table walks
+  EV_LOAD = 8,  // loads
+  EV_STORE = 9,  // stores, also SC, AMO and cbo.zero
+  EV_FE_EMPTY = 10,  // cycles without an instruction from the front end
+  EV_DS_STALL = 11,  // cycles in which an instruction waits for its queue
+  EV_TRAP = 12,  // traps
+  EV_IRQ = 13,  // ... interrupts
+  EV_LD_CANCEL = 14,  // cycles in which readers of a load are issued again
+  EV_ORDER = 15,  // order of loads and stores was wrong: starts again behind it
+  // the slots of dispatch, DW in each cycle that is not spent in WFI: 16 = 17 + 18 + 19 + 20
+  EV_SLOTS = 16, EV_SLOTS_DISP = 17,  // an instruction goes
+  EV_SLOTS_FE = 18,  // empty, because the front end has not delivered
+  EV_SLOTS_BE = 19,  // empty, because there is no room behind it
+  EV_SLOTS_REC   = 20,  // empty, because the pipeline starts again after a wrong path, a trap or a flush
+  EV_SLOTS_MEM   = 21,  // those of 19 with an unfinished load as the oldest instruction, or with a full store buffer
+  EV_STARTED = 22,  // instructions that leave the queues, again after a cancelled load
+  EV_MSHR_SUM = 23,  // miss registers in use, summed over the cycles
+  EV_BUS_RD_SUM = 24,  // reads on the bus without their last beat, summed over the cycles
+  EV_BR_RET = 25,  // branches and jumps that retire
+  EV_BR_COND = 26,  // conditional branches executed, also on a wrong path
+  EV_FP_RET = 27,  // instructions that retire and write an FP register
+  EV_LD_MISS = 28,  // loads that retire and have missed the data cache
+  EV_LD_FWD = 29,  // loads that retire with data of a store that was still waiting
+  EV_DTLB_LD = 30,  // loads that retire and had no translation in the first-level TLB
+  EV_RETURN = 31,  // function returns that retire
+  // front end
+  EV_FETCH = 32,  // blocks from the instruction cache
+  EV_IC_PF = 33,  // lines requested in advance
+  EV_IC_WAIT = 34,  // cycles in which the fetch waits for its line
+  EV_IC_NOBUF = 35,  // ... and both fill buffers are in use
+  EV_IB_FULL = 36,  // cycles in which the fetch waits for room in the instruction buffer
+  EV_ITLB_MISS = 37,  // fetches without a translation in the first-level TLB
+  EV_ITLB_WAIT = 38,  // cycles in which the fetch waits for it
+  EV_PRED_FIX = 39,  // F2 has predicted another successor than the next block
+  EV_DEC_REDIR   = 40,  // the decode stage corrects the prediction: jump, call or return that the BTB did not have
+  EV_BTB_MISS = 41,  // those of 4 that were taken and not in the BTB
+  EV_MISP_DIR = 42,  // mispredicted conditional branches: 4 = 42 + 43 + 44
+  EV_MISP_RET = 43,  // ... returns
+  EV_MISP_IND = 44,  // ... other indirect jumps
+  // issue and execution
+  EV_START_0     = 48,  // cycles in which no instruction starts; 49 to 52: 1 to 4 start; 53: five or more
+  EV_ROB_FULL = 54,  // cycles in which an instruction waits for the reorder buffer
+  EV_IQI_FULL = 55,  // ... for its integer queue
+  EV_IQM_FULL = 56,  // ... for the memory queue
+  EV_IQF_FULL = 57,  // ... for the FP queue
+  EV_LQ_FULL = 58,  // ... for the load queue
+  EV_SQ_FULL = 59,  // ... for the store queue
+  EV_NO_REG = 60,  // ... for physical registers
+  EV_NO_SNAP     = 61,  // ... for a checkpoint of the rename maps: none is free, or the group has more branches than NSN
+  EV_DIV_BUSY = 62,  // cycles in which the integer divider works
+  EV_FDIV_BUSY = 63,  // ... the FP divider
+  // memory
+  EV_LD_RETRY = 64,  // loads that start again from the load queue
+  EV_LD_WAIT_ST  = 65,  // a load has to wait for the data of an older store; again if they are not there at the next attempt
+  EV_LD_WAIT_STA = 66,  // ... for the addresses of the older stores
+  EV_MISS_WAIT = 67,  // a miss finds all miss registers in use; again at every attempt
+  EV_DTLB_ST = 68,  // stores that retire and had no translation in the first-level TLB
+  EV_STLB_I = 69,  // translations from the second-level TLB for fetches
+  EV_STLB_D = 70,  // ... for loads and stores
+  EV_WALK_I = 71,  // page table walks for fetches: 7 = 71 + 72
+  EV_WALK_D = 72,  // ... for loads and stores
+  EV_WALK_CYC = 73,  // cycles of page table walks
+  EV_DC_MISS_ST = 74,  // those of 6 for stores
+  EV_DC_PF = 75,  // lines that the data cache requests in advance
+  EV_DC_PF_USE = 76,  // ... and that the program has reached
+  EV_DC_WB = 77,  // lines written back
+  EV_SB_FULL = 78,  // cycles in which a committed store waits for the store buffer
+  EV_SB_JOIN = 79,  // stores that join an entry of the store buffer
+  // miss registers and bus
+  EV_MSHR_BUSY = 80,  // cycles with a miss register in use
+  EV_MSHR_FULL = 81,  // cycles with all of them in use
+  EV_EVB_FULL = 82,  // cycles with all evict buffers in use
+  EV_BUS_RD = 83,  // reads on the bus: 83 = 84 + 85 + 86
+  EV_BUS_RD_I = 84,  // ... lines for the instruction cache
+  EV_BUS_RD_D = 85,  // ... lines for the data cache
+  EV_UC_RD = 86,  // ... that are not cached
+  EV_BUS_RBEAT = 87,  // beats of read data
+  EV_BUS_RD_BUSY = 88,  // cycles with a read on the bus
+  EV_BUS_AR_WAIT = 89,  // cycles in which a read request waits for the bus
+  EV_BUS_WR = 90,  // writes on the bus: 90 = 77 + 91
+  EV_UC_WR = 91,  // ... that are not cached
+  EV_BUS_WBEAT = 92,  // beats of write data
+  EV_BUS_W_WAIT  = 93,  // cycles in which a write request, or data behind their request, wait for the bus
+  // retirement and system
+  EV_NO_RET = 96,  // cycles in which no instruction retires
+  EV_ROB_EMPTY = 97,  // cycles without an instruction in the reorder buffer
+  EV_HEAD_LD = 98,  // cycles in which the oldest instruction is an unfinished load
+  EV_PAGE_FAULT = 99,  // those of 12 for page faults
+  EV_AMO = 100,  // LR, SC and AMO
+  EV_SC_FAIL = 101,  // SC without success
+  EV_FENCE = 102,  // FENCE
+  EV_CSR = 103,  // CSR instructions
+  EV_WFI_CYC = 104,  // cycles in WFI
+  EV_RESTART = 105,  // restarts behind an instruction that changes the state of the machine
+  EV_SFENCE = 106,  // SFENCE.VMA and SFENCE.INVAL.IR
+  EV_FENCE_I = 107,  // FENCE.I
+  EV_XRET = 108,  // MRET and SRET
+  EV_INT_WAIT = 109,  // cycles in which an interrupt waits until it is taken
+  EV_CBO = 110;  // cache-block operations
+  // What the units report for them, see the end of lv_core.sv.  All of it comes from flip-flops or has little logic behind them.
+  typedef struct packed {  // front end
+    logic fetch, pf, ic_wait, ic_nobuf, ib_full, tlb, tlb_wait, fix;
+  } ev_fe_t;
+  typedef struct packed {  // reorder buffer
+    logic [DW-1:0] br, ret, fp;  // of the instructions that retire
+    logic empty, head_ld, restart;
+  } ev_rob_t;
+  typedef struct packed {  // load/store unit
+    logic [DW-1:0] ld_miss, ld_fwd, tlb_ld;  // of the loads that retire
+    logic tlb_st, retry, wait_st, wait_sta, sb_full, amo, sc_fail, fence, cbo;
+  } ev_ls_t;
+  typedef struct packed {  // data cache
+    logic [NMSHR-1:0] ms;  // miss registers in use
+    logic miss_st, full, pf, pf_use, sb_join, evb_full;
+  } ev_dc_t;
+  typedef struct packed {  // page table walker
+    logic l2i, l2d, wki, wkd, walk;
+  } ev_mm_t;
+  typedef struct packed {  // bus
+    logic [$clog2(BUS_RD_N + 1)-1:0] rd_n;  // reads without their last beat
+    logic rd_i, rd_d, rd_u, rbeat, ar_wait, wr_d, wr_u, wbeat, w_wait;
+  } ev_bus_t;
 
   // Cacheable physical range.  Everything below DRAM_BASE is strongly ordered
   // I/O; everything outside of both ranges raises an access fault.
@@ -1115,11 +1289,30 @@ package lv_pkg;
   endfunction
 
   // --------------------------------------------------------------------------
-  // AXI4 (128-bit data, 40-bit address, 4-bit ID)
+  // AXI4 (128-bit data, 40-bit address, 4-bit ID, 5 bits with 16 miss registers)
+  //   ID[3:2]: 00 D-cache, 01 I-cache, 10 uncached, 11 D-cache as well;  ID[1:0]: number of the buffer
+  // The miss registers 0 to 3 and the evict buffers have the IDs 0 to 3, the miss registers 4 to 7 the IDs 12 to 15; bit 4 is
+  // bit 3 of the number.  At most one read and one write with a given ID are open.
   // --------------------------------------------------------------------------
   localparam int unsigned AXI_DW = 128;
-  localparam int unsigned AXI_IDW = 4;
-  localparam logic [1:0] AXID_D = 2'b00, AXID_I = 2'b01, AXID_U = 2'b10;
+  localparam int unsigned AXI_IDW = (NMSHR > 8) ? MSW + 1 : 4;
+  localparam logic [1:0] AXID_I = 2'b01, AXID_U = 2'b10;
+  typedef logic [AXI_IDW-1:0] axid_t;
+  function automatic axid_t axid_d(
+      input logic [MSW-1:0] k
+  );  // ID of the miss register or evict buffer k
+    logic [3:0] n;
+    n = 4'(k);
+    return AXI_IDW'({n[3], n[2], n[2], n[1:0]});
+  endfunction
+  function automatic logic axid_is_d(input axid_t i);
+    return i[3] == i[2];
+  endfunction
+  function automatic logic [MSW-1:0] axid_dn(input axid_t i);
+    logic [4:0] n;
+    n = 5'(i);
+    return MSW'({n[4:3], n[1:0]});
+  endfunction
 
   // --------------------------------------------------------------------------
   // Commit trace (simulation and performance counters)

@@ -43,8 +43,8 @@ Three numbers with slashes are those of the cores with 1, 2 and 4 issues.
 | Next-block table | 64 entries, flip-flops |
 | Direction predictor | TAGE: 8192 2-bit counters, plus 4 tagged tables of 512 entries with 8, 18, 36 and 64 bits of history; with 4 issues two banks of all of them |
 | Return stack | 16 |
-| I-cache | 32 KiB, 8 ways, 64-byte lines, next-line prefetch |
-| D-cache | 16 KiB, 4 ways, 64-byte lines, write-back, 4 outstanding misses, 4-stream prefetcher; a copy of tags and data for each load port |
+| I-cache | 32 KiB, 8 ways, 64-byte lines, 2 fill buffers (`LV_IC_FB_N`), next-line prefetch |
+| D-cache | 16 KiB, 4 ways, 64-byte lines, write-back, 8 miss registers (`LV_MSHR_N`), 4 evict buffers (`LV_EV_N`), 4-stream prefetcher; a copy of tags and data for each load port |
 | TLBs | 16 (I) and 32 (D) entries for 4K/2M/1G pages; 512-entry shared second level |
 | Physical memory protection | 16 entries, regions from 4 KiB on; one checker for fetch and one for each port of the memory pipeline |
 
@@ -87,7 +87,7 @@ The core has the mandatory extensions of the RISC-V profiles RVB23U64 and RVB23S
 |---|---|
 | RV64I, M, A, F, D, C, B (Zba, Zbb, Zbs), Zicsr, Zifencei, Zicond, Zcb, Zfa | complete |
 | Zimop, Zcmop, Zawrs, Zihintpause, Zihintntl, Zicbop | accepted, but nothing waits, and hints and prefetches have no effect |
-| Zicntr, Zihpm, Sscofpmf, Sscounterenw | `cycle`, `time`, `instret` and four counters for events |
+| Zicntr, Zihpm, Sscofpmf, Sscounterenw | `cycle`, `time`, `instret` and [eight counters for events](performance-counters.md). Beyond the profile: Smcntrpmf |
 | Zicbom, Zicboz, Zic64b | blocks of 64 bytes |
 | Za64rs, Ziccif, Ziccrse, Ziccamoa | a reservation covers 8 bytes; `lr`, `sc` and atomics work in all of the cached memory |
 | Zicclsm | **needs firmware:** a misaligned load or store traps, and M mode has to emulate it, as OpenSBI does; `make linux-test` checks this |
@@ -223,7 +223,7 @@ How they work:
 * The cache first lets every fill and every write-back of this line end: a fill that was requested earlier can bring old data.
   Then it probes the tags in the way of a prefetch, and a dirty line takes the way of an eviction.
 * The operation is complete when the line is in an evict buffer. The next `fence` waits for the answer of the bus, so a loop over a
-  buffer uses both evict buffers.
+  buffer uses all evict buffers.
 * `menvcfg` and `senvcfg` decide what S and U mode may do. With `CBIE` = 1 an invalidate is carried out as a flush, so that a lower mode
   cannot bring back old data. The decoder knows this, so the cache only sees the operation that has to be done.
 * The right to read is enough. A violation is reported as a page fault or access fault of a store, with the address from the register.
@@ -276,25 +276,13 @@ number of pages. An `sfence.vma` also empties them completely, whatever its oper
   hart can write to the reserved memory, so only an interrupt could end a real wait. They never reach a time limit, so `mstatus.TW`
   does not make them trap.
 
-**Event counters (Zihpm, Sscofpmf).** `mhpmcounter3` to `mhpmcounter6` count events. `LV_HPM_N` sets how many of these counters there are;
-the others read as zero. The lowest four bits of `mhpmevent` choose the event:
+**Event counters (Zihpm, Sscofpmf, Smcntrpmf).** `mhpmcounter3` to `mhpmcounter10` count events of all parts of the core, see [performance-counters.md](performance-counters.md) for the
+list and how to find with it what limits a program.
 
-| | Event | | Event |
-|---|---|---|---|
-| 0 | none | 8 | loads |
-| 1 | cycles | 9 | stores, also `sc`, atomics and `cbo.zero` |
-| 2 | instructions | 10 | cycles without an instruction from the front end |
-| 3 | branches and indirect jumps, also on a wrong path | 11 | cycles in which an instruction waits for a place in a queue |
-| 4 | mispredicted ones of these | 12 | traps |
-| 5 | misses of the I-cache, without prefetches | 13 | interrupts |
-| 6 | misses of the D-cache, without prefetches | 14 | cycles in which instructions issue again, because a load was not ready in time |
-| 7 | page table walks | 15 | restarts, because a load ran ahead of a store to the same address |
-
-* Bits 62, 61 and 60 of `mhpmevent` stop the counter in M, S and U mode. Bit 63 is set when the counter passes zero. If it was clear before,
-  interrupt 13 becomes pending. `scountovf` shows S mode this bit of the counters that `mcounteren` allows.
-* `mcountinhibit` stops `cycle`, `instret` and every event counter.
+* Every unit has registers for its events. The choice of each counter and the addition take one more cycle each, so an event is in its counter a few cycles after it has happened.
+  The mode in which it happened travels with it, for the filters.
+* The counters are 64 bits wide. Some events add more than 1 in a cycle, such as the number of reads that are open on the bus.
 * `linux/tessara_rv64.dts` tells OpenSBI the numbers of the events. `perf_event_open` in Linux can then count and take samples.
-* Spike does not count events. In lockstep the values come from the core, and `sw/tests/hpm.S` checks them.
 
 **Addresses that do not exist.** Virtual addresses have 39 bits and physical ones 40. An address with other upper bits must fault
 and must not be cut to a valid one.
@@ -457,7 +445,8 @@ would need changes nearly everywhere, and faster memories first.
 * The issue width limits the list search loops of CoreMark: they reach two instructions per cycle (six
   instructions in 3 cycles), so more load ports would not help them. `ISSUE=4` does.
 * One store starts per cycle: on its own port with 4 issues, on load port 0 with 1 and 2.
-* Copies larger than the cache are limited by the four outstanding misses.
+* Copies larger than the cache are limited by the lines that can be on their way at the same time (`LV_MSHR_N`), see
+  [benchmarks.md](benchmarks.md#miss-registers).
 * The debug module has no triggers (hardware breakpoints and watchpoints), no access to the bus while the core runs, and no
   abstract command for memory.
 * Memory protection has regions of 4 KiB and more, and no Smepmp.

@@ -3,8 +3,9 @@
 #pragma once
 #include <memory>
 
-#define TESSARA_RV64_ISA "rv64imafdc_zicsr_zifencei_zicntr_zihpm_zicbom_zicbop_zicboz_zimop_zcb_zcmop_zawrs_zfa_zba_zbb_zbs_zicond_sscofpmf_sstc_svade_svinval_svnapot_svpbmt"
-#define TESSARA_RV64_HPM 4   // event counters, from mhpmcounter3 on
+#define TESSARA_RV64_ISA "rv64imafdc_zicsr_zifencei_zicntr_zihpm_zicbom_zicbop_zicboz_zimop_zcb_zcmop_zawrs_zfa_zba_zbb_zbs_zicond_smcntrpmf_sscofpmf_sstc_svade_svinval_svnapot_svpbmt"
+#define TESSARA_RV64_HPM 8     // event counters, from mhpmcounter3 on: the default, see tessara_rv64_counters
+#define TESSARA_RV64_EVT 127   // mhpmevent: the bits that choose the event
 
 // A program counter has 40 bits.  A target that is not a valid Sv39 address becomes another one that is not valid (lv_exu.sv).
 static inline reg_t tessara_rv64_pc(reg_t a) {
@@ -55,6 +56,23 @@ static inline reg_t tessara_rv64_cbz(processor_t* p, insn_t i, reg_t pc) {
   return pc + 4;
 }
 
+// n event counters.  Spike has event selectors, but its counters are zero.  Here they can be written, but do not count: the lockstep
+// comparison takes their values from the core
+static inline void tessara_rv64_counters(processor_t* p, int n) {
+  auto* s = p->get_state();
+  const reg_t run = (((reg_t(1) << n) - 1) << 3) | 5;
+  s->csrmap[CSR_MCOUNTINHIBIT] = s->mcountinhibit = std::make_shared<masked_csr_t>(p, CSR_MCOUNTINHIBIT, run, 0);
+  for (int i = 0; i < N_HPMCOUNTERS; i++) {
+    const reg_t a = CSR_MHPMEVENT3 + i;
+    s->mevent[i] = std::make_shared<masked_csr_t>(p, a, i < n ? MHPMEVENT_OF | MHPMEVENT_MINH | MHPMEVENT_SINH | MHPMEVENT_UINH | TESSARA_RV64_EVT : 0, 0);
+    s->csrmap[a] = s->mevent[i];
+    csr_t_p c;
+    if (i < n) c = std::make_shared<basic_csr_t>(p, CSR_MHPMCOUNTER3 + i, 0); else c = std::make_shared<const_csr_t>(p, CSR_MHPMCOUNTER3 + i, 0);
+    s->csrmap[CSR_MHPMCOUNTER3 + i] = c;
+    s->csrmap[CSR_HPMCOUNTER3 + i] = std::make_shared<counter_proxy_csr_t>(p, CSR_HPMCOUNTER3 + i, c);
+  }
+}
+
 static inline void tessara_rv64_choices(processor_t* p) {
   const insn_func_t w = tessara_rv64_wrs, z = tessara_rv64_cbz;
   p->register_custom_insn({MATCH_WRS_NTO, MASK_WRS_NTO, w, w, w, w, w, w, w, w});
@@ -73,19 +91,7 @@ static inline void tessara_rv64_choices(processor_t* p) {
   auto keep = [&](reg_t a, reg_t m) { s->csrmap[a] = std::make_shared<tessara_rv64_masked>(p, a, s->csrmap.at(a), m); };
   fix(CSR_MISA, s->misa->read());                                // extensions cannot be switched off
   fix(CSR_MVENDORID, 0); fix(CSR_MARCHID, 0); fix(CSR_MIMPID, 0);
-  // Spike has event selectors, but its counters are zero.  Here they can be written, but do not count: the lockstep comparison
-  // takes their values from the core
-  const reg_t run = (((reg_t(1) << TESSARA_RV64_HPM) - 1) << 3) | 5;
-  s->csrmap[CSR_MCOUNTINHIBIT] = s->mcountinhibit = std::make_shared<masked_csr_t>(p, CSR_MCOUNTINHIBIT, run, 0);
-  for (int i = 0; i < N_HPMCOUNTERS; i++) {
-    const reg_t a = CSR_MHPMEVENT3 + i;
-    s->mevent[i] = std::make_shared<masked_csr_t>(p, a, i < TESSARA_RV64_HPM ? MHPMEVENT_OF | MHPMEVENT_MINH | MHPMEVENT_SINH | MHPMEVENT_UINH | 15 : 0, 0);
-    s->csrmap[a] = s->mevent[i];
-    if (i >= TESSARA_RV64_HPM) continue;
-    auto c = std::make_shared<basic_csr_t>(p, CSR_MHPMCOUNTER3 + i, 0);
-    s->csrmap[CSR_MHPMCOUNTER3 + i] = c;
-    s->csrmap[CSR_HPMCOUNTER3 + i] = std::make_shared<counter_proxy_csr_t>(p, CSR_HPMCOUNTER3 + i, c);
-  }
+  tessara_rv64_counters(p, TESSARA_RV64_HPM);
   keep(CSR_MEDELEG, 0xB3FE);                                     // only causes that the core can raise: no misaligned fetch with C
   for (int i = 0; i < 16; i++) keep(CSR_PMPADDR0 + i, (1ull << 38) - 1);   // 40-bit physical addresses
 }

@@ -156,11 +156,17 @@ module lv_core
   vmctx_t ivm, dvm;
   logic fs_off, tvm, tw, tsr, pbmte, int_pend, wfi_wake;
   logic dbg, dbg_step, dbg_rv, rob_stp;
-  vpc_t       dbg_rpc;
-  logic [2:0] frm;
-  cbe_t       cbe;
-  evt_t       hpm_ev;
-  logic [2:0] ev_st;
+  vpc_t          dbg_rpc;
+  logic    [2:0] frm;
+  cbe_t          cbe;
+  evt_t          hpm_ev;
+  ev_fe_t        ev_fe;
+  ev_rob_t       ev_rob;
+  ev_ls_t        ev_ls;
+  ev_dc_t        ev_dcu;
+  ev_mm_t        ev_mm;
+  ev_bus_t       ev_bus;
+  logic    [2:0] ev_st;
   logic fencei, tlb_flush, pmp_upd;
   pmpe_t [PMP_N-1:0] pmp;
 
@@ -175,7 +181,8 @@ module lv_core
   tlbe_t        mm_ent;
   logic [DW-1:0] d_v, d_take;
   dec_t [DW-1:0] d_o;
-  logic i_arv, i_arr, i_arid, i_rv, i_rid, r_err, r_last, ev_ic;
+  logic i_arv, i_arr, i_rv, r_err, r_last, ev_ic;
+  logic [FBW-1:0] i_arid, i_rid;
   logic [PAW-1:0] i_ara;
   logic [  127:0] r_data;
   lv_frontend u_fe (
@@ -221,6 +228,7 @@ module lv_core
       .r_err,
       .r_last,
       .ev_icmiss (ev_ic),
+      .ev_fe,
       .ic_tag_req(sram_ic_tag_req),
       .ic_tag_rd (sram_ic_tag_rd),
       .ic_dat_req(sram_ic_dat_req),
@@ -1430,7 +1438,7 @@ module lv_core
   rob_t              cq_r;
   excrep_t           ex_csr;
   logic              cq_take;
-  logic [31:0] e0_csrinst;
+  logic    [   31:0] e0_csrinst;
   assign csr_go = x0_ok & (e0_p.fu == FU_CSR);
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
@@ -1452,7 +1460,7 @@ module lv_core
       cq_r   <= e0_r;
     end
   // the faulting instruction word is rebuilt for mtval
-  logic [ 4:0] e0_csrrd;
+  logic [4:0] e0_csrrd;
   assign e0_csrinst = {e0_p.imm[11:0], e0_p.imm[16:12], e0_p.op[2:0], e0_csrrd, 7'h73};
   // architectural rd is kept by the ROB; the CSR at the head is entry 'head'
   logic [4:0] rob_head_rd;
@@ -1888,9 +1896,10 @@ module lv_core
   logic cp_st_v, rp_v;
   rob_t cp_st_r, rp_r;
   excrep_t ex_ls;
-  logic d_arv, d_arr, d_rv, d_awv, d_awr, d_awid, d_wv, d_wr, d_wl, d_bv, d_bid, ev_dc, ev_walk;
+  logic d_arv, d_arr, d_rv, d_awv, d_awr, d_wv, d_wr, d_wl, d_bv, ev_dc, ev_walk;
+  logic [EVW-1:0] d_awid, d_bid;
   logic [PAW-1:0] d_ara, d_awa;
-  logic [1:0] d_arid, d_rid;
+  logic [MSW-1:0] d_arid, d_rid;
   logic [127:0] d_wd;
   logic uc_req, uc_we, uc_ack, uc_rsp, uc_err;
   logic [PAW-1:0] uc_addr;
@@ -2040,6 +2049,8 @@ module lv_core
       .uc_err,
       .ev_dcmiss (ev_dc),
       .ev_st,
+      .ev_ls,
+      .ev_dc     (ev_dcu),
       .tr_st_v   (trace_st_v),
       .tr_st_pa  (trace_st_pa),
       .tr_st_mask(trace_st_mask),
@@ -2078,6 +2089,7 @@ module lv_core
       .pt_data,
       .pt_err,
       .ev_walk,
+      .ev_mm,
       .stlb_req(sram_stlb_req),
       .stlb_rd (sram_stlb_rd)
   );
@@ -2120,6 +2132,7 @@ module lv_core
       .uc_rsp,
       .uc_rdata,
       .uc_err,
+      .ev_bus,
       .m_arvalid,
       .m_arready,
       .m_araddr,
@@ -2229,6 +2242,7 @@ module lv_core
       .dbg_rv,
       .dbg_rpc,
       .pe_replay,
+      .ev_rob,
       .trace
   );
 
@@ -2288,24 +2302,182 @@ module lv_core
       .wfi_wake
   );
 
-  // Events for mhpmevent.  The numbers are documented in docs/architecture.md and used by the device tree: do not change them.
+  // ================================================= performance monitoring: events
+  // The slots of dispatch.  Every cycle outside of WFI has DW of them, and those in which no instruction goes have one reason: the
+  // pipeline starts again (killing, and until the first instruction of the right path is in RN), or something behind is full, or
+  // the front end has not delivered.  x_*: from the last cycle; late signals only go into these registers.
+  logic [DW-1:0] x_v, x_go;
+  logic
+      x_kill,
+      x_wfi,
+      x_rd,
+      x_rne,
+      x_rns,
+      x_nr,
+      x_ns,
+      x_rest,
+      x_rec,
+      x_bad,
+      x_be,
+      x_ld,
+      x_sb,
+      x_stall,
+      x_csr;
+  logic x_rob, x_lq, x_sq, x_iqi, x_iqm, x_iqf;
+  assign x_stall = |(x_v & ~x_go);
+  assign x_rns   = x_nr | x_ns | x_rest;
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) begin
+      {x_v, x_go} <= '0;
+      {x_kill, x_wfi, x_rd, x_rne, x_nr, x_ns, x_rest, x_rec, x_bad, x_be, x_ld, x_sb, x_csr} <= '0;
+      {x_rob, x_lq, x_sq, x_iqi, x_iqm, x_iqf} <= '0;
+    end else begin
+      x_v <= ds_v;
+      x_go <= cgo;
+      x_kill <= killing;
+      x_wfi <= wfi_idle;
+      x_rd <= be_rd.valid;
+      x_rne <= ~(|rn_v);
+      x_nr <= (|rn_vr) & ~rn_nv;
+      x_ns <= |(rn_vr & ~rn_blk & ~rn_fit);
+      x_rest <= (|rn_v) & ~rn_v[0];  // the rest of a group, which starts with slot 0: the slots before it are not the fault of the front end
+      x_rec <= x_kill | x_rd | (x_rec & x_rne);
+      // these two belong to the group that has come to DS meanwhile
+      x_bad <= x_kill | (x_rec & x_rne);
+      x_be <= x_stall | x_rns;
+      x_ld <= ev_rob.head_ld;
+      x_sb <= ev_ls.sb_full;
+      x_csr <= csr_go;
+      x_rob <= ~fits(ds_v, rrdy);
+      x_lq <= ~fits(ds_v & isld, lrdy);
+      x_sq <= ~fits(ds_v & isst, srdy);
+      x_iqi <= 1'b0;
+      for (int k = 0; k < NIQ; k++) if (!fits(qs[k], ifree[k])) x_iqi <= 1'b1;
+      x_iqm <= ~fits(qs[NIQ], mfree);
+      x_iqf <= ~fits(qs[NIQ+1], ffree);
+    end
+  logic [EVT_W-1:0] n_go, n_lost, n_st;
+  logic l_rec, l_be;
+  assign n_go   = EVT_W'($countones(x_go & {DW{~x_kill}}));
+  assign n_lost = EVT_W'(DW) - n_go;
+  assign l_rec  = x_kill | (~x_stall & x_bad);
+  assign l_be   = ~l_rec & (x_stall | x_be);
+  assign n_st   = EVT_W'($countones({r_v, rm_v, rf_v}));
+  logic mp_cnd, mp_ret;  // the mispredicted branch
+  assign mp_cnd = bp_trn[br_sel].valid;
+  assign mp_ret = br_up[br_sel].ty == BT_RET;
   always_comb begin
     hpm_ev = '0;
-    hpm_ev[1] = 3'd1;  // cycles
-    hpm_ev[2] = 3'($countones(c_v));  // instructions
-    hpm_ev[3] = 3'($countones(br_v));  // branches and indirect jumps executed, also on a wrong path
-    hpm_ev[4] = 3'(|br_misp);  // ... mispredicted
-    hpm_ev[5] = 3'(ev_ic);  // lines requested by the instruction cache
-    hpm_ev[6] = 3'(ev_dc);  // ... by the data cache for loads and stores
-    hpm_ev[7] = 3'(ev_walk);  // page table walks
-    hpm_ev[8] = 3'($countones(c_ld));  // loads
-    hpm_ev[9] = ev_st;  // stores, also SC, AMO and cbo.zero
-    hpm_ev[10] = 3'(d_v == '0);  // cycles without an instruction from the front end
-    hpm_ev[11] = 3'(|(ds_v & ~dp_go));  // cycles in which an instruction waits for its queue
-    hpm_ev[12] = 3'(tr_v);  // traps
-    hpm_ev[13] = 3'(tr_v & tr_int);  // ... interrupts
-    hpm_ev[14] = 3'(|cancel);  // cycles in which readers of a load are issued again
-    hpm_ev[15] = 3'(pe_replay);  // order of loads and stores was wrong: starts again behind it
+    // several in a cycle
+    hpm_ev.many[EV_CYCLES] = EVT_W'(1);
+    hpm_ev.many[EV_INSTRET] = EVT_W'($countones(c_v));
+    hpm_ev.many[EV_BR_EXEC] = EVT_W'($countones(br_v));
+    hpm_ev.many[EV_BR_MISP] = EVT_W'(|br_misp);
+    hpm_ev.many[EV_IC_MISS] = EVT_W'(ev_ic);
+    hpm_ev.many[EV_DC_MISS] = EVT_W'(ev_dc);
+    hpm_ev.many[EV_WALK] = EVT_W'(ev_walk);
+    hpm_ev.many[EV_LOAD] = EVT_W'($countones(c_ld));
+    hpm_ev.many[EV_STORE] = EVT_W'(ev_st);
+    hpm_ev.many[EV_FE_EMPTY] = EVT_W'(d_v == '0);
+    hpm_ev.many[EV_DS_STALL] = EVT_W'(|(ds_v & ~dp_go));
+    hpm_ev.many[EV_TRAP] = EVT_W'(tr_v);
+    hpm_ev.many[EV_IRQ] = EVT_W'(tr_v & tr_int);
+    hpm_ev.many[EV_LD_CANCEL] = EVT_W'(|cancel);
+    hpm_ev.many[EV_ORDER] = EVT_W'(pe_replay);
+    if (!x_wfi) begin
+      hpm_ev.many[EV_SLOTS] = EVT_W'(DW);
+      hpm_ev.many[EV_SLOTS_DISP] = n_go;
+      hpm_ev.many[EV_SLOTS_REC] = {EVT_W{l_rec}} & n_lost;
+      hpm_ev.many[EV_SLOTS_BE] = {EVT_W{l_be}} & n_lost;
+      hpm_ev.many[EV_SLOTS_MEM] = {EVT_W{l_be & (x_ld | x_sb)}} & n_lost;
+      hpm_ev.many[EV_SLOTS_FE] = {EVT_W{~l_rec & ~l_be}} & n_lost;
+    end
+    hpm_ev.many[EV_STARTED] = n_st;
+    hpm_ev.many[EV_MSHR_SUM] = EVT_W'($countones(ev_dcu.ms));
+    hpm_ev.many[EV_BUS_RD_SUM] = EVT_W'(ev_bus.rd_n);
+    hpm_ev.many[EV_BR_RET] = EVT_W'($countones(ev_rob.br));
+    for (int n = 0; n < NBR; n++)
+    hpm_ev.many[EV_BR_COND] = hpm_ev.many[EV_BR_COND] + EVT_W'(bp_trn[n].valid);
+    hpm_ev.many[EV_FP_RET] = EVT_W'($countones(ev_rob.fp));
+    hpm_ev.many[EV_LD_MISS] = EVT_W'($countones(ev_ls.ld_miss));
+    hpm_ev.many[EV_LD_FWD] = EVT_W'($countones(ev_ls.ld_fwd));
+    hpm_ev.many[EV_DTLB_LD] = EVT_W'($countones(ev_ls.tlb_ld));
+    hpm_ev.many[EV_RETURN] = EVT_W'($countones(ev_rob.ret));
+    // front end
+    hpm_ev.one[EV_FETCH] = ev_fe.fetch;
+    hpm_ev.one[EV_IC_PF] = ev_fe.pf;
+    hpm_ev.one[EV_IC_WAIT] = ev_fe.ic_wait;
+    hpm_ev.one[EV_IC_NOBUF] = ev_fe.ic_nobuf;
+    hpm_ev.one[EV_IB_FULL] = ev_fe.ib_full;
+    hpm_ev.one[EV_ITLB_MISS] = ev_fe.tlb;
+    hpm_ev.one[EV_ITLB_WAIT] = ev_fe.tlb_wait;
+    hpm_ev.one[EV_PRED_FIX] = ev_fe.fix;
+    hpm_ev.one[EV_DEC_REDIR] = dc_rd.valid;
+    hpm_ev.one[EV_BTB_MISS] = (|br_misp) & br_tk[br_sel] & ~br_up[br_sel].way_v;
+    hpm_ev.one[EV_MISP_DIR] = (|br_misp) & mp_cnd;
+    hpm_ev.one[EV_MISP_RET] = (|br_misp) & ~mp_cnd & mp_ret;
+    hpm_ev.one[EV_MISP_IND] = (|br_misp) & ~mp_cnd & ~mp_ret;
+    // issue and execution
+    for (int k = 0; k < 5; k++) hpm_ev.one[EV_START_0+k] = n_st == EVT_W'(k);
+    hpm_ev.one[EV_START_0+5] = n_st >= EVT_W'(5);
+    hpm_ev.one[EV_ROB_FULL] = x_rob & ~x_kill;
+    hpm_ev.one[EV_IQI_FULL] = x_iqi & ~x_kill;
+    hpm_ev.one[EV_IQM_FULL] = x_iqm & ~x_kill;
+    hpm_ev.one[EV_IQF_FULL] = x_iqf & ~x_kill;
+    hpm_ev.one[EV_LQ_FULL] = x_lq & ~x_kill;
+    hpm_ev.one[EV_SQ_FULL] = x_sq & ~x_kill;
+    hpm_ev.one[EV_NO_REG] = x_nr & ~x_kill;
+    hpm_ev.one[EV_NO_SNAP] = x_ns & ~x_stall & ~x_kill;
+    hpm_ev.one[EV_DIV_BUSY] = dv_busy;
+    hpm_ev.one[EV_FDIV_BUSY] = fd_act;
+    // memory
+    hpm_ev.one[EV_LD_RETRY] = ev_ls.retry;
+    hpm_ev.one[EV_LD_WAIT_ST] = ev_ls.wait_st;
+    hpm_ev.one[EV_LD_WAIT_STA] = ev_ls.wait_sta;
+    hpm_ev.one[EV_MISS_WAIT] = ev_dcu.full;
+    hpm_ev.one[EV_DTLB_ST] = ev_ls.tlb_st;
+    hpm_ev.one[EV_STLB_I] = ev_mm.l2i;
+    hpm_ev.one[EV_STLB_D] = ev_mm.l2d;
+    hpm_ev.one[EV_WALK_I] = ev_mm.wki;
+    hpm_ev.one[EV_WALK_D] = ev_mm.wkd;
+    hpm_ev.one[EV_WALK_CYC] = ev_mm.walk;
+    hpm_ev.one[EV_DC_MISS_ST] = ev_dcu.miss_st;
+    hpm_ev.one[EV_DC_PF] = ev_dcu.pf;
+    hpm_ev.one[EV_DC_PF_USE] = ev_dcu.pf_use;
+    hpm_ev.one[EV_DC_WB] = ev_bus.wr_d;
+    hpm_ev.one[EV_SB_FULL] = ev_ls.sb_full;
+    hpm_ev.one[EV_SB_JOIN] = ev_dcu.sb_join;
+    // miss registers and bus
+    hpm_ev.one[EV_MSHR_BUSY] = |ev_dcu.ms;
+    hpm_ev.one[EV_MSHR_FULL] = &ev_dcu.ms;
+    hpm_ev.one[EV_EVB_FULL] = ev_dcu.evb_full;
+    hpm_ev.one[EV_BUS_RD] = ev_bus.rd_i | ev_bus.rd_d | ev_bus.rd_u;
+    hpm_ev.one[EV_BUS_RD_I] = ev_bus.rd_i;
+    hpm_ev.one[EV_BUS_RD_D] = ev_bus.rd_d;
+    hpm_ev.one[EV_UC_RD] = ev_bus.rd_u;
+    hpm_ev.one[EV_BUS_RBEAT] = ev_bus.rbeat;
+    hpm_ev.one[EV_BUS_RD_BUSY] = |ev_bus.rd_n;
+    hpm_ev.one[EV_BUS_AR_WAIT] = ev_bus.ar_wait;
+    hpm_ev.one[EV_BUS_WR] = ev_bus.wr_d | ev_bus.wr_u;
+    hpm_ev.one[EV_UC_WR] = ev_bus.wr_u;
+    hpm_ev.one[EV_BUS_WBEAT] = ev_bus.wbeat;
+    hpm_ev.one[EV_BUS_W_WAIT] = ev_bus.w_wait;
+    // retirement and system
+    hpm_ev.one[EV_NO_RET] = ~c_v[0];
+    hpm_ev.one[EV_ROB_EMPTY] = ev_rob.empty;
+    hpm_ev.one[EV_HEAD_LD] = x_ld;
+    hpm_ev.one[EV_PAGE_FAULT] = tr_v & ev_trap & ((ev_cause == EXC_IPAGE) | (ev_cause == EXC_LPAGE) | (ev_cause == EXC_SPAGE));
+    hpm_ev.one[EV_AMO] = ev_ls.amo;
+    hpm_ev.one[EV_SC_FAIL] = ev_ls.sc_fail;
+    hpm_ev.one[EV_FENCE] = ev_ls.fence;
+    hpm_ev.one[EV_CSR] = x_csr & ~ex_csr.v;
+    hpm_ev.one[EV_WFI_CYC] = wfi_idle;
+    hpm_ev.one[EV_RESTART] = ev_rob.restart;
+    hpm_ev.one[EV_SFENCE] = (sst == SY_ACT) & (sop == SYS_SFENCE);
+    hpm_ev.one[EV_FENCE_I] = fencei;
+    hpm_ev.one[EV_XRET] = ev_xret;
+    hpm_ev.one[EV_INT_WAIT] = int_pend;
+    hpm_ev.one[EV_CBO] = ev_ls.cbo;
   end
 
   // ==================================================================== trace
@@ -2348,8 +2520,27 @@ module lv_core
   if (PMP_N < 1 || PMP_N > 64) begin : g_e10
     $error("LV_PMP_N has to be 1 to 64");
   end
+  if (HPM_N < 1 || HPM_N > 29) begin : g_e17
+    $error("LV_HPM_N has to be 1 to 29");
+  end
   if (IC_WAYS != 2 ** $clog2(IC_WAYS)) begin : g_e11
     $error("LV_IC_WAYS has to be a power of two");
+  end
+  if (NMSHR != 4 && NMSHR != 8 && NMSHR != 16) begin : g_e13
+    $error("LV_MSHR_N has to be 4, 8 or 16");
+  end
+  if (NEV != 2 && NEV != 4) begin : g_e14
+    $error("LV_EV_N has to be 2 or 4");
+  end
+  if ((NFB != 2 && NFB != 4) || IC_PF < 1 || IC_PF >= NFB) begin : g_e15
+    $error("LV_IC_FB_N has to be 2 or 4, LV_IC_PF_N at least 1 and smaller");
+  end
+  if (PS_N < 2 || PS_N != 2 ** $clog2(
+          PS_N
+      ) || PS_DEG < 1 || PS_DEG > 15 || PS_FREE < 1 || PS_FREE >= NMSHR) begin : g_e16
+    $error(
+        "LV_PS_N has to be a power of two from 2 on, LV_PS_DEG 1 to 15, LV_PS_FREE at least 1 and smaller than LV_MSHR_N"
+    );
   end
 
 `ifndef SYNTHESIS

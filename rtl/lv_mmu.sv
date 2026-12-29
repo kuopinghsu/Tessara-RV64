@@ -62,6 +62,8 @@ module lv_mmu
     input  logic      [   63:0] pt_data,
     input  logic                pt_err,
     output logic                ev_walk,
+    // translations when they are finished: from the second level, by a walk
+    output ev_mm_t              ev_mm,
     // SRAM macro of the second-level TLB
     output stlb_req_t           stlb_req,
     input  stlb_rd_t            stlb_rd
@@ -94,7 +96,7 @@ module lv_mmu
   stlbe_t [STLB_WAYS-1:0] srd;
   stlbe_t                 swd;
   logic                   swe;
-  logic l2h_q;
+  logic                   l2h_q;
   logic   [          1:0] swp;  // round-robin way
   assign stlb_req.en    = swe | (st == S_L2RD);
   assign stlb_req.we    = swe;
@@ -184,6 +186,13 @@ module lv_mmu
   assign cause   = r_acc ? ((acc == ACC_X) ? EXC_IACCESS : (acc == ACC_R) ? EXC_LACCESS : EXC_SACCESS)
                          : ((acc == ACC_X) ? EXC_IPAGE   : (acc == ACC_R) ? EXC_LPAGE   : EXC_SPAGE);
   assign ev_walk = (st == S_L2CK) & ~l2h;
+  assign ev_mm = '{
+          l2i: i_done & l2h_q,
+          l2d: d_done & l2h_q,
+          wki: i_done & ~l2h_q,
+          wkd: d_done & ~l2h_q,
+          walk: (st == S_REQ) | (st == S_CHK)
+      };
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin

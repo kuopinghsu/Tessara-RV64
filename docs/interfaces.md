@@ -33,8 +33,13 @@ memories, made with OpenRAM; it has the same ports without the SRAM and trace po
 | `LV_BTB_N` | 1024, 1024, 2048 | branch targets: 0 (none) or a power of two from 64 to 16384. Changes the shape of the memory `btb` |
 | `LV_NB_N` | 64 | next-block table: a power of two |
 | `LV_IC_WAYS` | 8 | ways of the I-cache, 4 KiB each: a power of two. Changes the shape of the memory `ic_tag` |
+| `LV_MSHR_N` | 8 | miss registers of the D-cache: lines on their way from the memory. 4, 8 or 16; with 16 the bus has 5 bits for the ID |
+| `LV_EV_N` | 4 | evict buffers of the D-cache: lines on their way to the memory, until it answers. 2 or 4 |
+| `LV_PS_N`, `LV_PS_DEG` | 4, 6 | prefetcher of the D-cache: streams, a power of two from 2 on, and lines that a stream runs ahead, 1 to 15 |
+| `LV_PS_FREE` | 2 | miss registers that have to be free before the prefetcher takes one |
+| `LV_IC_FB_N`, `LV_IC_PF_N` | 2, 1 | fill buffers of the I-cache, 2 or 4, and lines that it fetches ahead after a miss, at most one fewer |
 | `LV_PMP_N` | 16 | entries of the physical memory protection that can be written: 1 to 64 |
-| `LV_HPM_N` | 4 | event counters: 1 to 29 |
+| `LV_HPM_N` | 8 | [event counters](performance-counters.md): 1 to 29 |
 | `LV_FP_LAT_FMA_S`, `_FMA_D`, `_CONV_S`, `_CONV_D`, `_MISC_S`, `_MISC_D` | 4, 5, 3, 3, 2, 2 | cycles of the floating-point units, see below |
 | `LV_RF_LUTRAM` | 0 | 1, for an FPGA: physical registers in LUT RAM instead of flip-flops |
 | `LV_MUL_DSP` | 0 | 1, for an FPGA: multipliers in DSP slices instead of adder trees |
@@ -125,18 +130,25 @@ module that has an `lv_fpu_if.unit` port and meets the contract at the top of
 
 ## Memory bus
 
-One AXI4 master, 128-bit data, 40-bit address, 4-bit ID.
+One AXI4 master, 128-bit data, 40-bit address, 4-bit ID (`AXI_IDW` in `lv_pkg`: 5 bits with 16 miss registers).
 
-| ID (`[3:2]`) | Traffic | Bursts |
-|--------------|---------|--------|
-| 00 | D-cache fills and write-backs | 4 beats of 16 bytes; fills are WRAP (critical beat first) |
-| 01 | I-cache fills                 | 4 beats of 16 bytes, WRAP |
-| 10 | uncached accesses             | 1 beat, naturally aligned |
+| ID | Traffic | Bursts |
+|----|---------|--------|
+| 0 to 3, 12 to 15 | D-cache: reads with the number of the miss register, writes 0 to 3 with the one of the evict buffer | 4 beats of 16 bytes; reads are WRAP (critical beat first) |
+| 4 to 7 | I-cache: reads with the number of the fill buffer | 4 beats of 16 bytes, WRAP |
+| 8 | uncached accesses | 1 beat, naturally aligned |
 
-Fills with different IDs may complete in any order. Memory below `0x8000_0000` is
+The miss registers 4 to 7 have the IDs 12 to 15; bit 4, if there is one, adds 8 to the number of the register.
+
+* At most one read and one write with the same ID are open. The core does not need more from the system than the order that AXI gives to one ID: reads and writes with
+  different IDs may complete in any order, and a write may overtake a read. The D-cache never opens a read of a line whose write has not been answered, nor a second write of it.
+* Open at the same time: 8 reads of the D-cache (`LV_MSHR_N`), 2 of the I-cache (`LV_IC_FB_N`) and one access that is not cached; 4 writes of lines
+  (`LV_EV_N`) and the one of a store that is not cached. An interconnect or memory controller that takes fewer makes the core slower, but nothing else.
+
+Memory below `0x8000_0000` is
 uncached and strongly ordered I/O; `0x8000_0000` up to the `dram_end` input is
 cacheable; anything else raises an access fault. Software can mark pages of the cacheable part as not cached (Svpbmt). Single accesses
-with ID `10` then go there as well, so the memory controller has to take transfers of 1 to 8 bytes too.
+with ID 8 then go there as well, so the memory controller has to take transfers of 1 to 8 bytes too.
 
 Error responses (`SLVERR`, `DECERR`) to a read raise an access fault, but a store whose line cannot be read is lost without a report,
 and so are errors in answers to writes. See "Bus errors" in [architecture.md](architecture.md).

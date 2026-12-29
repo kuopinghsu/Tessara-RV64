@@ -33,6 +33,7 @@ struct Ref : Cosim, simif_t {
   struct IO { uint64_t a; size_t n; uint64_t v; };
   std::deque<IO> io, ios;                            // uncached loads made by the core, uncached stores made by Spike
   uint64_t n = 0, nint = 0, ntrap = 0, npatch = 0, nstore = 0, niol = 0, nios = 0, nscf = 0;
+  unsigned nhpm = TESSARA_RV64_HPM;
   bool io_bad = false;
   uint32_t dinst = 0; uint64_t dtmp = 0, ndbg = 0;   // debug mode: instruction to fetch, x8 of the debugged program
   struct H { uint64_t pc; uint32_t inst; uint64_t wd; int rd; } hist[32] = {};
@@ -92,6 +93,10 @@ struct Ref : Cosim, simif_t {
   void start(uint64_t pc) override {
     p->get_state()->pc = pc;
     p->get_state()->stimecmp->write(~reg_t(0));      // reset value is implementation defined
+  }
+  void hpm(unsigned counters) override {
+    nhpm = counters;
+    tessara_rv64_counters(p, counters);
   }
   void pmp(unsigned entries) override {
     p->set_pmp_num(entries);
@@ -160,10 +165,11 @@ struct Ref : Cosim, simif_t {
     if (c.rdv) {
       uint64_t rv = c.fp ? (uint64_t)s->FPR[c.rd].v[0] : (uint64_t)s->XPR[c.rd];
       if (rv != c.wd) {
-        bool ctr = iscsr && ((csr & 0xfe0) == 0xc00 || (csr & 0xfe0) == 0xb00 || csr == 0x344 || csr == 0x144
+        // cycle, time, instret and the event counters that there are.  The others read as zero in both
+        bool ctr = iscsr && ((((csr & 0xfe0) == 0xc00 || (csr & 0xfe0) == 0xb00) && (csr & 31) < 3 + nhpm) || csr == 0x344 || csr == 0x144
                              || csr == 0xda0 || csr == 0x7a4);       // scountovf, tinfo
         // the counters of Spike do not run, so they do not overflow: OF in mhpmevent
-        if (iscsr && csr >= 0x323 && csr < 0x323 + TESSARA_RV64_HPM && (rv ^ c.wd) == MHPMEVENT_OF && (c.wd & MHPMEVENT_OF)) {
+        if (iscsr && csr >= 0x323 && csr < 0x323 + nhpm && (rv ^ c.wd) == MHPMEVENT_OF && (c.wd & MHPMEVENT_OF)) {
           ctr = true; bool stays = (f3 & 3) == 2 || (f3 & 3) == 3 && ((f3 & 4) || !(r1 & MHPMEVENT_OF));
           if (stays) { auto& e = s->mevent[csr - 0x323]; e->write(e->read() | MHPMEVENT_OF); }
         }

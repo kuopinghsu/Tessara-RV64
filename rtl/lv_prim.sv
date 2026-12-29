@@ -14,7 +14,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ============================================================================
-// lv_prim.sv : small building blocks that the other modules share (combinational, except lv_dup)
+// lv_prim.sv : small building blocks that the other modules share (combinational, except lv_dup and lv_ev_ser)
 //
 // Arithmetic with logarithmic depth
 //   lv_lzc       number of leading zeros
@@ -31,6 +31,9 @@
 // Copies and buffers
 //   lv_dup       copy of a register for readers far away from the others
 //   lv_inv       inverters in front of a group of loads that will stand together
+//
+// Performance monitoring
+//   lv_ev_ser    counts events that happen together one after the other
 //
 // Some of them are modules only because synthesis maps every module alone: it can neither merge the
 // copies again nor move a late signal deeper into the logic.
@@ -138,6 +141,26 @@ module lv_inv #(
     output logic [W-1:0] y
 );
   assign y = ~a;
+endmodule
+
+// Events that can happen several times in a cycle, for a counter that adds one at a time: ev is set for the first one in the same
+// cycle, the others wait in q and follow in the next cycles.  W: bits of q.  More than it can hold are lost.
+module lv_ev_ser #(
+    parameter int unsigned N = 2,
+    parameter int unsigned W = 4
+) (
+    input  logic         clk,
+    input  logic         rst_n,
+    input  logic [N-1:0] x,
+    output logic         ev
+);
+  logic [W-1:0] q;
+  logic [  W:0] n;
+  assign ev = (|x) | (|q);
+  assign n  = (W + 1)'(q) + (W + 1)'($countones(x)) - (W + 1)'(ev);
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) q <= '0;
+    else q <= n[W] ? '1 : n[W-1:0];
 endmodule
 
 // Last gates of the operand bypass: the results of this cycle (d, one-hot select) are late, all other

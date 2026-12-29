@@ -26,14 +26,14 @@ module tb_top import lv_pkg::*; (
   input  logic [63:0]   mtime,
   input  logic          irq_msip, irq_mtip, irq_meip, irq_seip,
   output logic          wfi_idle,
-  output logic          arvalid, input logic arready, output logic [39:0] araddr, output logic [3:0] arid,
+  output logic          arvalid, input logic arready, output logic [39:0] araddr, output logic [AXI_IDW-1:0] arid,
   output logic [7:0]    arlen, output logic [2:0] arsize, output logic [1:0] arburst,
-  input  logic          rvalid, output logic rready, input logic [127:0] rdata, input logic [3:0] rid,
+  input  logic          rvalid, output logic rready, input logic [127:0] rdata, input logic [AXI_IDW-1:0] rid,
   input  logic [1:0]    rresp, input logic rlast,
-  output logic          awvalid, input logic awready, output logic [39:0] awaddr, output logic [3:0] awid,
+  output logic          awvalid, input logic awready, output logic [39:0] awaddr, output logic [AXI_IDW-1:0] awid,
   output logic [7:0]    awlen, output logic [2:0] awsize, output logic [1:0] awburst,
   output logic          wvalid, input logic wready, output logic [127:0] wdata, output logic [15:0] wstrb, output logic wlast,
-  input  logic          bvalid, output logic bready, input logic [3:0] bid, input logic [1:0] bresp,
+  input  logic          bvalid, output logic bready, input logic [AXI_IDW-1:0] bid, input logic [1:0] bresp,
   // commit
   output logic [3:0]    c_v, c_rdv, c_fp, c_rvc,       // [DW-1:0] are used
   output logic [4:0]    c_rd   [0:3],
@@ -46,6 +46,9 @@ module tb_top import lv_pkg::*; (
   output logic [11:0]   perf,
   output logic [3:0]    nstart,       // instructions that leave the queues in this cycle
   output logic [6:0]    pmp_n,        // number of PMP entries, for the reference model
+  output logic [4:0]    hpm_n,        // number of event counters, for the reference model
+  output logic [2:0]    dw,           // instructions per cycle
+  output logic [63:0]   evs    [0:127],  // how often each event has happened outside of debug mode, see lv_pkg.sv
   // debugging
   input  logic          dbg_rst_n, jtag_tck, jtag_tms, jtag_tdi, jtag_trst_n,
   output logic          jtag_tdo, ndmreset, dbg_clk_req,
@@ -55,6 +58,8 @@ module tb_top import lv_pkg::*; (
   output logic [63:0]   mtval, stval
 );
   assign pmp_n = 7'(PMP_N);
+  assign hpm_n = 5'(HPM_N);
+  assign dw    = 3'(DW);
   // ------------------------------------------------- SRAM macros of the core
   ic_tag_req_t ic_tag_req;
   ic_tag_rd_t  ic_tag_rd;
@@ -141,7 +146,47 @@ module tb_top import lv_pkg::*; (
   assign prv = 2'd3;                    // the synthesised core has no names inside
   assign nstart = '0;
   assign {xtval_v, mtval, stval} = '0;
+  always_comb for (int k = 0; k < EVT_N; k++) evs[k] = '0;
 `else
+  // ------------------------------------------------------- performance events
+  // sums of all events, which tb.cpp compares with what it counts itself
+  logic [EVT_N-1:0][EVT_W-1:0] ev_a;  // of this cycle
+  always_comb
+    for (int k = 0; k < EVT_N; k++) ev_a[k] = (k < EVT_M) ? dut.hpm_ev.many[k%EVT_M] : EVT_W'(dut.hpm_ev.one[(k < EVT_M) ? EVT_M : k]);
+  always_ff @(posedge clk)
+    for (int k = 0; k < EVT_N; k++) evs[k] <= !rst_n ? '0 : dut.dbg ? evs[k] : evs[k] + 64'(ev_a[k]);
+  // every counter again, straight from its definition.  What happens in cycle c is chosen with the registers of c + 1 and is in the
+  // counter in c + 3; what has happened before a write of the counter is not in it.
+  logic [EVT_N-1:0][EVT_W-1:0] ck_a;
+  logic [1:0] ck_prv;
+  logic ck_on;
+  logic [HPM_N-1:0][EVT_W-1:0] ck_i;
+  logic [HPM_N-1:0][63:0] ck_c;
+  logic [HPM_N-1:0] ck_w;
+  always_comb
+    for (int i = 0; i < HPM_N; i++) ck_w[i] = dut.u_csr.we && dut.u_csr.ex_addr == 12'(32'hB03 + i);
+  always_ff @(posedge clk)
+    if (!rst_n) begin
+      ck_a <= '0;
+      ck_prv <= PRV_M;
+      ck_on <= 1'b0;
+      ck_i <= '0;
+      ck_c <= '0;
+    end else begin
+      ck_a <= ev_a;
+      ck_prv <= dut.prv;
+      ck_on <= !dut.dbg;
+      for (int i = 0; i < HPM_N; i++) begin
+        logic [63:0] m;  // mhpmevent
+        m = {dut.u_csr.hp_of[i], dut.u_csr.hp_md[i], 60'(dut.u_csr.hp_sel[i])};
+        ck_i[i] <= (ck_on && !dut.u_csr.hp_ih[i] && !m[(ck_prv == PRV_M) ? 62 : (ck_prv == PRV_S) ? 61 : 60] && !ck_w[i]) ? ck_a[m[EVT_S-1:0]] : '0;
+        ck_c[i] <= ck_w[i] ? dut.u_csr.wv : ck_c[i] + 64'(ck_i[i]);
+      end
+      a_hpm: assert (ck_c == dut.u_csr.hp_c) else $error("event counters differ from their definition");
+      // the slots of dispatch: none without a reason, none with two
+      a_slot: assert (6'(ev_a[EV_SLOTS]) == 6'(ev_a[EV_SLOTS_DISP]) + 6'(ev_a[EV_SLOTS_FE]) + 6'(ev_a[EV_SLOTS_BE]) + 6'(ev_a[EV_SLOTS_REC])
+                      && ev_a[EV_SLOTS_MEM] <= ev_a[EV_SLOTS_BE]) else $error("slots of dispatch do not add up");
+    end
   assign prv = dut.prv;
   assign nstart = 4'($countones({dut.s_v, dut.sm_v, dut.sf_v}));
   assign {xtval_v, mtval, stval} = {1'b1, dut.u_csr.mtval, dut.u_csr.stval};

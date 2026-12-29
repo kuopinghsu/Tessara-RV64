@@ -23,6 +23,7 @@ struct Cosim {
   virtual uint8_t* mem() = 0;                       // private copy of main memory
   virtual void     start(uint64_t pc) = 0;
   virtual void     pmp(unsigned entries) = 0;       // PMP entries of the core that can be written
+  virtual void     hpm(unsigned counters) = 0;      // event counters of the core
   virtual bool     mmio(uint64_t pa, int sz, uint64_t v) = 0;        // uncached load of 1 << sz bytes, value returned to the DUT
   virtual bool     mmio_wr(uint64_t pa, int sz, uint64_t v) = 0;     // uncached store
   virtual bool     commit(const Commit&) = 0;       // false: mismatch (already reported)

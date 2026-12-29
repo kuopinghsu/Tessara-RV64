@@ -72,7 +72,7 @@ int main(void) {
   /* the same loads in pages of 64 KiB and of 4 KiB: how many page walks? */
   const size_t size = 1 << 20;
   uint64_t walks[2] = {0, 0};
-  int fd = counter(PERF_TYPE_HW_CACHE, PERF_COUNT_HW_CACHE_DTLB | PERF_COUNT_HW_CACHE_OP_READ << 8 | PERF_COUNT_HW_CACHE_RESULT_MISS << 16, 0);
+  int fd = counter(PERF_TYPE_RAW, 72, 0);                             /* page walks for loads and stores */
   for (int k = 0; k < 2; k++) {
     char *p = mmap(0, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | (k ? 0 : MAP_HUGETLB | 16 << MAP_HUGE_SHIFT), -1, 0);
     if (p == MAP_FAILED) { printf("hwtest: mmap: %s\n", strerror(errno)); bad = 1; continue; }

@@ -100,19 +100,28 @@ module lv_rob
     output redirect_t rd,  // cycle c+2
     // performance events
     output logic pe_replay,
+    output ev_rob_t ev_rob,
     output trace_t [DW-1:0] trace
 );
   localparam int unsigned N = ROB_N;
   typedef struct packed {
     vpc_t           pc;
     logic           rvc;
-    logic           rd_v,     rd_fp;
+    logic           rd_v,  rd_fp;
     logic [4:0]     rd;
-    logic [PRW-1:0] pd,       pold;
-    logic           ld,       st;
-    logic           flush,    xret,    xret_m;
-    logic           ras_push, ras_pop;
+    logic [PRW-1:0] pd,    pold;
+    logic           ld,    st;
+    logic           flush, xret,  xret_m;
+    logic [1:0]     cf;                    // see cf_of
   } pl_t;
+  // For the events: 0 neither branch nor jump, 1 one of them, 2 a call, 3 a return
+  function automatic logic [1:0] cf_of(input dec_t d);
+    case (d.ty)
+      BT_CALL: return 2'd2;
+      BT_RET:  return 2'd3;
+      default: return {1'b0, (d.fu == FU_BRU) | d.is_jal};
+    endcase
+  endfunction
 
   pl_t         pl   [0:N-1];
   logic [31:0] tinst[0:N-1];
@@ -136,7 +145,6 @@ module lv_rob
       end
   assign head = hd;
   assign head_v = (cnt != 0) & ~stp;
-  assign head_rd = p[0].rd;
   always_comb begin  // a slot never goes without those before it
     rob_t x;
     x = tl;
@@ -162,6 +170,7 @@ module lv_rob
   logic [DW-1:0][ROB_W-1:0] h;
   pl_t  [DW-1:0]            p;
   logic ok0, ev0;
+  assign head_rd = p[0].rd;
   always_comb
     for (int s = 0; s < DW; s++) begin
       h[s] = hd[ROB_W-1:0] + ROB_W'(s);
@@ -236,7 +245,7 @@ module lv_rob
   always_comb begin
     cras_n = cras;
     for (int s = 0; s < DW; s++)
-    cras_n = cras_n + RAS_W'(c_v[s] & p[s].ras_push) - RAS_W'(c_v[s] & p[s].ras_pop);
+    cras_n = cras_n + RAS_W'(c_v[s] & (p[s].cf == 2'd2)) - RAS_W'(c_v[s] & (p[s].cf == 2'd3));
   end
   vpc_t nxt;
   assign kill.all   = ev_v;
@@ -246,6 +255,16 @@ module lv_rob
   assign kill.br    = br_robn;
   assign nxt        = ev_pc + (evr_rvc ? 40'd2 : 40'd4);
   assign pe_replay  = ev_v & evr_rply;
+  always_comb begin
+    for (int s = 0; s < DW; s++) begin
+      ev_rob.br[s]  = c_v[s] & (|p[s].cf);
+      ev_rob.ret[s] = c_v[s] & (&p[s].cf);
+      ev_rob.fp[s]  = c_rdv[s] & p[s].rd_fp;
+    end
+    ev_rob.empty   = cnt == 0;
+    ev_rob.head_ld = (cnt != 0) & ~done[h[0]] & p[0].ld;
+    ev_rob.restart = ev_v & evr_flush & ~ev_trap & ~ev_int & ~ev_xret & ~evr_rply;
+  end
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -349,20 +368,19 @@ module lv_rob
     for (int s = 0; s < DW; s++)
       if (dp_w[s]) begin
         pl_t e;
-        e.pc       = dp[s].d.pc;
-        e.rvc      = dp[s].d.rvc;
-        e.rd_v     = dp[s].d.rd_v;
-        e.rd_fp    = dp[s].d.rd_fp;
-        e.rd       = dp[s].d.rd;
-        e.pd       = dp[s].pd;
-        e.pold     = dp[s].pold;
-        e.ld       = dp[s].d.fu == FU_LD;
-        e.st       = (dp[s].d.fu == FU_ST) | (dp[s].d.fu == FU_AMO) | (dp[s].d.fu == FU_FENCE);
-        e.flush    = dp[s].d.flush;
-        e.xret     = dp[s].d.is_xret;
-        e.xret_m   = dp[s].d.xret_m;
-        e.ras_push = (dp[s].d.ty == BT_CALL);
-        e.ras_pop  = (dp[s].d.ty == BT_RET);
+        e.pc     = dp[s].d.pc;
+        e.rvc    = dp[s].d.rvc;
+        e.rd_v   = dp[s].d.rd_v;
+        e.rd_fp  = dp[s].d.rd_fp;
+        e.rd     = dp[s].d.rd;
+        e.pd     = dp[s].pd;
+        e.pold   = dp[s].pold;
+        e.ld     = dp[s].d.fu == FU_LD;
+        e.st     = (dp[s].d.fu == FU_ST) | (dp[s].d.fu == FU_AMO) | (dp[s].d.fu == FU_FENCE);
+        e.flush  = dp[s].d.flush;
+        e.xret   = dp[s].d.is_xret;
+        e.xret_m = dp[s].d.xret_m;
+        e.cf     = cf_of(dp[s].d);
         pl[dp_rob[s][ROB_W-1:0]]    <= e;
         tinst[dp_rob[s][ROB_W-1:0]] <= dp[s].d.inst;
       end
@@ -387,5 +405,4 @@ module lv_rob
     assert property (@(posedge clk) disable iff (!rst_n) dp_w[s] |-> ((ROB_W + 1)'(dp_rob[s] - hd) >= cnt && (ROB_W + 1)'(dp_rob[s] - hd) < (ROB_W + 1)'(N)));
   end
 `endif
-  wire unused = &{1'b0, evr_flush};
 endmodule

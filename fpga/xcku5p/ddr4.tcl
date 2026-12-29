@@ -26,10 +26,10 @@ set_property -dict [list \
   CONFIG.C0.BANK_GROUP_WIDTH {1} \
   CONFIG.C0.DDR4_AxiSelection {true} \
 ] [get_ips ddr4_0]
-# these exist only once the AXI port is selected
+# these exist only once the AXI port is selected.  ID: 4 bits, 5 with 16 miss registers (AXI_IDW in rtl/lv_pkg.sv)
 set_property -dict [list \
   CONFIG.C0.DDR4_AxiDataWidth {128} \
-  CONFIG.C0.DDR4_AxiIDWidth {4} \
+  CONFIG.C0.DDR4_AxiIDWidth [expr {"LV_MSHR_N=16" in $defs ? 5 : 4}] \
   CONFIG.C0.DDR4_AxiAddressWidth {31} \
   CONFIG.C0.DDR4_AxiNarrowBurst {false} \
   CONFIG.C0.DDR4_AxiArbitrationScheme {RD_PRI_REG} \

@@ -17,7 +17,7 @@
 // lv_biu : bus interface, the AXI4 master of the core (128-bit data)
 //
 // Merges instruction fills, data fills, write-backs and uncached accesses onto one port.
-//   ID[3:2]: 00 data cache, 01 instruction cache, 10 uncached;  ID[1:0]: given by the source
+//   ID[3:2]: 00 and 11 data cache, 01 instruction cache, 10 uncached;  the rest: given by the source, see axid_d in lv_pkg.sv
 //
 //   * Reads: the next request waits in a register; uncached accesses go first, then the D-cache,
 //     then the I-cache.  A line is a wrapping burst of 4 beats that starts with the one that is
@@ -31,77 +31,78 @@
 module lv_biu
   import lv_pkg::*;
 (
-    input  logic                clk,
-    input  logic                rst_n,
+    input  logic                   clk,
+    input  logic                   rst_n,
     // instruction cache
-    input  logic                i_arv,
-    output logic                i_arr,
-    input  logic [     PAW-1:0] i_ara,
-    input  logic                i_arid,
-    output logic                i_rv,
-    output logic                i_rid,
+    input  logic                   i_arv,
+    output logic                   i_arr,
+    input  logic    [     PAW-1:0] i_ara,
+    input  logic    [     FBW-1:0] i_arid,
+    output logic                   i_rv,
+    output logic    [     FBW-1:0] i_rid,
     // data cache
-    input  logic                d_arv,
-    output logic                d_arr,
-    input  logic [     PAW-1:0] d_ara,
-    input  logic [         1:0] d_arid,
-    output logic                d_rv,
-    output logic [         1:0] d_rid,
-    input  logic                d_awv,
-    output logic                d_awr,
-    input  logic [     PAW-1:0] d_awa,
-    input  logic                d_awid,
-    input  logic                d_wv,
-    output logic                d_wr,
-    input  logic [       127:0] d_wd,
-    input  logic                d_wl,
-    output logic                d_bv,
-    output logic                d_bid,
+    input  logic                   d_arv,
+    output logic                   d_arr,
+    input  logic    [     PAW-1:0] d_ara,
+    input  logic    [     MSW-1:0] d_arid,
+    output logic                   d_rv,
+    output logic    [     MSW-1:0] d_rid,
+    input  logic                   d_awv,
+    output logic                   d_awr,
+    input  logic    [     PAW-1:0] d_awa,
+    input  logic    [     EVW-1:0] d_awid,
+    input  logic                   d_wv,
+    output logic                   d_wr,
+    input  logic    [       127:0] d_wd,
+    input  logic                   d_wl,
+    output logic                   d_bv,
+    output logic    [     EVW-1:0] d_bid,
     // shared read data
-    output logic [       127:0] r_data,
-    output logic                r_err,
-    output logic                r_last,
+    output logic    [       127:0] r_data,
+    output logic                   r_err,
+    output logic                   r_last,
     // uncached
-    input  logic                uc_req,
-    input  logic                uc_we,
-    input  logic [     PAW-1:0] uc_addr,
-    input  logic [         1:0] uc_size,
-    input  logic [        63:0] uc_wdata,
-    input  logic [         7:0] uc_wstrb,
-    output logic                uc_ack,
-    output logic                uc_rsp,
-    output logic [        63:0] uc_rdata,
-    output logic                uc_err,
+    input  logic                   uc_req,
+    input  logic                   uc_we,
+    input  logic    [     PAW-1:0] uc_addr,
+    input  logic    [         1:0] uc_size,
+    input  logic    [        63:0] uc_wdata,
+    input  logic    [         7:0] uc_wstrb,
+    output logic                   uc_ack,
+    output logic                   uc_rsp,
+    output logic    [        63:0] uc_rdata,
+    output logic                   uc_err,
+    output ev_bus_t                ev_bus,
     // AXI4 master
-    output logic                m_arvalid,
-    input  logic                m_arready,
-    output logic [     PAW-1:0] m_araddr,
-    output logic [ AXI_IDW-1:0] m_arid,
-    output logic [         7:0] m_arlen,
-    output logic [         2:0] m_arsize,
-    output logic [         1:0] m_arburst,
-    input  logic                m_rvalid,
-    output logic                m_rready,
-    input  logic [  AXI_DW-1:0] m_rdata,
-    input  logic [ AXI_IDW-1:0] m_rid,
-    input  logic [         1:0] m_rresp,
-    input  logic                m_rlast,
-    output logic                m_awvalid,
-    input  logic                m_awready,
-    output logic [     PAW-1:0] m_awaddr,
-    output logic [ AXI_IDW-1:0] m_awid,
-    output logic [         7:0] m_awlen,
-    output logic [         2:0] m_awsize,
-    output logic [         1:0] m_awburst,
-    output logic                m_wvalid,
-    input  logic                m_wready,
-    output logic [  AXI_DW-1:0] m_wdata,
-    output logic [AXI_DW/8-1:0] m_wstrb,
-    output logic                m_wlast,
-    input  logic                m_bvalid,
-    output logic                m_bready,
-    input  logic [ AXI_IDW-1:0] m_bid,
-    input  logic [         1:0] m_bresp
+    output logic                   m_arvalid,
+    input  logic                   m_arready,
+    output logic    [     PAW-1:0] m_araddr,
+    output logic    [ AXI_IDW-1:0] m_arid,
+    output logic    [         7:0] m_arlen,
+    output logic    [         2:0] m_arsize,
+    output logic    [         1:0] m_arburst,
+    input  logic                   m_rvalid,
+    output logic                   m_rready,
+    input  logic    [  AXI_DW-1:0] m_rdata,
+    input  logic    [ AXI_IDW-1:0] m_rid,
+    input  logic    [         1:0] m_rresp,
+    input  logic                   m_rlast,
+    output logic                   m_awvalid,
+    input  logic                   m_awready,
+    output logic    [     PAW-1:0] m_awaddr,
+    output logic    [ AXI_IDW-1:0] m_awid,
+    output logic    [         7:0] m_awlen,
+    output logic    [         2:0] m_awsize,
+    output logic    [         1:0] m_awburst,
+    output logic                   m_wvalid,
+    input  logic                   m_wready,
+    output logic    [  AXI_DW-1:0] m_wdata,
+    output logic    [AXI_DW/8-1:0] m_wstrb,
+    output logic                   m_wlast,
+    input  logic                   m_bvalid,
+    output logic                   m_bready,
+    input  logic    [ AXI_IDW-1:0] m_bid,
+    input  logic    [         1:0] m_bresp
 );
   // ------------------------------------------------------------ read requests
   // a registered request slot keeps the AXI address stable until accepted
@@ -137,13 +138,13 @@ module lv_biu
       ar_s <= uc_size;
       if (uc_rd) begin
         ar_a <= uc_addr;
-        ar_i <= {AXID_U, 2'b00};
+        ar_i <= AXI_IDW'({AXID_U, 2'b00});
       end else if (d_arv) begin
         ar_a <= d_ara;
-        ar_i <= {AXID_D, d_arid};
+        ar_i <= axid_d(d_arid);
       end else begin
         ar_a <= i_ara;
-        ar_i <= {AXID_I, 1'b0, i_arid};
+        ar_i <= AXI_IDW'({AXID_I, 2'(i_arid)});
       end
     end
 
@@ -168,13 +169,13 @@ module lv_biu
   assign r_data = rd_q;
   assign r_err  = re_q;
   assign r_last = rl_q;
-  assign d_rv   = rv_q & (ri_q[3:2] == AXID_D);
-  assign d_rid  = ri_q[1:0];
+  assign d_rv   = rv_q & axid_is_d(ri_q);
+  assign d_rid  = axid_dn(ri_q);
   assign i_rv   = rv_q & (ri_q[3:2] == AXID_I);
-  assign i_rid  = ri_q[0];
+  assign i_rid  = ri_q[FBW-1:0];
 
   // ------------------------------------------------------------ writes
-  logic uhi_q;
+  logic           uhi_q;
   logic [PAW-1:0] uc_addr_q;
   logic [    1:0] uc_size_q;
   logic [   63:0] uc_wd_q;
@@ -204,7 +205,7 @@ module lv_biu
       aw_u <= uw_aw;
       aw_s <= uc_size_q;
       aw_a <= uw_aw ? uc_addr_q : d_awa;
-      aw_i <= uw_aw ? {AXID_U, 2'b00} : {AXID_D, 1'b0, d_awid};
+      aw_i <= uw_aw ? AXI_IDW'({AXID_U, 2'b00}) : axid_d(MSW'(d_awid));
     end
   assign m_wvalid = d_wv | uw_w;
   assign m_wdata  = d_wv ? d_wd : {2{uc_wd_q}};
@@ -224,10 +225,10 @@ module lv_biu
       be_q <= m_bresp[1];
       bi_q <= m_bid;
     end
-  assign d_bv  = bv_q & (bi_q[3:2] == AXID_D);
-  assign d_bid = bi_q[0];
+  assign d_bv  = bv_q & axid_is_d(bi_q);
+  assign d_bid = bi_q[EVW-1:0];
 
-  logic           uc_rhi;
+  logic uc_rhi;
   // an uncached write waits until no line burst is using the write channel
   assign uc_ack = (uc_rd & ar_can) | (uc_wr & ~uw_aw & ~uw_w & ~d_wv & ~d_awv);
   always_ff @(posedge clk or negedge rst_n)
@@ -260,5 +261,32 @@ module lv_biu
   assign uc_rdata = uc_rhi ? rd_q[127:64] : rd_q[63:0];
   assign uc_err   = (rv_q & (ri_q[3:2] == AXID_U)) ? re_q : be_q;
   assign wown_d   = d_wv;
+
+  // ------------------------------------------------------------ performance
+  localparam int unsigned RNW = $clog2(BUS_RD_N + 1);
+  logic [RNW-1:0] rd_n;  // reads whose address is on the bus and whose last beat has not been taken
+  logic rd_go, wr_go, w_wait;
+  assign rd_go = ar_v & m_arready;
+  assign wr_go = aw_v & m_awready;
+  assign w_wait = (aw_v & ~m_awready) | (m_wvalid & ~m_wready & ~aw_v & ~uw_aw);  // data may come before their request
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) begin
+      rd_n   <= '0;
+      ev_bus <= '0;
+    end else begin
+      rd_n <= rd_n + RNW'(rd_go) - RNW'(rv_q & rl_q);
+      ev_bus <= '{
+          rd_n: rd_n,
+          rd_i: rd_go & (ar_i[3:2] == AXID_I),
+          rd_d: rd_go & axid_is_d(ar_i),
+          rd_u: rd_go & ar_u,
+          rbeat: rv_q,
+          ar_wait: ar_v & ~m_arready,
+          wr_d: wr_go & ~aw_u,
+          wr_u: wr_go & aw_u,
+          wbeat: m_wvalid & m_wready,
+          w_wait: w_wait
+      };
+    end
   wire unused = &{1'b0, wown_d};
 endmodule

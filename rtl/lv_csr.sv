@@ -17,8 +17,11 @@
 // lv_csr : CSR file, trap entry/return and interrupt selection
 //
 //   * CSRs of M, S and U mode, among them the FP state, the cycle, time and instruction counters,
-//     the timer compare register of S mode (Sstc), HPM_N counters for events (Zihpm, Sscofpmf) and
-//     the memory protection with PMP_N entries, delivered decoded to lv_pmp
+//     the timer compare register of S mode (Sstc) and the memory protection with PMP_N entries,
+//     delivered decoded to lv_pmp
+//   * Performance monitoring: HPM_N counters, each for one of the events that lv_core collects
+//     (Zihpm), with overflow interrupt (Sscofpmf), and filters by mode for them and for cycle and
+//     instret (Smcntrpmf)
 //   * A CSR instruction is executed when it is the oldest one (ex_*).  ex_ill: the CSR does not
 //     exist or may not be accessed in this mode
 //   * Traps and returns come from lv_rob (ev_*), one cycle after they have reached the head of the
@@ -255,16 +258,29 @@ DW+1
           mask: pm_mk[i]
       };
 
-  // ------------------------------------------------ event counters (Zihpm, Sscofpmf)
-  // mhpmevent: [3:0] event, see hpm_ev; 62:60: does not count in M, S, U mode; 63: the counter has overflowed.  The overflow
-  // raises an interrupt if bit 63 was clear.
+  // ------------------------------------------------ performance monitoring (Zihpm, Sscofpmf, Smcntrpmf)
+  // mhpmevent: the lowest bits choose the event, see hpm_ev; 62:60: does not count in M, S, U mode; 63: the counter has
+  // overflowed.  The overflow raises an interrupt if bit 63 was clear.  mcyclecfg and minstretcfg have 62:60 for cycle and instret.
+  // Three steps, because there are many events: a register for all of them (hpm_q), the choice of each counter (hp_a), the sum.
   logic [4:0] cidx;
   assign cidx = ex_addr[4:0];
   evt_t hpm_q;
   logic [1:0] prv_q;  // mode of these events
   logic hpm_on;
-  logic [HPM_N-1:0][3:0] hp_sel;
-  logic [HPM_N-1:0] hp_of, hp_mi, hp_si, hp_ui, hp_ih;  // hp_ih: mcountinhibit
+  logic [HPM_N-1:0][EVT_S-1:0] hp_sel;
+  logic [HPM_N-1:0][EVT_W-1:0] hp_a;  // to be added in this cycle
+  logic [HPM_N-1:0] hp_of, hp_ih;  // hp_ih: mcountinhibit
+  logic [HPM_N-1:0][2:0] hp_md;  // modes in which it does not count: M, S, U
+  logic [2:0] cy_md, ir_md;
+  function automatic logic muted(input logic [2:0] md, input logic [1:0] m);
+    return (m == PRV_M) ? md[2] : (m == PRV_S) ? md[1] : md[0];
+  endfunction
+  function automatic logic [EVT_W-1:0] pick(input evt_t e, input logic [EVT_S-1:0] n);
+    logic [EVT_N-1:0] o;
+    o = '0;
+    o[EVT_N-1:EVT_M] = e.one;
+    return (n < EVT_S'(EVT_M)) ? e.many[n[$clog2(EVT_M)-1:0]] : EVT_W'(o[n]);
+  endfunction
   logic [HPM_N-1:0][63:0] hp_c;
   logic [HPM_N-1:0][64:0] hp_n;
   logic [HPM_N-1:0] hp_x;  // selected by the address of the CSR instruction, for all of its three groups
@@ -276,14 +292,12 @@ DW+1
     hp_crd = '0;
     hp_erd = '0;
     for (int i = 0; i < HPM_N; i++) begin
-      logic off;
       hp_x[i] = cidx == 5'(i + 3);
-      off = hp_ih[i] | ~hpm_on | ((prv_q == PRV_M) ? hp_mi[i] : (prv_q == PRV_S) ? hp_si[i] : hp_ui[i]);
-      hp_n[i] = {1'b0, hp_c[i]} + 65'(hpm_q[hp_sel[i]] & {3{~off}});
+      hp_n[i] = {1'b0, hp_c[i]} + 65'(hp_a[i]);
       hp_ofv[i+3] = hp_of[i];
       hp_ihv[i+3] = hp_ih[i];
       hp_crd |= {64{hp_x[i]}} & hp_c[i];
-      hp_erd |= {64{hp_x[i]}} & {hp_of[i], hp_mi[i], hp_si[i], hp_ui[i], 56'd0, hp_sel[i]};
+      hp_erd |= {64{hp_x[i]}} & {hp_of[i], hp_md[i], 60'(hp_sel[i])};
     end
     hp_ihv[2] = ih_ir;
     hp_ihv[0] = ih_cy;
@@ -325,6 +339,8 @@ DW+1
       12'h306: rv = {32'd0, mcounteren};
       12'h30A: rv = {me_stce, me_pbmt, 54'd0, me_cbze, me_cbcf, me_cbie, 3'd0, me_fiom};
       12'h320: rv = {32'd0, hp_ihv};
+      12'h321: rv = {1'b0, cy_md, 60'd0};
+      12'h322: rv = {1'b0, ir_md, 60'd0};
       12'h340: rv = mscratch;
       12'h341: rv = mepc;
       12'h342: rv = mcause;
@@ -433,8 +449,11 @@ DW+1
       prv_q <= PRV_M;
       hpm_on <= 1'b0;
       hp_sel <= '0;
-      {hp_of, hp_mi, hp_si, hp_ui, hp_ih} <= '0;
+      {hp_of, hp_ih} <= '0;
+      hp_md <= '0;
+      hp_a <= '0;
       hp_c <= '0;
+      {cy_md, ir_md} <= '0;
       r_lcofip <= 1'b0;
       ih_cy <= 1'b0;
       ih_ir <= 1'b0;
@@ -446,19 +465,24 @@ DW+1
         ih_cy <= wv[0];
         ih_ir <= wv[2];
       end
+      if (we && ex_addr == 12'h321) cy_md <= wv[62:60];
+      if (we && ex_addr == 12'h322) ir_md <= wv[62:60];
       if (we && (ex_addr == 12'h344 || (ex_addr == 12'h144 && mideleg[13]))) r_lcofip <= wv[13];
       for (int i = 0; i < HPM_N; i++) begin
         logic of;  // an overflow in the cycle of the instruction comes behind it
         of = hp_of[i];
+        hp_a[i] <= pick(hpm_q, hp_sel[i]) & {EVT_W{hpm_on & ~hp_ih[i] & ~muted(hp_md[i], prv_q)}};
         hp_c[i] <= hp_n[i][63:0];
         if (we && ex_addr[11:5] == 7'b0011001 && hp_x[i]) begin
           of = wv[63];
-          {hp_of[i], hp_mi[i], hp_si[i], hp_ui[i]} <= wv[63:60];
-          hp_sel[i] <= wv[3:0];
+          {hp_of[i], hp_md[i]} <= wv[63:60];
+          hp_sel[i] <= wv[EVT_S-1:0];
         end
         if (we && ex_addr == 12'h320) hp_ih[i] <= wv[i+3];
-        if (we && ex_addr[11:5] == 7'b1011000 && hp_x[i]) hp_c[i] <= wv;
-        else if (hp_n[i][64]) begin
+        if (we && ex_addr[11:5] == 7'b1011000 && hp_x[i]) begin
+          hp_c[i] <= wv;
+          hp_a[i] <= '0;  // happened before the instruction
+        end else if (hp_n[i][64]) begin
           hp_of[i] <= 1'b1;
           if (!of) r_lcofip <= 1'b1;
         end
@@ -599,10 +623,12 @@ DW+1
       halt_q <= dbg_req.haltreq & ~dbg;
       ebk_q <= ((prv == PRV_M) ? d_ebm : (prv == PRV_S) ? d_ebs : d_ebu) & ~dbg;
       int_pend <= ipm | ips | (halt_q & ~dbg);
-      mcycle <= mcycle + {63'd0, ~dbg & ~ih_cy};  // not 64'(~dbg): Verilator extends before it inverts
+      mcycle <= mcycle + {63'd0, ~dbg & ~ih_cy & ~muted(
+          cy_md, prv
+      )};  // not 64'(~dbg): Verilator extends before it inverts
       // CSR instructions execute as the oldest instruction, some cycles after the last commit: ic_q is zero then (a_ic)
       ic_q <= dbg ? '0 : ($clog2(DW + 1))'($countones(c_v)) - ($clog2(DW + 1))'(c_v[0] & irskip);
-      if (!ih_ir) minstret <= minstret + 64'(ic_q);
+      if (!ih_ir && !muted(ir_md, prv_q)) minstret <= minstret + 64'(ic_q);
       if (c_v[0]) irskip <= 1'b0;
       fflags <= fflags_e;
       s_fs   <= fs_e;

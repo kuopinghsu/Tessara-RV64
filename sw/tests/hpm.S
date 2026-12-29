@@ -1,5 +1,6 @@
-# Event counters (Zihpm) with overflow interrupt and mode filters (Sscofpmf): what the counters count, mcountinhibit, reads from the
-# lower modes, the overflow with its interrupt in M and in S mode, scountovf, writes of all the registers.
+# Event counters (Zihpm) with overflow interrupt and mode filters (Sscofpmf, Smcntrpmf): what the counters count, mcountinhibit, reads
+# from the lower modes, the overflow with its interrupt in M and in S mode, scountovf, writes of all the registers.  For the default
+# number of counters, 8.  What each event counts is in pmu.S.
   .option norelax
   .option norvc
   .globl _start
@@ -65,28 +66,34 @@ _start:
   csrw  scounteren, t0
   li    s6, 2
 again:
-  # 1: registers: which bits they have; counters 7 and up are zero
+  # 1: registers: which bits they have; counters 11 and up are zero
   li    t0, -1
-  .irp  n, 3,4,5,6
+  .irp  n, 3,4,5,6,7,8,9,10
   csrw  mhpmevent\n, t0
-  want  mhpmevent\n, 0xf00000000000000f
+  want  mhpmevent\n, 0xf00000000000007f
   .endr
-  csrw  mhpmevent7, t0
-  want  mhpmevent7, 0
+  csrw  mhpmevent11, t0
+  want  mhpmevent11, 0
   csrw  mhpmevent31, t0
   want  mhpmevent31, 0
-  csrw  mhpmcounter7, t0
-  want  mhpmcounter7, 0
+  csrw  mhpmcounter11, t0
+  want  mhpmcounter11, 0
   csrw  mcountinhibit, t0
-  want  mcountinhibit, 0x7d
-  .irp  n, 3,4,5,6
+  want  mcountinhibit, 0x7fd
+  .irp  n, 3,4,5,6,7,8,9,10
   csrw  mhpmcounter\n, t0
   want  mhpmcounter\n, -1
   want  hpmcounter\n, -1
   .endr
-  want  0xda0, 0x78                    # scountovf: OF of all four
+  .irp  n, 0x321, 0x322                # mcyclecfg, minstretcfg
+  csrw  \n, t0
+  want  \n, MINH | SINH | UINH
+  csrw  \n, x0
+  want  \n, 0
+  .endr
+  want  0xda0, 0x7f8                   # scountovf: OF of all
   csrw  mcounteren, x0
-  want  0xda0, 0x78                    # M mode sees all of it
+  want  0xda0, 0x7f8                   # M mode sees all of it
   mode  1
   want  0xda0, 0
   machine
@@ -105,7 +112,7 @@ again:
   machine
   li    t0, -1
   csrw  mcounteren, t0
-  .irp  n, 3,4,5,6
+  .irp  n, 3,4,5,6,7,8,9,10
   csrw  mhpmevent\n, x0
   csrw  mhpmcounter\n, x0
   .endr
@@ -130,6 +137,77 @@ again:
   sub   t4, t4, t3
   li    t0, 9
   bne   t4, t0, fail
+  next
+  # cycle and instret with the filters: they count in the modes whose bit is clear.  Counter 3 has event 1 and the same filter as cycle,
+  # counter 4 event 2 and that of instret; both pairs show the same, but for what comes later
+  .macro cfilt bits, in, out           # in: a mode in which they count, out: one in which they stand still
+  csrw  mcountinhibit, t2              # t2: all bits
+  li    t0, \bits
+  csrw  0x321, t0
+  csrw  0x322, t0
+  li    t0, \bits | 1
+  csrw  mhpmevent3, t0
+  li    t0, \bits | 2
+  csrw  mhpmevent4, t0
+  csrw  mhpmcounter3, x0
+  csrw  mhpmcounter4, x0
+  csrw  mcycle, x0
+  csrw  minstret, x0
+  csrw  mcountinhibit, x0
+  .if   \out != 3
+  mode  \out
+  .endif
+  csrr  s8, cycle
+  csrr  s9, instret
+  settle
+  csrr  t0, cycle
+  csrr  t1, instret
+  bne   t0, s8, fail
+  bne   t1, s9, fail
+  .if   \out != 3
+  machine
+  .endif
+  .if   \in != 3
+  mode  \in
+  .endif
+  csrr  s8, cycle
+  csrr  s9, instret
+  settle
+  csrr  t0, cycle
+  csrr  t1, instret
+  sub   t0, t0, s8
+  sub   t1, t1, s9
+  li    t3, 60                         # 121 of settle, 1 for li, 2 csrr
+  bltu  t0, t3, fail
+  addi  t1, t1, -124
+  bnez  t1, fail
+  .if   \in != 3
+  machine
+  .endif
+  csrw  mcountinhibit, t2
+  settle
+  csrr  t0, mcycle
+  csrr  t1, mhpmcounter3
+  sub   t1, t1, t0
+  addi  t1, t1, 4
+  sltiu t1, t1, 9
+  beqz  t1, fail
+  csrr  t0, minstret
+  csrr  t1, mhpmcounter4
+  sub   t1, t1, t0
+  addi  t1, t1, 4
+  sltiu t1, t1, 9
+  beqz  t1, fail
+  .endm
+  li    t2, -1
+  cfilt MINH, 1, 3
+  cfilt SINH, 3, 1
+  cfilt UINH, 1, 0
+  cfilt MINH | SINH, 0, 1
+  csrw  0x321, x0
+  csrw  0x322, x0
+  csrw  mhpmevent3, x0
+  csrw  mhpmevent4, x0
   next
   # 3: a loop of 100 passes: instructions, branches, loads, stores.  What is counted a few cycles late is waited for.
   li    t0, 0x7d

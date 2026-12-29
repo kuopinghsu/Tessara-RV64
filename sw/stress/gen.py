@@ -31,10 +31,10 @@ tick = R.choice([300, 1000, 4000, 20000])
 U = 0 if S else 0x10
 PMP = R.random() < 0.5                        # interrupts change the memory protection, too
 HPM = R.random() < 0.5                        # interrupts of an event counter: event, privilege modes in which it stands still
-EVT = R.choice([1, 2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) | R.choice([0, 0, 1, 2, 4, 4, 5, 6]) << 60    # 4: M, 2: S, 1: U mode
+EVT = R.choice([1, 2, 2, 8, 9, R.randrange(1, 32), R.randrange(1, 32), R.randrange(32, 111)]) | R.choice([0, 0, 1, 2, 4, 4, 5, 6]) << 60    # 4: M, 2: S, 1: U mode
 OVF = R.choice([500, 2000, 9000])
 ENV = R.choice([0xf0, 0xf0, 0xf0, 0x40, 0x80, 0])   # cache-block operations allowed below M mode: menvcfg, senvcfg
-CTR = R.choice([0x7f, 0x7f, 0x3f, 0x57])      # counters that can be read there
+CTR = R.choice([0x7ff, 0x7ff, 0x3ff, 0x557])      # counters that can be read there
 hot = [R.randrange(0, 4096 - 64) & ~7 for _ in range(4)]
 
 
@@ -374,7 +374,7 @@ def rare():
     elif k < 0.16:
         E("fence.i")
     elif k < 0.24:
-        E("csrr %s, %s" % (x(), R.choice(["cycle", "time", "instret", "hpmcounter3", "hpmcounter4", "hpmcounter6", "0xda0"])))
+        E("csrr %s, %s" % (x(), R.choice(["cycle", "time", "instret", "hpmcounter3", "hpmcounter4", "hpmcounter6", "hpmcounter9", "hpmcounter10", "0xda0"])))
     elif k < 0.36:
         E(R.choice(["csrr %s, fcsr" % x(), "fsrmi %s, %d" % (x(), R.randrange(5)), "fsflags %s, %s" % (x(), x()),
                     "frflags " + x(), "csrrs %s, fflags, %s" % (x(), x()),

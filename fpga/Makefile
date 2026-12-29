@@ -27,7 +27,7 @@ ifeq ($(filter 1 2 4,$(ISSUE)),)
   $(error ISSUE=$(ISSUE): the core has 1, 2 or 4 issues)
 endif
 # With its normal sizes the core with 4 issues is larger than the XCKU5P, with these it fits (docs/fpga.md).  The options below come first.
-SIZES_4 := LV_ROB_N:64 LV_NPI:96 LV_NSNAP:8 LV_IQ_INT:8 LV_IQ_MEM:12 LV_IQ_FP:8 LV_LQ_N:16 LV_SB_N:4 LV_NSP:0
+SIZES_4 := LV_ROB_N:64 LV_NPI:96 LV_NSNAP:8 LV_IQ_INT:8 LV_IQ_MEM:12 LV_IQ_FP:8 LV_LQ_N:16 LV_SB_N:4 LV_NSP:0 LV_MSHR_N:4 LV_EV_N:2 LV_PS_DEG:3
 
 # the newest Vivado of the usual folders, or the one in the search path
 ifeq ($(OS),Windows_NT)

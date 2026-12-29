@@ -94,7 +94,7 @@ help:
 	$(info $(HELP))
 	@:
 sim: $(SIM)
-$(SIM): $(RTL) $(TB) $(SIMD)/tb.cpp sim/ddr5.h sim/cosim.cpp sim/cosim.h sim/spike_tessara_rv64.h $(if $(RAMULATOR),$(RAM)/ddr5.o)
+$(SIM): $(RTL) $(TB) $(SIMD)/tb.cpp sim/ddr5.h sim/cosim.cpp sim/cosim.h sim/spike_tessara_rv64.h sw/include/tessara_pmu.h $(if $(RAMULATOR),$(RAM)/ddr5.o)
 	@mkdir -p $(OBJ)
 	@$(VERILATOR) $(VFLAGS) $(WDEF) $(DEFS) $(if $(TRACE),--trace-fst -DLV_DEBUG) -Mdir $(OBJ) $(RTL) $(TB) $(ROOT)/$(SIMD)/tb.cpp $(ROOT)/sim/cosim.cpp $(if $(RAMULATOR),$(RAM)/ddr5.o $(RAM)/lib.o) > $(OBJ)/build.log 2>&1 \
 	  || { grep -E 'rror|%Warn' -A6 $(OBJ)/build.log | cut -c1-300 | head -60; exit 1; }

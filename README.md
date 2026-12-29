@@ -2,11 +2,13 @@
 
 A RV64GC core in SystemVerilog, simulated with Verilator. It boots Linux 6.12 to a shell.
 
-* RV64GC with the mandatory extensions of the [profile RVB23](docs/architecture.md#profile-rvb23), one of them with a condition; M/S/U mode; Sv39 MMU; physical memory protection with 16 entries; four event counters
+* RV64GC with the mandatory extensions of the [profile RVB23](docs/architecture.md#profile-rvb23), one of them with a condition; M/S/U mode; Sv39 MMU; physical memory protection with 16 entries
 * Four instructions renamed and committed per cycle, up to eight issued; 128-entry reorder buffer. `ISSUE=2` and `ISSUE=1` build smaller cores, see
   [Choosing a core](#choosing-a-core-power-performance-and-area)
 * Two loads and a store per cycle
-* 32 KiB I-cache, 16 KiB D-cache (non-blocking, with prefetcher), BTB, TAGE branch predictor, instruction buffer, write buffer, two TLB levels
+* 32 KiB I-cache, 16 KiB D-cache with prefetcher, BTB, TAGE branch predictor, instruction buffer, write buffer, two TLB levels
+* Up to 11 reads open on the bus at the same time: 8 lines for the D-cache, 2 for the I-cache and an access that is not cached; and 4 lines on their way back
+* [Performance counters](docs/performance-counters.md): 8 counters for 105 events, with filters for each privilege mode. They show for every cycle why a slot of the core stayed empty
 * All memories are SRAM ports on the top level
 * Floating-point interface with a separate latency for each operation class, single and double precision
 * One AXI4 master, 128 bits
@@ -17,6 +19,7 @@ A RV64GC core in SystemVerilog, simulated with Verilator. It boots Linux 6.12 to
 | [docs/architecture.md](docs/architecture.md) | pipeline, structures, mechanisms, limits |
 | [docs/interfaces.md](docs/interfaces.md) | use in a system on a chip, options, SRAM ports, floating-point interface, AXI, other ports |
 | [docs/benchmarks.md](docs/benchmarks.md) | performance for 1, 2 and 4 issues, in order and out of order, for all sizes; clock and area |
+| [docs/performance-counters.md](docs/performance-counters.md) | the events, how to find out what limits a program, use in M mode and with Linux perf |
 | [docs/layout.md](docs/layout.md) | placement, routing and rule check in 45 nm |
 | [docs/fpga.md](docs/fpga.md) | a system with DDR4, UART and JTAG on an XCKU5P board, for 1 and 2 issues, and 4 as a trial |
 

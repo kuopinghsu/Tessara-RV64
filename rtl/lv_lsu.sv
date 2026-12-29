@@ -138,22 +138,22 @@ module lv_lsu
     output logic ar_valid,
     input logic ar_ready,
     output logic [PAW-1:0] ar_addr,
-    output logic [1:0] ar_id,
+    output logic [MSW-1:0] ar_id,
     input logic r_valid,
-    input logic [1:0] r_id,
+    input logic [MSW-1:0] r_id,
     input logic [127:0] r_data,
     input logic r_err,
     input logic r_last,
     output logic aw_valid,
     input logic aw_ready,
     output logic [PAW-1:0] aw_addr,
-    output logic aw_id,
+    output logic [EVW-1:0] aw_id,
     output logic w_valid,
     input logic w_ready,
     output logic [127:0] w_data,
     output logic w_last,
     input logic b_valid,
-    input logic b_id,
+    input logic [EVW-1:0] b_id,
     // ---- uncached accesses
     output logic uc_req,
     output logic uc_we,
@@ -167,6 +167,8 @@ module lv_lsu
     input logic uc_err,
     output logic ev_dcmiss,
     output logic [2:0] ev_st,  // instructions committed that write to the memory
+    output ev_ls_t ev_ls,
+    output ev_dc_t ev_dc,
     // ---- committed cacheable stores (simulation)
     output logic tr_st_v,
     output logic [PAW-1:0] tr_st_pa,
@@ -1054,6 +1056,7 @@ module lv_lsu
       end
     end
   end
+
   always_ff @(posedge clk)
     for (int s = 0; s < DW; s++)
       if (dp_lw[s]) begin
@@ -1333,7 +1336,7 @@ module lv_lsu
   // the result is registered: one extra cycle after a memory read
   logic [63:0] anew_q;
   logic        a_rdy;
-  logic cb_done;
+  logic        cb_done;
   always_ff @(posedge clk) anew_q <= anew;
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) a_rdy <= 1'b0;
@@ -1497,7 +1500,104 @@ module lv_lsu
       d      = SQ_W'(i) - scm[SQ_W-1:0];
       scs[i] = d < SQ_W'(scn);
     end
-  assign ev_st    = 3'($countones(scs & ~sq_fen & ~sq_lr));
+  assign ev_st = 3'($countones(scs & ~sq_fen & ~sq_lr));
+  // ------------------------------------------------------------- performance
+  // lq_ms: the load has missed the cache at least once; lq_tm, sq_tm: it had no translation.  At most DW neighbours of the queue
+  // retire in a cycle: one place for each remainder of their number.
+  logic [LQ_N-1:0] lq_ms, lq_tm;
+  logic [SQ_N-1:0] sq_tm;
+  logic [NLP-1:0] ld_wd, ld_wa;
+  logic sc_bad;
+  logic ev_fen, ev_cbz, ev_tst, ev_wd, ev_wa;  // one at a time, see lv_ev_ser
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) begin
+      lq_ms  <= '0;
+      lq_tm  <= '0;
+      sq_tm  <= '0;
+      sc_bad <= 1'b0;
+    end else begin
+      for (int p = 0; p < NLP; p++)
+      if (m4[p].v && m4[p].k == K_LD) begin
+        if (m4_miss[p]) lq_ms[m4[p].lq] <= 1'b1;
+        if (m4_tm[p]) lq_tm[m4[p].lq] <= 1'b1;
+      end
+      if (m4[SP].v && is_sta(SP, m4[SP]) && m4_tm[SP]) sq_tm[m4[SP].sq[SQ_W-1:0]] <= 1'b1;
+      for (int s = 0; s < DW; s++) begin
+        if (dp_lw[s]) begin
+          lq_ms[dp_lq[s][LQ_W-1:0]] <= 1'b0;
+          lq_tm[dp_lq[s][LQ_W-1:0]] <= 1'b0;
+        end
+        if (dp_sw[s]) sq_tm[dp_sq[s][SQ_W-1:0]] <= 1'b0;
+      end
+      sc_bad <= (ast == AM_SCR) & inj_gnt & ~sc_ok;
+    end
+  always_comb begin
+    ev_ls = '0;
+    for (int i = 0; i < LQ_N; i++) begin
+      ev_ls.ld_miss[i%DW] |= lcm[i] & lq_ms[i];
+      ev_ls.ld_fwd[i%DW] |= lcm[i] & lq_fwv[i];
+      ev_ls.tlb_ld[i%DW] |= lcm[i] & lq_tm[i];
+    end
+    for (int p = 0; p < NLP; p++) begin
+      ld_wd[p] = m4[p].v & (m4[p].k == K_LD) & m4_cfl[p];
+      ld_wa[p] = m4[p].v & (m4[p].k == K_LD) & m4_dep[p];
+    end
+    ev_ls.wait_st = ev_wd;
+    ev_ls.wait_sta = ev_wa;
+    ev_ls.tlb_st = ev_tst;
+    ev_ls.retry = |rpl_n;  // a grant in the last cycle
+    ev_ls.sb_full = enq_blk;
+    ev_ls.amo = (ast == AM_FIN) & ~h.cbo;
+    ev_ls.sc_fail = sc_bad;
+    ev_ls.fence = ev_fen;
+    ev_ls.cbo      = ((ast == AM_FIN) & h.cbo) | ev_cbz;  // not both: one of h.cbo waits for all cbo.zero before it
+  end
+  lv_ev_ser #(
+      .N(NLP),
+      .W(LQ_W + 1)
+  ) u_ewd (
+      .clk,
+      .rst_n,
+      .x (ld_wd),
+      .ev(ev_wd)
+  );
+  lv_ev_ser #(
+      .N(NLP),
+      .W(LQ_W + 1)
+  ) u_ewa (
+      .clk,
+      .rst_n,
+      .x (ld_wa),
+      .ev(ev_wa)
+  );
+  // These count like the other stores: when they retire, so in the privilege mode of the program
+  lv_ev_ser #(
+      .N(SQ_N),
+      .W(SQ_W + 1)
+  ) u_efn (
+      .clk,
+      .rst_n,
+      .x (scs & sq_fen),
+      .ev(ev_fen)
+  );
+  lv_ev_ser #(
+      .N(SQ_N),
+      .W(SQ_W + 1)
+  ) u_ecz (
+      .clk,
+      .rst_n,
+      .x (scs & sq_cbz),
+      .ev(ev_cbz)
+  );
+  lv_ev_ser #(
+      .N(SQ_N),
+      .W(SQ_W + 1)
+  ) u_ets (
+      .clk,
+      .rst_n,
+      .x (scs & sq_tm & ~sq_lr),
+      .ev(ev_tst)
+  );
   assign drained  = (shd == scm) & (scn == '0) & wb_empty & uc_idle & ~cb_busy;
   assign fen_wait = |(sq_v & (sq_cm | scs) & sq_fen);
 
@@ -1632,7 +1732,7 @@ module lv_lsu
     PT_WAIT
   } pt_e;
   pt_e            pst;
-  logic m4_err;
+  logic           m4_err;
   logic [MSW-1:0] pmid;
   logic pmfull, pcfl;
   assign pt_go = pt_req & (pst == PT_IDLE) & ~pt_rsp;
@@ -1824,6 +1924,7 @@ module lv_lsu
       .b_valid,
       .b_id,
       .ev_miss(ev_dcmiss),
+      .ev_dc,
       .tag_req(dc_tag_req),
       .tag_rd (dc_tag_rd),
       .dat_req(dc_dat_req),

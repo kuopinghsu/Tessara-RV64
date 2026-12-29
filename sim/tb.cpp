@@ -118,6 +118,8 @@ static void dev_write(uint64_t a, int sz, uint64_t d) {
 // ------------------------------------------------------------------ AXI slave
 struct RReq { uint64_t addr, due; unsigned len, size, burst, id, beat; bool io; uint64_t iov; uint64_t seq = 0; std::vector<uint8_t> old{}; };
 struct WReq { uint64_t addr; unsigned len, size, id, beat; std::vector<uint8_t> d{}, m{}; };      // d, m: bytes and their mask with --mix
+// source of a transfer from its ID, see axid_d in rtl/lv_pkg.sv: 1 instruction cache, 2 not cached, 0 data cache (0 to 3, 12 to 15 and with a fifth bit)
+static unsigned axi_src(unsigned id) { unsigned s = id >> 2 & 3; return s == 3 ? 0 : s; }
 static uint64_t rng = 88172645463325252ull; static uint64_t rnd() { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return rng; }
 
 // ------------------------------------------------------------------ JTAG
@@ -157,22 +159,86 @@ static void usage() {
     "  --cosim              compare every instruction with Spike\n  --tdiv N             core cycles per mtime tick (100)\n  --no-ff              do not fast-forward time during WFI\n  --ff N               mtime ticks per cycle during WFI (1)\n"
     "  --uart-log file      copy of the console output\n  --stdin              connect the terminal to the UART\n  --send text          type text (\\n allowed) after --expect was printed\n  --expect text        see --send; without --send: stop there\n"
     "  --btrace file        committed branches and jumps, for sim/bpmodel.cpp (window: --log-from/--log-to)\n"
-    "  --log file [--log-from N --log-to N]  commit log\n  --wave file.fst [--wave-from N --wave-to N]   (TRACE build)\n  --seed N  --stats  --quiet\n"
+    "  --log file [--log-from N --log-to N]  commit log\n  --wave file.fst [--wave-from N --wave-to N]   (TRACE build)\n  --seed N  --stats  --events (all performance events)  --quiet\n"
     "  --jtag port          JTAG for OpenOCD (remote_bitbang), 0: any free port\n  --jtag-wait          ... time passes only with the traffic of the debugger, for tests\n"
     "  --gate               stop the clock in WFI while no interrupt, bus transfer or debugger needs it (not with --stdin, --send)\n"
     "\nDDR5 parameters (defaults; the environment variable LV_DDR5 is used without --ddr5):\n  %s\n", Ddr5::help());
 }
+// ------------------------------------------------------- performance events
+// Counts of the test bench, from the commits, the bus and the traps, against the sums of the events in the core (evs of tb_top.sv).
+#include "../sw/include/tessara_pmu.h"
+struct Own {
+  uint64_t cyc = 0, inst = 0, ld = 0, st = 0, br = 0, ret = 0, fp = 0, csr = 0, amo = 0, fence = 0, fencei = 0, sfence = 0, xret = 0, cbo = 0, trap = 0, irq = 0, pf = 0,
+           wfi = 0, sta = 0, st0 = 0, st5 = 0, nr = 0, ari = 0, ard = 0, aru = 0, rb = 0, awd = 0, awu = 0, wb = 0, arw = 0, open = 0, osum = 0, obusy = 0; unsigned width = 0;
+  void commit(uint32_t x) {
+    unsigned op = x & 0x7f, f3 = x >> 12 & 7, f7 = x >> 25, rd = x >> 7 & 31, rs1 = x >> 15 & 31, imm = x >> 20; inst++;
+    auto lk = [](unsigned r) { return r == 1 || r == 5; };
+    if (op == 0x03 || op == 0x07) ld++;
+    if (op == 0x23 || op == 0x27 || (op == 0x2f && f7 >> 2 != 2) || (op == 0x0f && f3 == 2 && imm == 4)) st++;
+    if (op == 0x63 || op == 0x67 || op == 0x6f) br++;
+    if (op == 0x67 && lk(rs1) && !(lk(rd))) ret++;
+    if (op == 0x2f) amo++;
+    if (op == 0x0f) { if (f3 == 0) fence++; else if (f3 == 1) fencei++; else if (f3 == 2) cbo++; }
+    if (op == 0x73) { if (f3 & 3) csr++; else if (f3 == 0) { if (x == 0x30200073 || x == 0x10200073) xret++; else if (f7 == 9 || x == 0x18100073) sfence++; } }
+    // a result in an FP register: loads, multiply-add, all of OP-FP but comparisons, classes, conversions and moves to integers
+    if (op == 0x07 || (op >> 4 == 4 && (op & 3) == 3 && op <= 0x4f) || (op == 0x53 && f7 >> 2 != 0x14 && f7 >> 2 != 0x18 && f7 >> 2 != 0x1c)) fp++;
+  }
+  template<class M> void cycle(M* t) {
+    cyc++; width = t->dw; wfi += t->wfi_idle; sta += t->nstart; st0 += t->nstart == 0; st5 += t->nstart >= 5; nr += !(t->c_v & 1);
+    if (t->tr_v) { trap++; if (t->tr_int) irq++; else if (t->tr_cause == 12 || t->tr_cause == 13 || t->tr_cause == 15) pf++; }
+    osum += open; obusy += open != 0;
+    if (t->arvalid && t->arready) { open++; unsigned id = axi_src(t->arid); (id == 0 ? ard : id == 1 ? ari : aru)++; }
+    if (t->arvalid && !t->arready) arw++;
+    if (t->rvalid && t->rready) { rb++; if (t->rlast) open--; }
+    if (t->awvalid && t->awready) (axi_src(t->awid) == 0 ? awd : awu)++;
+    if (t->wvalid && t->wready) wb++;
+  }
+  // slack: the events arrive up to some cycles later than what the test bench sees, and the run ends in the middle of something
+  template<class M> bool check(M* t, bool print, bool strict) {
+    static const struct { unsigned n; const char* name; char unit; const char* text; } L[] = {
+#define EV_ROW(n, name, unit, text) {n, #name, #unit[0], text},
+      PMU_EVENTS(EV_ROW)
+#undef EV_ROW
+    };
+    auto e = [t](unsigned n) { return (uint64_t)t->evs[n]; };
+    if (print) for (auto& l : L) printf("  %3u %-12s %14" PRIu64 "  %9.3f/kinst  %s\n", l.n, l.name, e(l.n), 1000.0 * e(l.n) / (inst ? inst : 1), l.text);
+    if (!strict || e(1) == 0) return true;            // no names inside of a netlist
+    bool ok = true;
+    auto same = [&](const char* what, uint64_t core, uint64_t mine, uint64_t slack) {
+      uint64_t d = core > mine ? core - mine : mine - core;
+      if (d > slack) { printf("event %s: %" PRIu64 " in the core, %" PRIu64 " expected\n", what, core, mine); ok = false; } };
+    const uint64_t W = width;
+    same("CYCLES", e(1), cyc, 0); same("INSTRET", e(2), inst, W); same("LOAD", e(8), ld, W); same("STORE", e(9), st, 2 * W);
+    same("TRAP", e(12), trap, 1); same("IRQ", e(13), irq, 1); same("PAGE_FAULT", e(99), pf, 1);
+    same("BR_RET", e(25), br, W); same("RETURN", e(31), ret, W); same("FP_RET", e(27), fp, W);
+    same("STARTED", e(22), sta, 8); same("START_0", e(48), st0, 1); same("START_5", e(53), st5, 1); same("NO_RET", e(96), nr, 1);
+    same("WFI_CYC", e(104), wfi, 0); same("CSR", e(103), csr, 2); same("XRET", e(108), xret, 1); same("AMO", e(100), amo, 1); same("CBO", e(110), cbo, 2);
+    same("FENCE", e(102), fence, 2 * W); same("FENCE_I", e(107), fencei, 1); same("SFENCE", e(106), sfence, 1);
+    same("BUS_RD_I", e(84), ari, 1); same("BUS_RD_D", e(85), ard, 1); same("UC_RD", e(86), aru, 1); same("BUS_RBEAT", e(87), rb, 2);
+    same("BUS_WR", e(90), awd + awu, 1); same("DC_WB", e(77), awd, 1); same("UC_WR", e(91), awu, 1); same("BUS_WBEAT", e(92), wb, 1); same("BUS_AR_WAIT", e(89), arw, 1);
+    same("BUS_RD_SUM", e(24), osum + rb / 4, rb / 4 + aru + 64); same("BUS_RD_BUSY", e(88), obusy, ari + ard + aru + 4);      // its last beat is taken one cycle later
+    // what has to add up
+    same("SLOTS", e(16), W * (cyc - wfi), 2 * W); same("16 = 17 + 18 + 19 + 20", e(16), e(17) + e(18) + e(19) + e(20), 0);
+    same("4 = 42 + 43 + 44", e(4), e(42) + e(43) + e(44), 0); same("7 = 71 + 72", e(7), e(71) + e(72), 1);
+    same("1 = 48 + ... + 53", e(1), e(48) + e(49) + e(50) + e(51) + e(52) + e(53), 0); same("83 = 84 + 85 + 86", e(83), e(84) + e(85) + e(86), 0);
+    same("90 = 77 + 91", e(90), e(77) + e(91), 0); same("84 = 5 + 33", e(84), e(5) + e(33), 5); same("85 = 6 + 75", e(85), e(6) + e(75), 16);
+    if (e(41) > e(4) || e(74) > e(6) || e(76) > e(75) || e(80) > e(23) || e(88) > e(24) || e(26) > e(3) || e(28) > e(8) || e(29) > e(8) || e(30) > e(8) || e(68) > e(9) + W || e(101) > e(100) || e(17) + W < e(2)) {
+      printf("events: a part is more than the whole\n"); ok = false; }
+    return ok;
+  }
+};
+
 int main(int argc, char** argv) {
   std::string elf, uartlog, wave, clog, btr, send, ddrs = getenv("LV_DDR5") ? getenv("LV_DDR5") : ""; std::vector<std::pair<std::string,uint64_t>> bins; uint64_t boot = 0, maxc = ~0ull, tdiv = 100, lat = 60, lf = 0, lt = ~0ull, wf = 0, wt = ~0ull, statn = 0;
   uint64_t ffn = 1, errline = 0, errn = ~0ull, wlat = 4, awhold = 0, aw_at = 0; bool mix = false; int jport = -1; bool gate = false; int off = 0; uint64_t ngate = 0;
-  bool cosim = false, randbp = false, ff = true, use_stdin = false, stats = false, quiet = false; int seed = 1;
+  bool cosim = false, randbp = false, ff = true, use_stdin = false, stats = false, quiet = false, events = false; Own own; int seed = 1;
   for (int i = 1; i < argc; i++) { std::string a = argv[i]; auto nx = [&] { if (++i >= argc) { usage(); exit(2); } return std::string(argv[i]); }; auto nn = [&] { return strtoull(nx().c_str(), 0, 0); };
     if (a == "--bin") { auto s = nx(); auto k = s.rfind('@'); bins.push_back({s.substr(0, k), strtoull(s.c_str() + k + 1, 0, 0)}); }
     else if (a == "--boot") boot = nn(); else if (a == "--mem") memsz = nn() << 20; else if (a == "--lat") lat = nn(); else if (a == "--ddr5") ddrs = nx(); else if (a == "--rand") randbp = true; else if (a == "--wlat") wlat = nn(); else if (a == "--mix") mix = true; else if (a == "--awhold") awhold = nn(); else if (a == "--max") maxc = nn();
     else if (a == "--cosim") cosim = true; else if (a == "--tdiv") tdiv = nn(); else if (a == "--no-ff") ff = false; else if (a == "--ff") ffn = nn(); else if (a == "--uart-log") uartlog = nx(); else if (a == "--stdin") use_stdin = true;
     else if (a == "--send") { auto s = nx(); for (size_t k = 0; k < s.size(); k++) if (s[k] == '\\' && k + 1 < s.size() && s[k+1] == 'n') { send += '\n'; k++; } else send += s[k]; }
     else if (a == "--expect") uart.expect = nx(); else if (a == "--log") clog = nx(); else if (a == "--btrace") btr = nx(); else if (a == "--log-from") lf = nn(); else if (a == "--log-to") lt = nn();
-    else if (a == "--wave") wave = nx(); else if (a == "--wave-from") wf = nn(); else if (a == "--wave-to") wt = nn(); else if (a == "--seed") seed = nn(); else if (a == "--stats") stats = true; else if (a == "--stat-every") statn = nn(); else if (a == "--quiet") quiet = true;
+    else if (a == "--wave") wave = nx(); else if (a == "--wave-from") wf = nn(); else if (a == "--wave-to") wt = nn(); else if (a == "--seed") seed = nn(); else if (a == "--stats") stats = true; else if (a == "--events") events = true; else if (a == "--stat-every") statn = nn(); else if (a == "--quiet") quiet = true;
     else if (a == "--errline") errline = nn(); else if (a == "--errn") errn = nn(); else if (a == "--jtag") jport = nn(); else if (a == "--jtag-wait") jtag.wait = true; else if (a == "--gate") gate = true;
     else if (a[0] == '+') continue; else if (a[0] == '-') { usage(); return 2; } else elf = a; }
   if (gate && (use_stdin || !send.empty())) { fprintf(stderr, "--gate does not work with --stdin and --send\n"); return 2; }
@@ -203,7 +269,7 @@ int main(int argc, char** argv) {
   t->rst_n = t->dbg_rst_n = 1; t->eval();
   if (jport >= 0) { signal(SIGPIPE, SIG_IGN); jtag.open(jport); }      // a debugger that goes away does not end the simulation
   bool dbg_q = false, tr_q = false;
-  if (cs) cs->pmp(t->pmp_n);
+  if (cs) { cs->pmp(t->pmp_n); cs->hpm(t->hpm_n); }
 
   Ddr5* ddr = ddrs.empty() ? nullptr : Ddr5::make(ddrs); uint64_t rseq = 0;
   std::deque<RReq> rq; std::deque<WReq> wq; std::deque<unsigned> bq; std::deque<std::pair<uint64_t,unsigned>> bdue; std::deque<WReq> bdat;      // bdat: the writes of bdue
@@ -236,7 +302,7 @@ int main(int argc, char** argv) {
     // ------------------------------------------------ drive the AXI inputs
     bool stallr = randbp && (rnd() & 3) == 0, stalla = randbp && (rnd() & 3) == 0, stallw = randbp && (rnd() & 3) == 0;
     if (ddr) { ddr->tick(cyc); for (auto& d : ddr->done) for (auto& r : rq) if (r.seq == d.first) r.due = d.second; ddr->done.clear(); }      // a read forgotten by a reset is not found
-    t->arready = rq.size() < 16 && !stalla && (!ddr || ddr->rd_room()); t->awready = wq.size() < 8 && cyc >= aw_at && !(randbp && (rnd() & 3) == 0) && (!ddr || ddr->wr_room(wq.size())); t->wready = !wq.empty() && !stallw;
+    t->arready = rq.size() < 32 && !stalla && (!ddr || ddr->rd_room()); t->awready = wq.size() < 8 && cyc >= aw_at && !(randbp && (rnd() & 3) == 0) && (!ddr || ddr->wr_room(wq.size())); t->wready = !wq.empty() && !stallw;
     if (cur < 0 && !stallr) { for (size_t i = 0; i < rq.size(); i++) if (rq[i].due <= cyc) { bool older = false; for (size_t k = 0; k < i; k++) if (rq[k].id == rq[i].id) older = true; if (older) continue; cur = i; if (!randbp || (rnd() & 1)) break; } }
     static bool rhold = false;
     t->rvalid = cur >= 0 && (rhold || !stallr);
@@ -279,6 +345,7 @@ int main(int argc, char** argv) {
       // AXI keeps no order between ids: neither two writes of a line nor two writes with one id may be open
       if (un.count(t->awid)) { printf("AXI: write id %u is used again before its answer\n", t->awid); fail = true; }
       if (t->awaddr >= BASE) for (auto& u : un) if (u.second >> 6 == t->awaddr >> 6) { printf("AXI: line %#" PRIx64 " is written with id %u before the write with id %u has ended\n", (uint64_t)t->awaddr, t->awid, u.first); fail = true; }
+      if (axi_src(t->awid) == 0) for (auto& r : rq) if (!r.io && axi_src(r.id) == 0 && r.addr >> 6 == t->awaddr >> 6) { printf("AXI: line %#" PRIx64 " is written with id %u while its read with id %u is open\n", (uint64_t)t->awaddr, t->awid, r.id); fail = true; }
       wq.push_back({t->awaddr, t->awlen, t->awsize, t->awid, 0}); un[t->awid] = t->awaddr;
       if (awhold) aw_at = cyc + 1 + rnd() % (awhold + 1);
     }
@@ -294,11 +361,11 @@ int main(int argc, char** argv) {
     }
     if (t->arvalid && t->arready) {
       for (auto& r : rq) if (r.id == t->arid) { printf("AXI: read id %u is used again before its last beat\n", t->arid); fail = true; }
-      if (t->arid >> 2 == 0) for (auto& u : un) if (u.second >> 6 == t->araddr >> 6) { printf("AXI: line %#" PRIx64 " is read with id %u before the write with id %u has ended\n", (uint64_t)t->araddr, t->arid, u.first); fail = true; }
+      if (axi_src(t->arid) == 0) for (auto& u : un) if (u.second >> 6 == t->araddr >> 6) { printf("AXI: line %#" PRIx64 " is read with id %u before the write with id %u has ended\n", (uint64_t)t->araddr, t->arid, u.first); fail = true; }
       RReq r{t->araddr, cyc + lat, t->arlen, t->arsize, t->arburst, t->arid, 0, t->araddr < BASE, 0};
       if (randbp) r.due = cyc + 1 + rnd() % (2 * lat + 1);
       if (r.io) { r.due = cyc + 8; r.iov = dev_ok(r.addr) ? dev_read(r.addr, r.size) : 0; if (r.size < 3) r.iov &= (1ull << (8 << r.size)) - 1; if (cs && !fail && dev_ok(r.addr) && !cs->mmio(r.addr, r.size, r.iov)) fail = true; if (randbp) r.due = cyc + 1 + rnd() % 40; }
-      else if (r.id >> 2 == 1) narI++; else narD++;
+      else if (axi_src(r.id) == 1) narI++; else narD++;
       // with random timing, half of the memory reads get the data of now, whatever is written until they are answered
       if (randbp && !r.io && r.addr >= BASE && r.addr < BASE + memsz && rnd() & 1) { const uint8_t* q = mem + ((r.addr - BASE) & ~63ull); r.old.assign(q, q + 64); }
       if (ddr && !r.io && r.addr < BASE + memsz) { r.due = ~0ull; r.seq = ++rseq; ddr->read(cyc, r.addr - BASE, r.seq); }
@@ -309,7 +376,7 @@ int main(int argc, char** argv) {
       if (!(t->c_v >> k & 1)) break;
       auto b = [k](unsigned x) { return bool(x >> k & 1); };
       Commit c{t->c_pc[k], t->c_wd[k], t->c_inst[k], b(t->c_rdv), b(t->c_fp), b(t->c_rvc), t->c_rd[k], (bool)t->dbg};
-      ninst++; lastc = cyc; ncm[k]++;
+      ninst++; lastc = cyc; ncm[k]++; if (!t->dbg) own.commit(c.inst);
       if (bt && cyc >= lf && cyc < lt) {      // one record for every control transfer
         if (brv) { br.next = c.pc; fwrite(&br, sizeof br, 1, bt); }
         // info: 0 conditional, 1 jump, 2 call, 3 return; +4 indirect; +8 compressed
@@ -336,6 +403,7 @@ int main(int argc, char** argv) {
     if (t->wfi_idle) { wfi++; lastc = cyc; }
     for (int k = 0; k < 12; k++) npf[k] += t->perf >> k & 1;
     nsta[t->nstart & 15]++;
+    if (!t->dbg) own.cycle(t);
     cprv[t->prv & 3]++;
     // ----------------------------------------------------------------- clock
 #ifdef TRACE
@@ -358,6 +426,7 @@ int main(int argc, char** argv) {
     if (statn && cyc % statn == 0) { double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - T0).count(); fprintf(stderr, "[%" PRIu64 "M cycles, %" PRIu64 "M inst, %.0f kHz, pc %016" PRIx64 "]\n", cyc / 1000000, ninst / 1000000, cyc / s / 1000, (uint64_t)t->c_pc[0]); }
   }
   double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - T0).count();
+  if (!own.check(t, events, !gate && jport < 0) && !fail) fail = true;
   t->final();
 #ifdef TRACE
   if (fst) fst->close();

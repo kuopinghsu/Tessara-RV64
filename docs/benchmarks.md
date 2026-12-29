@@ -702,7 +702,7 @@ Speed against rows with interleaved bank groups, geometric means:
   from 6 to 87 % when a picture is read in columns.
 * **More hits are not more bandwidth.** With `map=row` a tile keeps its accesses in one bank group, where DDR5 needs a longer distance between them.
   Filling rectangles gets 23 % slower. With 32 reads open the controller hides most closed pages anyway.
-* **Few open reads profit most.** The data cache of Tessara-RV64 has 4 misses open, so the latency of each counts.
+* **Few open reads profit most.** The data cache had 4 misses open in these measurements (now 8, see [miss registers](#miss-registers)), so the latency of each counts.
 * **Steps of an even number of lines use only one of two channels**, because the lowest address bit above the line selects it. Reading columns stops at
   17.7 GB/s in both layouts. `chhash=1` brings 23.3 GB/s with rows and 24.0 GB/s with tiles.
 * **Software pays for the address.** Turning a picture by 30 degrees calculates an address for each pixel: 55 % more instructions with tiles and

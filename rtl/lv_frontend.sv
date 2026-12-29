@@ -81,13 +81,14 @@ module lv_frontend
     output logic ar_valid,
     input logic ar_ready,
     output logic [PAW-1:0] ar_addr,
-    output logic ar_id,
+    output logic [FBW-1:0] ar_id,
     input logic r_valid,
-    input logic r_id,
+    input logic [FBW-1:0] r_id,
     input logic [127:0] r_data,
     input logic r_err,
     input logic r_last,
     output logic ev_icmiss,
+    output ev_fe_t ev_fe,
     // SRAM macros
     output ic_tag_req_t ic_tag_req,
     input ic_tag_rd_t ic_tag_rd,
@@ -400,6 +401,22 @@ module lv_frontend
       .tage_rd
   );
 
+  // -------------------------------------------------------------- performance
+  logic ic_pf, ic_nobuf;
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) ev_fe <= '0;
+    else
+      ev_fe <= '{
+          fetch: push_v & ~push_flt,
+          pf: ic_pf,
+          ic_wait: f2_look & ~ic_hit & ~f2_pma_bad & ~f2_pma_q & ~rd.valid,
+          ic_nobuf: ic_nobuf,
+          ib_full: f2_v & ~f2_miss_tlb & ~push_rdy & ~rd.valid,
+          tlb: f2_replay & ~rd.valid,
+          tlb_wait: twait,
+          fix: (|fix) & ~rd.valid
+      };
+
   // -------------------------------------------------------------------- cache
   logic [NT+3:0][7:0] f0_cix;  // index part of the candidates
   always_comb
@@ -442,6 +459,8 @@ module lv_frontend
       .r_err,
       .r_last,
       .ev_miss  (ev_icmiss),
+      .ev_pf    (ic_pf),
+      .ev_nobuf (ic_nobuf),
       .tag_req  (ic_tag_req),
       .tag_rd   (ic_tag_rd),
       .dat_req  (ic_dat_req),
@@ -501,6 +520,20 @@ module lv_frontend
   vpc_t    [DW-1:0]       b_pc;
   logic    [DW-1:0][ 4:0] b_cause;
   brinfo_t [DW-1:0]       b_bi;
+  // Two-entry FIFO in front of the decoders.  Groups move as a whole, and whether
+  // the instruction buffer may pop depends on a register only.
+  typedef struct packed {
+    logic [DW-1:0]       v,     is32, flt, flt2, bogus;
+    logic [DW-1:0][31:0] raw;
+    vpc_t [DW-1:0]       pc;
+    logic [DW-1:0][4:0]  cause;
+    brinfo_t [DW-1:0]    bi;
+  } xg_t;
+  xg_t x_d, xh;
+  xg_t [1:0] xq;
+  logic x_wp, x_rp, x_push, x_pop;
+  logic [1:0] x_cnt;
+
   lv_ibuf u_ib (
       .clk,
       .rst_n,
@@ -530,19 +563,6 @@ module lv_frontend
       .o_rdy    (~x_cnt[1])
   );
 
-  // Two-entry FIFO in front of the decoders.  Groups move as a whole, and whether
-  // the instruction buffer may pop depends on a register only.
-  typedef struct packed {
-    logic [DW-1:0]       v,     is32, flt, flt2, bogus;
-    logic [DW-1:0][31:0] raw;
-    vpc_t [DW-1:0]       pc;
-    logic [DW-1:0][4:0]  cause;
-    brinfo_t [DW-1:0]    bi;
-  } xg_t;
-  xg_t x_d, xh;
-  xg_t [1:0] xq;
-  logic x_wp, x_rp, x_push, x_pop;
-  logic [1:0] x_cnt;
   assign x_push = x_d.v[0] & ~x_cnt[1];
   assign x_pop  = o_take[0];
   assign xh     = xq[x_rp];
