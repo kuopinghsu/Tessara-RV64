@@ -1,9 +1,10 @@
 # step limits: earlier clock for memories with late data, later clock for late registers with time to spare behind them, moves the last
 # late cells behind memory outputs, repairs outputs with too much load or too flat edges                       -> limits.odb
 # moves: most rounds of the first part; margin: slack in ns that these rounds aim at; limits.log ends with the check of all limits
-# round: rounds of the last part done so far.  Exit status 3: pnr.sh starts the script again, from limits.odb with moves 0 and this round
+# early 0: no earlier clock for memories; round: rounds of the last part done so far.  Exit status 3: pnr.sh starts the script
+# again, from limits.odb with moves 0 and this round, and with early 0 if the last changes had made it worse
 source /syn/setup.tcl
-array set opt {from pull moves 6 margin 0.02 round 0}; array set opt $::env(OPTS)
+array set opt {from pull moves 6 margin 0.02 early 1 round 0}; array set opt $::env(OPTS)
 proc again {why} { say "$why: start again from limits.odb"; exit 3 }
 proc ws {} { return [expr {[sta::worst_slack_cmd max] * 1e9}] }
 proc hs {} { return [expr {[sta::worst_slack_cmd min] * 1e9}] }
@@ -29,7 +30,7 @@ proc earlier {} { set n 0
     say "[$i getName]: slack of the address [format %.3f $in], of the data [format %.3f $out]: clock without [$f getName]"
     set src [[$f findITerm A] getNet]; $t disconnect; $t connect $src; odb::dbInst_destroy $f; odb::dbNet_destroy $net; incr n }
   return $n }
-for {set k 1} {$k <= 3 && [earlier] > 0} {incr k} { legal; if {[ws] > $best - 0.001} { set best [ws]; write_db $O/limits.odb } }
+for {set k 1} {$k <= 3 && $opt(early) && [earlier] > 0} {incr k} { legal; if {[ws] > $best - 0.001} { set best [ws]; write_db $O/limits.odb } }
 
 # A register behind a memory often stands next to the gates it feeds, far from the memory.  The setup repair changes sizes and
 # buffers but moves nothing.  Here the registers and the gates between go half of the way (0.8 in every second round) to the memory:
