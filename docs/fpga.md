@@ -15,7 +15,7 @@ make run PROG=x.elf     # the same with another program; a binary needs ADDR=
 ```
 
 From the main folder: `make fpga`, `fpga-sim`, `fpga-prog`, `fpga-run`, with the same options. Other options: `MHZ=` for the clock of the
-core, `BTB= SQ= SB= ROB= OOO=` as for the simulator in the main Makefile, `VIVADO=` for the path of Vivado.
+core, `BTB= SQ= SB= ROB= OOO=` as for the simulator in the main Makefile, `DC=` for the size of the data cache in KiB, 16 without it, `VIVADO=` for the path of Vivado.
 
 ## Results
 
@@ -40,6 +40,18 @@ on the Bochen target still needs placement and routing verification.
 
 In those builds, the clock with the least slack was the 300 MHz DDR4 controller clock. A build took about 35 minutes, with 4 issues an hour, and up to 15 GB
 of memory. Now and then Vivado cannot read one of its own files while it generates the DDR4 PHY; `make bit` then repeats this step.
+
+**Data cache.** It has 16 KiB in this system at every width, also with 4 issues. A way of 4 KiB takes 2 block RAMs, with 2 and 4 issues 4 because of the
+second copy, so there is enough block RAM for more:
+
+| Block RAMs (36 Kb) of the 480 | 1 issue | 2 issues | 4 issues, smaller sizes |
+|---|--:|--:|--:|
+| 16 KiB | 78 | 86 | 101.5 |
+| 32 KiB, `DC=32` | 86 | 102 | 117.5 |
+| 64 KiB, `DC=64` | 102 | 134 | 149.5 |
+
+The tags are in LUT RAM, and the valid, dirty and low tag bits of all lines are registers, 3,840 more with 32 KiB. With 1 issue there is room for that. With 2 and 4
+issues 94 and 99 % of the CLBs are in use already. The numbers for 32 and 64 KiB are calculated from the first line; no system has been built with them.
 
 ### 4 issues
 

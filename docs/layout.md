@@ -15,8 +15,9 @@ make -C syn compare ISSUE=4    # does the layout still have the function of the 
 ```
 
 `ISSUE` is 1, 2 or 4 (default) and part of the names of the results, `syn/build/synth_i1`, `syn/build/pnr_i2` and so on, so the three cores do not
-overwrite each other. The options `BTB=`, `SQ=`, `SB=`, `ROB=` and `OOO=` work in the same way (`synth_i4_r64`), as long as the memories
-stay those of the default sizes; the floorplan stops if one of them has no place. `make synth`, `make pnr` and `make compare` in the main folder do the same
+overwrite each other. The options `BTB=`, `SQ=`, `SB=`, `ROB=`, `OOO=` and `DC=` work in the same way (`synth_i4_r64`), as long as the memories
+stay those of the default sizes; the floorplan stops if one of them has no place. Only the data cache may have 16 or 32 KiB: the floorplan counts its ways in the
+netlist, and with 8 ways the die is higher and has more rows of memories (`h8` in `core.tcl`). No layout has been made with 8 ways. `make synth`, `make pnr` and `make compare` in the main folder do the same
 (not on Windows outside WSL2, where only `make -C syn` works).
 The targets call `syn/synth.sh` and `syn/pnr/pnr.sh`, which also run without make:
 
@@ -125,9 +126,9 @@ Synthesis starts from `rtl/lv_top.sv` and keeps the macros as black boxes with t
 OpenRAM macros, for example after a change of their ports, it uses a provisional model: macros without a finished circuit simulation then
 get the times of `lvram_tage`, the smallest one. The first line of the report names them.
 
-The layout of `lv_top` with these macros has been run up to the step `limits`, not through the routing. The layouts are from before Zicboz, Svpbmt, Svnapot,
-Zfa, Zfhmin and Sscofpmf were added. Without Zfhmin, which has not been measured, these make the logic 1 to 2 % larger, and in the synthesis the clock has not become
-slower ([benchmarks.md](benchmarks.md#clock-and-area)).
+The layout of `lv_top` with these macros has been run up to the step `limits`, not through the routing. All layouts have a data cache of 16 KiB; for 4 issues
+that is `DC=16`, because the default there is 32 KiB. They are from before Zicboz, Svpbmt, Svnapot, Zfa, Zfhmin and Sscofpmf were added. Without Zfhmin, which
+has not been measured, these make the logic 1 to 2 % larger, and in the synthesis the clock has not become slower ([benchmarks.md](benchmarks.md#clock-and-area)).
 Worst slack and sum of all negative slacks for a clock of 1.667 ns, with wires estimated from the placement:
 
 | After | 1 issue | 2 issues | 4 issues |

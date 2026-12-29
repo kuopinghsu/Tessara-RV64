@@ -33,6 +33,7 @@ memories, made with OpenRAM; it has the same ports without the SRAM and trace po
 | `LV_BTB_N` | 1024, 1024, 2048 | branch targets: 0 (none) or a power of two from 64 to 16384. Changes the shape of the memory `btb` |
 | `LV_NB_N` | 64 | next-block table: a power of two |
 | `LV_IC_WAYS` | 8 | ways of the I-cache, 4 KiB each: a power of two. Changes the shape of the memory `ic_tag` |
+| `LV_DC_WAYS` | 4, 4, 8 | ways of the D-cache, 4 KiB each: 4, 8 or 16. `lv_top` follows it |
 | `LV_MSHR_N` | 8 | miss registers of the D-cache: lines on their way from the memory. 4, 8 or 16; with 16 the bus has 5 bits for the ID |
 | `LV_EV_N` | 4 | evict buffers of the D-cache: lines on their way to the memory, until it answers. 2 or 4 |
 | `LV_PS_N`, `LV_PS_DEG` | 4, 6 | prefetcher of the D-cache: streams, a power of two from 2 on, and lines that a stream runs ahead, 1 to 15 |
@@ -56,12 +57,15 @@ The core holds no large memory. Every array is a pair of ports on `lv_core`:
 |----------|--------|--------------|------|-------------------|-------|
 | `ic_tag` | 1      | 64 x 224     | 1RW  | per way (28 bits) | I-cache tags, 8 ways side by side |
 | `ic_dat` | 8      | 256 x 128    | 1RW  | none              | I-cache data, `[way]`, address = {set, 16-byte beat} |
-| `dc_tag` | 2      | 64 x 80      | 1RW  | per way (20 bits) | D-cache tags without their lowest 8 bits, `[copy]`, one copy for each load port |
-| `dc_dat` | 2 x 4  | 256 x 128    | 1RW  | per byte          | D-cache data, `[copy][way]`, address = {set, 16-byte beat} |
+| `dc_tag` | 2 x 2  | 64 x 80      | 1RW  | per way (20 bits) | D-cache tags without their lowest 8 bits, `[copy]`, one copy for each load port; a macro has 4 ways |
+| `dc_dat` | 2 x 8  | 256 x 128    | 1RW  | per byte          | D-cache data, `[copy][way]`, address = {set, 16-byte beat} |
 | `stlb`   | 1      | 128 x 280    | 1RW  | per way (70 bits) | second-level TLB, 4 ways |
 | `btb`    | 2      | 512 x 59     | 1R1W | none              | branch targets, `[way]` |
 | `bht`    | 1      | 2048 x 8     | 1R1W | per 2-bit counter | branch direction counters |
 | `tage`   | 4      | 512 x 16     | 1R1W | none              | tagged branch direction tables, `[table]` |
+
+The table is for 4 issues, with 8 ways in the D-cache. With 4 ways each copy has one `dc_tag` and 4 `dc_dat`, with 16 ways 4 and 16. A core with one load port
+(`LV_NLP` = 1) has only one copy.
 
 Rules a macro (or its wrapper) has to follow:
 
@@ -91,7 +95,7 @@ read data after the next rising edge, which is exactly what the rules allow. The
 
 To change the size of a cache, TLB or predictor table, edit the parameters in
 `lv_pkg`; the port widths follow. `make` has options for the issue width, the BTB, the store queue and the store
-buffer (`ISSUE=4 BTB=4096 SQ=32 SB=16`; `BTB=0` and `SB=0` leave them out, `ROB=` sets the size of the reorder buffer and `OOO=0` makes the core issue in order, see [benchmarks.md](benchmarks.md)). Others can be
+buffer (`ISSUE=4 BTB=4096 SQ=32 SB=16`; `BTB=0` and `SB=0` leave them out, `ROB=` sets the size of the reorder buffer, `DC=` that of the D-cache in KiB and `OOO=0` makes the core issue in order, see [benchmarks.md](benchmarks.md)). Others can be
 set on the command line, such as the number of I-cache ways (`+define+LV_IC_WAYS=4`),
 rename checkpoints, issue queue entries and load queue entries (`LV_NSNAP`, `LV_IQ_INT`, `LV_IQ_MEM`,
 `LV_LQ_N`). Checkpoints and load queue entries must be powers of two. The cache ways must stay at 4 KiB or below

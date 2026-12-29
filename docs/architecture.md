@@ -44,7 +44,7 @@ Three numbers with slashes are those of the cores with 1, 2 and 4 issues.
 | Direction predictor | TAGE: 8192 2-bit counters, plus 4 tagged tables of 512 entries with 8, 18, 36 and 64 bits of history; with 4 issues two banks of all of them |
 | Return stack | 16 |
 | I-cache | 32 KiB, 8 ways, 64-byte lines, 2 fill buffers (`LV_IC_FB_N`), next-line prefetch |
-| D-cache | 16 KiB, 4 ways, 64-byte lines, write-back, 8 miss registers (`LV_MSHR_N`), 4 evict buffers (`LV_EV_N`), 4-stream prefetcher; a copy of tags and data for each load port |
+| D-cache | 16 / 16 / 32 KiB, 4 / 4 / 8 ways (`DC=`), 64-byte lines, write-back, 8 miss registers (`LV_MSHR_N`), 4 evict buffers (`LV_EV_N`), 4-stream prefetcher; a copy of tags and data for each load port |
 | TLBs | 16 (I) and 32 (D) entries for 4K/2M/1G pages; 512-entry shared second level |
 | Physical memory protection | 16 entries, regions from 4 KiB on; one checker for fetch and one for each port of the memory pipeline |
 
@@ -146,7 +146,7 @@ Two things keep the earlier speed although the data come a cycle later:
   is made of flip-flops and answers in F1. F2 compares its choice with the full prediction and corrects it
   at the price of one bubble. The penalty of a mispredicted branch has not changed. While F1 cannot
   advance, its address is read again in every cycle, so the data are there when it can.
-* *Loads:* the lowest 8 bits of the D-cache tags (`ptg`) are flip-flops and are compared at the end of M2, so
+* *Loads:* the lowest 8 bits of the D-cache tags (`ptg`; 10 bits with 8 ways, 12 with 16) are flip-flops and are compared at the end of M2, so
   that M3 starts with a one-hot way select. The rest of the tag comes from the SRAM and is compared in M3, in
   parallel with the alignment; the result only decides between hit and miss. The way choice must be unique:
   a new line replaces the way of its set that has the same low tag bits, if there is one. Load to use
@@ -202,8 +202,20 @@ Loads see both.
 * A `fence` has an entry in the store queue. Younger loads wait until the older stores have reached memory or the
   device. CSR instructions wait as well, because a fence treats them like accesses to devices: after a store to `mtime` and a `fence`, `time` shows the new value.
 
+**Size of the D-cache.** The caches are read with untranslated address bits, so a way cannot be larger than a page, 4 KiB, and a larger
+cache has more ways: 4, 8 or 16 (`LV_DC_WAYS`). What the size is worth is in [benchmarks.md](benchmarks.md#data-cache).
+
+* The replacement follows a binary tree of W - 1 bits for each set with W ways. Every bit points to the half that was not used last. W misses in a row
+  replace all lines of a set, the one that was used last at the end.
+* Every choice between the ways is one-hot with AND-OR, which grows by one gate for twice the ways. The fill engine reads what it has to know about
+  a set into registers before it chooses: valid and dirty bits, low tag bits, the tree, and which lines have to stay. The assertion `a_vic` compares
+  its choice with a direct one.
+* The valid bits of all ways are read in M2, like the low tag bits. A line that leaves loses its valid bit one cycle after the decision.
+
 **Lines that share a way.** Two lines of a set with the same lowest 8 tag bits, which are a multiple of 1 MiB apart, cannot be in the D-cache together: the
-second one takes the way of the first. A store that has waited for its line therefore owns it (`wown` in `lv_dcache`) until it is
+second one takes the way of the first. With pages at random places, as an operating system gives them, two of the lines that belong into a set are such
+a pair in one of 43 sets with 4 ways. With 8 bits it would be one of 10 sets with 8 ways and one of 3 with 16, so these compare 10 and 12 bits, and
+such lines are 4 and 16 MiB apart. A store that has waited for its line owns it (`wown` in `lv_dcache`) until it is
 written, and the fill engine does not replace the line before. Without this rule, stores to several such lines could replace each
 other's lines for ever.
 
@@ -436,7 +448,9 @@ These are easy to break when changing the RTL:
   A build with `DEFS=+define+LV_RF_TILES` simulates the tiles and compares every read with that array.
 * The latency of a floating-point operation is decoded before it enters the queue, one-hot
   (`fpp_t.lat`): it selects the slot in the result pipeline directly.
-* The D-cache keeps the set of a missed line in a register (`pset`) from the moment the request starts.
+* The D-cache keeps the set of a missed line in a register (`pset`) from the moment the request starts. The state of this set is read into registers
+  (`rv`, `rd`, `rt`, `rp`) before the victim is chosen, and the ways of lines that have to stay are kept with them, so nobody compares tags at that moment.
+* The D-cache decodes the way, the miss register and the beat of a write one stage before the memories are addressed.
 * The instruction buffer pops without arithmetic. The four halfwords in view are marked by one-hot registers that only
   rotate, and each halfword stores its valid bit, whether an instruction that starts there has 16 bits, and where the
   prediction ends. The number of entries learns of a pop one cycle later, for the push side only.

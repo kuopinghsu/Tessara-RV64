@@ -6,7 +6,7 @@ A RV64GC core in SystemVerilog, simulated with Verilator. It boots Linux 6.12 to
 * Four instructions renamed and committed per cycle, up to eight issued; 128-entry reorder buffer. `ISSUE=2` and `ISSUE=1` build smaller cores, see
   [Choosing a core](#choosing-a-core-power-performance-and-area)
 * Two loads and a store per cycle
-* 32 KiB I-cache, 16 KiB D-cache with prefetcher, BTB, TAGE branch predictor, instruction buffer, write buffer, two TLB levels
+* 32 KiB I-cache, 32 KiB D-cache with prefetcher (16 KiB with 1 and 2 issues; `DC=16`, `32` or `64`), BTB, TAGE branch predictor, instruction buffer, write buffer, two TLB levels
 * Up to 11 reads open on the bus at the same time: 8 lines for the D-cache, 2 for the I-cache and an access that is not cached; and 4 lines on their way back
 * [Performance counters](docs/performance-counters.md): 8 counters for 105 events, with filters for each privilege mode. They show for every cycle why a slot of the core stayed empty
 * All memories are SRAM ports on the top level
