@@ -10,4 +10,5 @@ SECTIONS {
   .data : { *(.data) }
   .bss : { *(.bss) }
   _end = .;
+  .window 0x80200000 : { *(.window) }   /* data of programs that need a fixed physical address, see gen.py */
 }

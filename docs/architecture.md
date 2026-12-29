@@ -95,9 +95,10 @@ The core has the mandatory extensions of the RISC-V profiles RVB23U64 and RVB23S
 | Zkt | the instructions of its list take the same time for all values; `sw/tests/zkt.S` measures this |
 | Ss1p13, Sstc, Ssu64xl, Sstvecd, Sstvala | complete |
 | Sv39, Svbare, Svade, Ssccptr, Svinval, Svnapot, Svpbmt | complete; Svnapot has pages of 64 KiB |
+| Smmpm, Smnpm, Ssnpm, and so Sspm and Supm | complete, beyond the profile: pointer masking with 0, 7 or 16 bits in M, S and U mode, see "Pointer masking" below |
 
 This list says what is in the RTL and passes the tests in the [README](../README.md#verification). It is no certification. The profile RVA23 needs
-more: vectors, the hypervisor extension and pointer masking (Supm, Ssnpm).
+more: vectors and the hypervisor extension.
 
 ## How the main mechanisms work
 
@@ -292,6 +293,24 @@ and must not be cut to a valid one.
 * A program counter has 40 bits. The target of a jump, `mepc`, `sepc`, `mtvec`, `stvec` and `dpc` keep an invalid address
   invalid: it becomes another 40-bit address that has no translation and no memory (`pc_fit` in `lv_pkg.sv`). The fetch then faults.
   `mepc` holds these 40 bits after that fault, not the 64 that software wrote.
+
+**Pointer masking (Smmpm, Smnpm, Ssnpm).** A program can keep a tag in the upper bits of its pointers. The field `PMM` of `mseccfg`, `menvcfg` and
+`senvcfg` says for the data accesses of M, S and U mode whether the upper 7 bits of an address are ignored, the upper 16 or none.
+
+* The mode whose rights an access has counts. With `MPRV` this is the mode in `MPP`. While `MXR` is set nothing is masked below M mode, neither loads nor
+  stores, with and without translation.
+* The ignored bits become copies of the highest bit that is left, or zeros if the address is not translated. The result has to be an address that exists, as
+  above: with 7 bits a tag in bits 63 to 57 is ignored, but one in bits 56 to 48 still raises a fault.
+* Loads, stores, atomic instructions and cache operations are masked, also when they come from the program buffer of the debugger. Not masked are fetches, the reads of
+  page tables, the operands of `sfence.vma` and `sinval.vma`, and what software writes to a CSR.
+* `mtval` and `stval` report the address after the masking, as the specification demands for all addresses that the hardware writes to a CSR.
+* The lower 40 bits of an address stay as they are, and the TLBs, the store queue and the caches need no others. So the masking is no step on the way of an address. Only the check
+  of the upper bits in M2 leaves out those that are ignored, and the address for `mtval` is made behind M3, where nothing else happens with these bits.
+* `lv_csr` chooses the setting together with the rest of the translation context. The instructions behind a write to a CSR and behind a change of the mode start
+  after it, so they see the new setting without a fence.
+* `PMM` = 1 is reserved and becomes 0. `mseccfg` has no other field, because there is no Smepmp.
+* `linux/tessara_rv64.dts` names the extensions. From version 6.13 on Linux lets each program choose the number of bits with `prctl(PR_SET_TAGGED_ADDR_CTRL)`, and then
+  `linux/hwtest.c` tests it. Version 6.12, which `make linux-image` builds, does not know them.
 
 **Bus errors.** The specification leaves open how they are reported.
 

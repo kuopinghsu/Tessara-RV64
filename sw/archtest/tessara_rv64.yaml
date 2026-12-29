@@ -3,7 +3,7 @@ $schema: config_schema.json#
 kind: architecture configuration
 type: fully configured
 name: tessara_rv64
-description: Tessara-RV64, the extensions of RVB23 with Sv39 and memory protection
+description: Tessara-RV64, the extensions of RVB23 with Sv39, memory protection and pointer masking
 implemented_extensions:
   - { name: I, version: "= 2.1" }
   - { name: M, version: "= 2.0" }
@@ -40,8 +40,13 @@ implemented_extensions:
   - { name: Smpmp, version: "= 1.13.0" }
   - { name: S, version: "= 1.13.0" }
   - { name: U, version: "= 1.0.0" }
+  - { name: Smmpm, version: "= 1.0.0" }
+  - { name: Smnpm, version: "= 1.0.0" }
   - { name: Sstc, version: "= 1.0.0" }
   - { name: Sscofpmf, version: "= 1.0.0" }
+  - { name: Ssnpm, version: "= 1.0.0" }
+  - { name: Sspm, version: "= 1.0.0" }
+  - { name: Supm, version: "= 1.0.0" }
   - { name: Sv39, version: "= 1.13.0" }
   - { name: Svbare, version: "= 1.0.0" }
   - { name: Svade, version: "= 1.0.0" }

@@ -1,13 +1,16 @@
-/* extensions below Linux, in user mode: cbo.zero, Zfa and Zfhmin, misaligned loads and stores (Zicclsm), a mapping with pages of
-   64 KiB (Svnapot), event counters with perf_event_open, and samples that begin with the overflow of a counter (Sscofpmf) */
+/* extensions of RVB23 below Linux, in user mode: cbo.zero, Zfa and Zfhmin, misaligned loads and stores (Zicclsm), a mapping with pages of
+   64 KiB (Svnapot), pointer masking (Supm) if the kernel has it, event counters with perf_event_open, and samples that begin with the
+   overflow of a counter (Sscofpmf) */
 #include <errno.h>
 #include <linux/perf_event.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #if __has_include(<asm/hwprobe.h>)
@@ -60,6 +63,43 @@ static int misaligned(void) {
   return ok;
 }
 
+/* pointers with tags (Supm): from version 6.13 on Linux lets a program choose how many upper bits of its pointers do not count: 0, 7 or 16.
+   An access with a tag in other bits faults, and the signal reports the address without the bits that do not count.  System calls take
+   pointers with tags as well */
+#ifndef PR_SET_TAGGED_ADDR_CTRL
+#define PR_SET_TAGGED_ADDR_CTRL 55
+#define PR_GET_TAGGED_ADDR_CTRL 56
+#define PR_TAGGED_ADDR_ENABLE 1
+#endif
+#ifndef PR_PMLEN_SHIFT
+#define PR_PMLEN_SHIFT 24
+#endif
+static sigjmp_buf back;
+static volatile uintptr_t fault;
+static void segv(int sig, siginfo_t *i, void *c) { (void)sig; (void)c; fault = (uintptr_t)i->si_addr; siglongjmp(back, 1); }
+static __attribute__((noinline)) int faults(volatile uint64_t *p) { if (sigsetjmp(back, 1)) return 1; *p += 0x100; return 0; }
+static int masking(void) {
+  static const uint16_t tags[] = {0, 0x8000, 0x0200, 0xfe00, 0x0100, 0x0001, 0x01ff, 0xffff, 0x5a5a};      /* bits 63 to 48 */
+  static volatile uint64_t x[2];
+  struct sigaction sa = {.sa_sigaction = segv, .sa_flags = SA_SIGINFO}, old;
+  int ok = 1, fd[2];
+  if (pipe(fd) || sigaction(SIGSEGV, &sa, &old)) return 0;
+  for (int n = 0; n <= 16; n += n ? 9 : 7) {
+    long mode = (long)n << PR_PMLEN_SHIFT | (n ? PR_TAGGED_ADDR_ENABLE : 0);
+    ok &= !prctl(PR_SET_TAGGED_ADDR_CTRL, mode, 0, 0, 0) && prctl(PR_GET_TAGGED_ADDR_CTRL, 0, 0, 0, 0) == mode;
+    for (unsigned k = 0; k < sizeof tags / sizeof *tags; k++) {
+      uintptr_t a = (uintptr_t)x ^ (uintptr_t)tags[k] << 48, m = (uintptr_t)((intptr_t)(a << n) >> n);
+      x[0] = k; x[1] = 0;
+      if (faults((uint64_t *)a)) { ok &= m != (uintptr_t)x && fault == m && x[0] == k; continue; }
+      ok &= m == (uintptr_t)x && x[0] == k + 0x100;
+      ok &= write(fd[1], (void *)a, 8) == 8 && read(fd[0], (void *)(a + 8), 8) == 8 && x[1] == k + 0x100;
+    }
+  }
+  prctl(PR_SET_TAGGED_ADDR_CTRL, 0, 0, 0, 0);
+  sigaction(SIGSEGV, &old, 0); close(fd[0]); close(fd[1]);
+  return ok;
+}
+
 int main(void) {
   /* cbo.zero, fli, fround, fcvtmod.w.d */
   static _Alignas(64) char line[192];
@@ -100,6 +140,9 @@ int main(void) {
     munmap(p, size);
   }
   printf("hwtest: 5120 loads in 1 MiB: %lu page walks with pages of 64 KiB, %lu with 4 KiB\n", walks[0], walks[1]);
+
+  if (prctl(PR_GET_TAGGED_ADDR_CTRL, 0, 0, 0, 0) >= 0) check("pointers with tags", masking());
+  else printf("hwtest: pointers with tags: not in this kernel\n");
 
   /* event counters.  With a filter for the mode, cycles and instructions need one of the counters for events, too, and there may be only four
      of these: three events at a time */

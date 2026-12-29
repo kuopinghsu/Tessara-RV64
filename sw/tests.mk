@@ -4,7 +4,7 @@ PMP_SEEDS ?= 1 2 3 4 5 6 7 8
 # the numbers of events that it expects are for the default sizes
 PMU_BIN  := $(if $(strip $(BTB)$(SQ)$(SB)$(ROB)$(OOO)$(DEFS)),,$(BUILD)/tests/pmu.elf)
 DIR_BIN  := $(foreach p,$(DIR_PADS),$(BUILD)/tests/bogus_fault_$(p).elf) $(BUILD)/tests/late_store.elf $(BUILD)/tests/page_alias.elf \
-            $(BUILD)/tests/cbo_err.elf $(BUILD)/tests/pmp.elf $(BUILD)/tests/fs_off.elf $(BUILD)/tests/fp_x0.elf $(BUILD)/tests/zfhmin.elf $(BUILD)/tests/fence_csr.elf $(BUILD)/tests/svinval.elf $(BUILD)/tests/cboz.elf $(BUILD)/tests/svnapot.elf $(BUILD)/tests/mem3.elf $(BUILD)/tests/eight.elf $(BUILD)/tests/svpbmt.elf $(BUILD)/tests/zkt.elf $(BUILD)/tests/hpm.elf $(PMU_BIN) $(BUILD)/tests/instret.elf $(BUILD)/tests/bad_addr.elf $(foreach s,$(PMP_SEEDS),$(BUILD)/tests/pmp_rand_$(s).elf)
+            $(BUILD)/tests/cbo_err.elf $(BUILD)/tests/pmp.elf $(BUILD)/tests/fs_off.elf $(BUILD)/tests/fp_x0.elf $(BUILD)/tests/zfhmin.elf $(BUILD)/tests/fence_csr.elf $(BUILD)/tests/svinval.elf $(BUILD)/tests/cboz.elf $(BUILD)/tests/svnapot.elf $(BUILD)/tests/mem3.elf $(BUILD)/tests/eight.elf $(BUILD)/tests/svpbmt.elf $(BUILD)/tests/zkt.elf $(BUILD)/tests/hpm.elf $(PMU_BIN) $(BUILD)/tests/instret.elf $(BUILD)/tests/bad_addr.elf $(BUILD)/tests/ptrmask.elf $(foreach s,$(PMP_SEEDS),$(BUILD)/tests/pmp_rand_$(s).elf)
 $(BUILD)/tests/bogus_fault_%.elf: sw/tests/bogus_fault.S sw/stress/link.ld
 	@mkdir -p $(@D)
 	@$(CROSS)gcc -march=rv64gc_zicsr_zifencei -mabi=lp64d -nostdlib -static -DPAD=$* -Tsw/stress/link.ld $< -o $@

@@ -17,11 +17,11 @@
 			reg = <0>;
 			compatible = "tessara,rv64", "riscv";
 			mmu-type = "riscv,sv39";
-			riscv,isa = "rv64imafdc_zicbom_zicbop_zicboz_zicntr_zicond_zicsr_zifencei_zihintntl_zihintpause_zihpm_zimop_zawrs_zfa_zfhmin_zca_zcb_zcd_zcmop_zba_zbb_zbs_smcntrpmf_sscofpmf_sstc_svade_svinval_svnapot_svpbmt";
+			riscv,isa = "rv64imafdc_zicbom_zicbop_zicboz_zicntr_zicond_zicsr_zifencei_zihintntl_zihintpause_zihpm_zimop_zawrs_zfa_zfhmin_zca_zcb_zcd_zcmop_zba_zbb_zbs_smcntrpmf_smmpm_smnpm_sscofpmf_ssnpm_sstc_svade_svinval_svnapot_svpbmt";
 			riscv,isa-base = "rv64i";
 			riscv,isa-extensions = "i", "m", "a", "f", "d", "c", "zicbom", "zicbop", "zicboz", "zicntr", "zicond", "zicsr", "zifencei",
 				"zihintntl", "zihintpause", "zihpm", "zimop", "zawrs", "zfa", "zfhmin", "zca", "zcb", "zcd", "zcmop", "zba", "zbb", "zbs",
-				"smcntrpmf", "sscofpmf", "sstc", "svade", "svinval", "svnapot", "svpbmt";
+				"smcntrpmf", "smmpm", "smnpm", "sscofpmf", "ssnpm", "sstc", "svade", "svinval", "svnapot", "svpbmt";
 			i-cache-size = <32768>;
 			i-cache-sets = <64>;
 			i-cache-block-size = <64>;

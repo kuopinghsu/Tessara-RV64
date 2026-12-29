@@ -12,6 +12,7 @@ A RV64GC core in SystemVerilog, simulated with Verilator. It boots Linux 6.12 to
 * All memories are SRAM ports on the top level
 * Floating-point interface with a separate latency for each operation class, single and double precision; half precision is loaded, stored and converted
 * One AXI4 master, 128 bits
+* Pointers with tags: each mode can have the upper 7 or 16 bits of its data addresses ignored (pointer masking: Smmpm, Smnpm, Ssnpm)
 * JTAG port with a RISC-V debug module: halt, single step, software breakpoints, all registers, memory through the program buffer
 
 | Document | Content |
@@ -175,11 +176,11 @@ made are in [docs/benchmarks.md](docs/benchmarks.md).
 | Check | Command | Result |
 |-------|---------|--------|
 | riscv-tests, bare metal and with virtual memory | `make isa` | 324 of 324, with four memory timings |
-| Random programs with page faults and interrupts; devices and pages that are not cached mixed with memory; page tables with all sizes of pages that change during page walks; cache operations with a DMA device | `make stress STRESS_N=300` | 1200 of 1200, 40 million instructions, 522,000 traps |
+| Random programs with page faults, interrupts and pointers with tags; devices and pages that are not cached mixed with memory; page tables with all sizes of pages that change during page walks; cache operations with a DMA device | `make stress STRESS_N=300` | 1200 of 1200, 40 million instructions, 522,000 traps |
 | Decoders against Spike: 55 million encodings in 6 machine states, all compressed instructions | `make decode` | 57 million cases, no difference |
 | All 4096 CSR addresses in M, S and U mode | `make csr` | 16 of 16, 12 million instructions |
 | Floating-point units against SoftFloat | `make fpu FPU_N=10000000` | 10 million results, no difference |
-| Directed tests: bugs found with Linux, Zephyr, random programs, the architecture tests and a review; memory protection, also with random regions; cache operations; Svinval, Zawrs, Svnapot, Svpbmt; event counters and all kinds of events; instructions with constant time (Zkt); bus errors | `make directed` | 38 of 38, three of them with 7 more memory delays |
+| Directed tests: bugs found with Linux, Zephyr, random programs, the architecture tests and a review; memory protection, also with random regions; cache operations; Svinval, Zawrs, Svnapot, Svpbmt; pointer masking; event counters and all kinds of events; instructions with constant time (Zkt); bus errors | `make directed` | 38 of 38, three of them with 7 more memory delays |
 | Debugger over JTAG: registers, memory, steps, breakpoints, reset, stopped clock; random programs stopped at any place | `make jtag` | 14 of 14 |
 | RISC-V architecture tests (riscv-arch-test, ACT4) | `make archtest` | 602 of 602, 7.3 million instructions; see below |
 | FreeRTOS, four programs | `make freertos` | 4 of 4, 14 million instructions |
@@ -198,7 +199,8 @@ compared, including its result, traps with `mtval` and `stval`, every access to 
 Values that legally differ are taken from the core: device reads, `time`, `cycle`, `instret`, the event counters with their overflow bits, and `mip`, the moment of an
 interrupt, and failing `sc` instructions. Errors in exactly these values would not be noticed. Spike has no cache and no event counters, and does not look at the memory
 type of a page, so programs that depend on these, such as `sw/tests/cbo.S`, `hpm.S` and `svpbmt.S`, check their own results. What the specification leaves to
-the implementation is set in `sim/spike_tessara_rv64.h`.
+the implementation is set in `sim/spike_tessara_rv64.h`. This file also corrects Spike where it differs from the text of the specification: an `sc` to a place without memory has to
+report the address after the pointer masking, not the one before it.
 
 **Architecture tests.** The expected results come from Spike, set up like Tessara-RV64 (`sw/archtest/ref.cpp`), not from the Sail model
 that the RISC-V project uses, so this is no official certification run. `sw/archtest/tessara_rv64.yaml` describes the core;
@@ -208,7 +210,7 @@ the framework picks the tests that apply to it. Differences from the original te
   to `mtime` and a read of `time`. It switches on the tests of Svnapot, Svpbmt and of cache-block operations with page tables: the suite leaves them out because the Sail
   model does not know these extensions. Two of them get 16 equal entries for a page of 64 KiB, as the specification demands.
 * Left out: `pmpsm_cfg_A_tor_zero`. It stores to address 0, where Tessara-RV64 has nothing and ignores the error, but Spike has its debug module.
-* The suite has no tests for Zawrs, Svinval and Sscofpmf. `sw/tests/svinval.S`, `sw/tests/hpm.S` and the random programs cover them.
+* The suite has no tests for Zawrs, Svinval, Sscofpmf and pointer masking. `sw/tests/svinval.S`, `sw/tests/hpm.S`, `sw/tests/ptrmask.S` and the random programs cover them.
 * `Zicbom-cbo.inval` runs without Spike and only checks itself. It invalidates lines that it has just written, and Spike has no cache that
   could lose them.
 * Left out: `InterruptsSm`. The generator of this version cannot make it, and the project leaves it out as well.

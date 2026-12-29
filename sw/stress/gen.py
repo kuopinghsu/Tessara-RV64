@@ -9,6 +9,9 @@ again, so loads, stores and fetches fault at arbitrary places.  In every second
 program the interrupts also close pages of data, code or page tables with the
 physical memory protection; the access fault opens them again.  In half of the
 programs an event counter overflows again and again, which interrupts as well.
+Half of the programs have pointers with tags (pointer masking).  Some of these
+run without translation or in M mode, there also with MPRV.  Interrupts and the
+program itself change the masking; the fault that follows switches it on again.
 """
 import random
 import sys
@@ -36,6 +39,28 @@ OVF = R.choice([500, 2000, 9000])
 ENV = R.choice([0xf0, 0xf0, 0xf0, 0x40, 0x80, 0])   # cache-block operations allowed below M mode: menvcfg, senvcfg
 CTR = R.choice([0x7ff, 0x7ff, 0x3ff, 0x557])      # counters that can be read there
 hot = [R.randrange(0, 4096 - 64) & ~7 for _ in range(4)]
+
+# Pointer masking.  It has a random generator of its own, so the other programs do not depend on it
+T = random.Random(seed ^ 0x504D4D)
+PM = T.random() < 0.5
+KIND = T.choice(["sv39", "sv39", "bare", "m", "mprv"]) if PM else "sv39"   # mprv: M mode, but data accesses with the rights of U or S mode
+PMM = [T.choice([0, 2, 2, 3, 3, 3]) if PM else 0 for _ in range(3)]        # field PMM for U, S and M mode: 2 for 7 bits, 3 for 16
+EFF = {"sv39": [int(S)], "bare": [int(S)], "m": [3, 1, 0], "mprv": [1, 0]}[KIND]     # modes whose setting the accesses use
+if KIND in ("bare", "m"):
+    W1 = W2 = 0x80200000                      # physical address of the data, see link.ld
+if KIND in ("m", "mprv"):
+    S, U = True, 0x10
+    PMM[0] = PMM[1] = PMM[2] = T.choice([2, 3, 3])
+if KIND != "sv39":
+    ALIAS = False
+TAGS = {0: 0, 2: 0xFE00, 3: 0xFFFF}[PMM[min(EFF[0], 2)]]                   # address bits 63:48 that may be anything
+
+
+def tag(a):
+    """the address a with other upper bits; now and then in bits that count, too"""
+    if not PM or T.random() < 0.2:
+        return a
+    return a ^ ((T.choice([T.getrandbits(16), 0xFFFF, 0x8000, 0x0200]) & (TAGS if T.random() < 0.98 else 0xFFFF)) << 48)
 
 
 def E(s):
@@ -75,7 +100,7 @@ def ea(sz):
         E("andi x29, %s, %d" % (x(), R.choice([0x7f8, 0x38])))
         E("add x29, x29, %s" % base)
         return "%d(x29)" % (R.randrange(0, 256) & -sz)
-    E("li x29, %d" % (R.choice([W1, W2]) + R.randrange(NPG) * 4096 + R.choice(hot)))
+    E("li x29, %d" % tag(R.choice([W1, W2]) + R.randrange(NPG) * 4096 + R.choice(hot)))
     return "%d(x29)" % (R.randrange(0, 64) & -sz)
 
 
@@ -126,7 +151,7 @@ def block():
     """a line becomes zero or is written back, with accesses to it around that"""
     b, a = R.choice(["x2", "x3", "x4"]), R.randrange(-256, 256)
     if R.random() < 0.2:
-        E("li x29, %d" % (R.choice([W1, W2]) + R.randrange(NPG) * 4096 + R.choice(hot)))
+        E("li x29, %d" % tag(R.choice([W1, W2]) + R.randrange(NPG) * 4096 + R.choice(hot)))
     else:
         E("addi x29, %s, %d" % (b, a))
     for _ in range(R.randrange(0, 3)):
@@ -138,7 +163,42 @@ def block():
         E("%s, %d(%s)" % (R.choice([ld, ld, st]), o, b))
 
 
+def masking():
+    """another setting for a few instructions, or for as long as nobody needs the right one"""
+    k = T.random()
+    if not S:                             # U mode cannot change it, only the interrupts do
+        return
+    if k < 0.4:                           # with MXR nothing is masked below M mode
+        c, v, w = "sstatus", 1 << 19, 0
+    elif k < 0.6 and KIND == "m":         # the rights of another mode, U or S, with or without translation
+        c, v, w = "mstatus", 1 << 17, T.choice([0, 0x800])
+    elif k < 0.8 and KIND == "mprv":      # S instead of U mode until the next trap
+        c, v, w = "mstatus", 0, 0x800
+    elif KIND in ("m", "mprv"):
+        c, v, w = T.choice(["mseccfg", "menvcfg", "senvcfg"]), 0, -(T.choice([1, 3]) << 32)
+    elif KIND == "bare":                  # translation on: the data have the same address there
+        E("la x29, root")
+        E("srli x29, x29, 12")
+        E("bseti x29, x29, 63")
+        E("csrw satp, x29")
+        for _ in range(T.randrange(1, 5)):
+            op(3)
+        E("csrw satp, x0")
+        return
+    else:
+        c, v, w = "senvcfg", 0, -(1 << 32)
+    E("li x29, %d" % abs(v | w))
+    E("%s %s, x29" % ("csrc" if w < 0 else "csrs", c))
+    for _ in range(T.randrange(0, 5)):
+        op(3)
+    if v:
+        E("li x29, %d" % v)
+        E("csrc %s, x29" % c)
+
+
 def op(depth):
+    if PM and T.random() < 0.012:
+        masking()
     if R.random() < 0.05:
         return small()
     if HEAVY and R.random() < 0.35:
@@ -180,7 +240,7 @@ def op(depth):
         E("add %s, %s, %s" % (x(), r, x()))
     elif k < 0.755:
         d = R.choice([".w", ".d"])
-        E("li x29, %d" % (R.choice([W1, W2]) + R.randrange(NPG) * 4096 + R.choice(hot)))
+        E("li x29, %d" % tag(R.choice([W1, W2]) + R.randrange(NPG) * 4096 + R.choice(hot)))
         if R.random() < 0.6:
             E("%s%s%s %s, %s, (x29)" % (R.choice(AMO), d, R.choice(["", ".aq", ".rl", ".aqrl"]), x(), x()))
         else:
@@ -432,11 +492,11 @@ def rare():
                     "csrrw %s, stval, %s" % (x(), x()), "csrr %s, sstatus" % x(), "csrrs %s, sepc, %s" % (x(), x()),
                     "csrrci %s, sscratch, 21" % x()]))
     elif k < 0.60:                        # uncached device registers
-        E("li x29, 0x10000000")
+        E("li x29, 0x%x" % tag(0x10000000))
         E("sb %s, 7(x29)" % x())
         E("lbu %s, 7(x29)" % x())
     elif k < 0.66:
-        E("li x29, 0x200b800")
+        E("li x29, 0x%x" % tag(0x200b800))
         E(R.choice(["ld %s, 2040(x29)", "lw %s, 2044(x29)"]) % x())
     elif k < 0.80:                        # self-modifying code
         t = L()
@@ -446,7 +506,7 @@ def rare():
         E("fence.i")
         out.append("    .p2align 2\n    .option push\n    .option norvc\n%s:\n    nop\n    .option pop" % t)
     elif k < 0.86:
-        E("li %s, %d" % (R.choice(["x3", "x4"]), R.choice([W1, W2]) + R.randrange(NPG - 1) * 4096 + 2048))
+        E("li %s, %d" % (R.choice(["x3", "x4"]), tag(R.choice([W1, W2]) + R.randrange(NPG - 1) * 4096 + 2048)))
     elif k < 0.90 and S:
         E("wfi")
     else:
@@ -477,6 +537,7 @@ _start:
     li   t0, @ENV@
     csrw menvcfg, t0
     csrw senvcfg, t0
+@PMM@
 @HPM@
     li   t0, -1             # the last PMP entry opens all memory
     csrw pmpaddr15, t0
@@ -525,7 +586,7 @@ _start:
     li   t1, 8
     slli t1, t1, 60
     or   t0, t0, t1
-    csrw satp, t0
+    csrw satp, @SATP@
     sfence.vma
     li   t0, 0x200bff8
     ld   t1, 0(t0)
@@ -561,6 +622,7 @@ handler:
     li   t1, 15
     beq  t0, t1, pfault
 @PMPFLT@
+@PMFLT@
     li   t1, 8
     beq  t0, t1, sysc
     li   t1, 9
@@ -572,6 +634,7 @@ skip:                       # step over the instruction
     li   t2, 0x80000000
     or   t1, t1, t2
     lhu  t1, 0(t1)
+@PMLBU@
     andi t1, t1, 3
     addi t0, t0, 2
     li   t2, 3
@@ -610,6 +673,7 @@ findpte:                    # t1 = va -> t2 = &pte (clobbers t3, returns through
     jr   t0
 pfault:
     csrr t1, mtval
+@PMPAGE@
     jal  t0, findpte
     ld   t1, 0(t2)
     csrr t3, mcause
@@ -666,6 +730,7 @@ irq:                        # take a page away
     and  t1, t1, t3
     sd   t1, 0(t2)
     sfence.vma
+@PMIRQ@
 @PMPIRQ@
     j    hret
 
@@ -718,6 +783,34 @@ PMPIRQ = """    ld   t0, 40(sp)         # close a page: data, page tables or cod
     csrs pmpcfg0, t2"""
 
 
+PMC = ["senvcfg", "menvcfg", None, "mseccfg"]
+PMON = "\n".join("    li   t0, %d << 32\n    csrs %s, t0" % (PMM[i], PMC[m]) for i, m in enumerate([0, 1, 3]) if PMM[i])
+PMFLT = """    li   t1, 11
+    beq  t0, t1, sysc
+    li   t1, 5
+    beq  t0, t1, pmbad
+    li   t1, 7
+    beq  t0, t1, pmbad"""
+PMPAGE = """    slli t2, t1, 25         # no page can have this address: too many bits in the tag
+    srai t2, t2, 25
+    bne  t1, t2, pmbad"""
+PMBAD = "pmbad:                      # masking on again; if it is on, step over the instruction\n    li   t1, %d << 32\n    li   t2, -1\n" % PMM[min(EFF[0], 2)] + \
+        "\n".join("    csrrs t0, %s, t1\n    and  t2, t2, t0" % PMC[m] for m in EFF) + "\n    and  t2, t2, t1\n    beq  t2, t1, skip\n    j    hret\n"
+PMLBU = """    slli t2, t1, 52         # lbu x29 fetches an offset: without the load it is zero
+    srli t2, t2, 52
+    li   t3, 0xe83
+    bne  t2, t3, 1f
+    li   x29, 0
+1:"""
+PMIRQ = """    ld   t0, 40(sp)         # less masking or none at all
+    srli t0, t0, 58
+    andi t0, t0, 7
+    bnez t0, 1f
+    li   t0, %d << 32
+    csrc %s, t0
+1:""" % (T.choice([1, 3]), PMC[T.choice(EFF)])
+
+
 ARM = """    li   t0, -%d
     csrw mhpmcounter3, t0
     li   t0, %d
@@ -736,8 +829,10 @@ def main():
     rep = {
         "CTR": CTR, "ENV": ENV, "MIE": 0x2080 if HPM else 0x80, "HPM": ARM if HPM else "", "OVF": OVFIRQ if HPM else "", "IRQ": "ovf" if HPM else "irq",
         "PMPFLT": PMPFLT if PMP else "", "PMPIRQ": PMPIRQ if PMP else "",
-        "SEED": seed, "MODE": "S" if S else "U", "TICK": tick, "U": U, "PERM": R.randrange(16), "FIRST": tick % 2000,
-        "MPP": 0x800 if S else 0,
+        "SEED": seed, "MODE": {"m": "M", "mprv": "M"}.get(KIND, "S" if S else "U") + (" (%s, PMM of U, S, M %s)" % (KIND, PMM) if PM else ""), "TICK": tick, "U": U, "PERM": R.randrange(16), "FIRST": tick % 2000,
+        "MPP": {"m": 0x41800, "mprv": 0x61800}.get(KIND, 0x800 if S else 0),
+        "SATP": "x0" if KIND == "bare" or KIND == "m" and T.random() < 0.5 else "t0",
+        "PMM": PMON if PM else "", "PMFLT": PMFLT if PM else "", "PMPAGE": PMPAGE if PM else "", "PMLBU": PMLBU if PM else "", "PMIRQ": PMIRQ if PM else "",
         "ALIAS": "    li   t1, 0x2000000000 - 0x80000000\n    add  t0, t0, t1" if ALIAS else "",
         "ROOT": pointer("0(t0)", "l1dev") + pointer("128*8(t0)", "l1c") + pointer("64*8(t0)", "l1a") +
                 "    li   t2, 256*8\n    add  t2, t2, t0\n" + pointer("0(t2)", "l1b"),
@@ -758,11 +853,12 @@ def main():
             print("    fmv.%s.x f%d, x%d" % (R.choice("ddh"), i, R.randrange(5, 29)))
         else:
             print("    fcvt.%s.l f%d, x%d" % (R.choice("sd"), i, R.randrange(5, 29)))
-    print("    li   x3, %d" % (W1 + 2048))
-    print("    li   x4, %d" % (W2 + 4096 * R.randrange(NPG - 1) + 2048))
-    print("    li   x2, %d" % (W1 + 4096 * R.randrange(NPG - 1) + 2048))
+    print("    li   x3, %d" % tag(W1 + 2048))
+    x4 = W2 + 4096 * R.randrange(NPG - 1) + 2048
+    print("    li   x4, %d" % tag(W1 + 2048 if PM and T.random() < 0.4 else x4))
+    print("    li   x2, %d" % tag(W1 + 4096 * R.randrange(NPG - 1) + 2048))
     print("    li   x31, %d\n    mret" % loops)
-    print(fill(HANDLER))
+    print(fill(HANDLER).replace("skip:", PMBAD + "skip:" if PM else "skip:"))
     for _ in range(body):
         op(0)
     print("\n".join(out))
@@ -790,11 +886,13 @@ fromhost: .dword 0
     .p2align 6
 save: .fill 8, 8, 0x1234567
     .p2align 12
-data:""")
+data:""".replace("data:", "    .section .window, \"aw\", @progbits\ndata:" if W1 == W2 else "data:"))
     for _ in range(NPG * 4096 // 64):
         print("    .dword " + ", ".join(str(R.choice([
             R.getrandbits(64), R.getrandbits(64), 0x3ff0000000000000 | R.getrandbits(52),
             0xffffffff3f800000 | R.getrandbits(23), 0xffffffffffff0000 | R.getrandbits(16), R.getrandbits(8)])) for _ in range(8)))
+    if W1 == W2:
+        print("    .data")
     for t in ["root", "l1dev", "l1a", "l1b", "l1c", "l0a", "l0b", "l0c"]:
         print("%s: .fill 512, 8, 0" % t)
 
