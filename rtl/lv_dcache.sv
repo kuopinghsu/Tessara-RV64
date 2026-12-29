@@ -1309,15 +1309,15 @@ module lv_dcache
 `ifndef SYNTHESIS
   logic [WB_N-1:0] wbad;  // after a bus error: the entry has waited for a line that has not come, and wown is wrong until it is probed again
   always_ff @(posedge clk) begin
-    logic [PTG_W-1:0] t;  // of the line that leaves
-    t = ptg[enc(vic)][pset];
     for (int e = 0; e < WB_N; e++)
     if (wst[e] == W_WAITM && !ms_v[wmid[e]]) wbad[e] <= merr[wmid[e]];
     if (rst_n && evict_now)
       for (int e = 0; e < WB_N; e++)
-      a_own :
-      assert (!(wown[e] && !wbad[e] && wset[e] == pset && wadr[e][12+:PTG_W] == t))
-      else $error("a line leaves the cache before the store that has waited for it");
+      for (int w = 0; w < W; w++)
+      if (vic[w] && wown[e] && !wbad[e] && wset[e] == pset)
+        a_own :  // the way it has got, or the line in another way; a way that is free may still have the tag of this line
+        assert (wway[e] != WW'(w) && !(val[w][pset] && ptg[w][pset] == wadr[e][12+:PTG_W]))
+        else $error("a line leaves the cache before the store that has waited for it");
   end
 `endif
   always_ff @(posedge clk)
