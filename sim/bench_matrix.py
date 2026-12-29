@@ -8,8 +8,8 @@ usage: bench_matrix.py run [NAME ...]     build and measure what is missing or o
        bench_matrix.py doc                replace the tables between the markers in docs/benchmarks.md
 
 BUILDS=n simulators are compiled and JOBS=n programs run at the same time.  Results: build/matrix/<configuration>.json, logs beside them.
-MAKEARGS is given to make, for example MAKEARGS="RTLD=rtl4 SIMD=sim4"; other folders
-have their own simulators, and results in build/matrix_rtl4_sim4.
+MAKEARGS is given to make, for example MAKEARGS="RTLD=rtl4 SIMD=sim4" or MAKEARGS="DC=16"; other folders and other sizes
+of the data cache have their own simulators, and results in build/matrix_rtl4_sim4 and build/matrix_d16.
 """
 import json, os, re, subprocess, sys, threading
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +17,8 @@ ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 ARGS = os.environ.get("MAKEARGS", "").split()
 DIRS = dict(a.split("=", 1) for a in ARGS if a.startswith(("RTLD=", "SIMD=")))
 VAR = "".join("_" + DIRS[k].replace("/", "-") for k, d in (("RTLD", "rtl"), ("SIMD", "sim")) if DIRS.get(k, d) != d)      # as in the Makefile
-OUT, DOC = ROOT + "/build/matrix" + VAR, ROOT + "/docs/benchmarks.md"
+DC = "".join("_d" + a[3:] for a in ARGS if a.startswith("DC="))
+OUT, DOC = ROOT + "/build/matrix" + DC + VAR, ROOT + "/docs/benchmarks.md"
 WIDTHS = (1, 2, 4)
 SWEEP = {"btb": (0, 128, 256, 512, 1024, 2048, 4096), "sq": (4, 8, 16, 32), "sb": (0, 2, 4, 8, 16), "rob": (8, 16, 32, 64, 128, 256)}   # entries, one structure at a time; 0: left out
 DEF = {1: (1024, 16, 8, 32, 1), 2: (1024, 16, 8, 64, 1), 4: (2048, 16, 8, 128, 1)}   # defaults of lv_pkg.sv: BTB, store queue, store buffer, reorder buffer, out of order
@@ -49,7 +50,7 @@ def name(c): return "i%d_b%d_q%d_s%d" % c[:4] + ("_r%d" % c[4] if c[4] != DEF[c[
 def progs(c): return [p for p in PROGS if c[5] or c[4] == DEF[c[0]][3] or p.startswith("coremark")]     # other ROB sizes in order: only CoreMark
 
 def build(c, ram=False):
-    sim = "%s/build/obj_fast_%s%s%s_m/Vtb_top" % (ROOT, name(c), "_ram" * ram, VAR)
+    sim = "%s/build/obj_fast_%s%s%s%s_m/Vtb_top" % (ROOT, name(c), DC, "_ram" * ram, VAR)
     # the SRAM models start with zeros, so that a run can be repeated exactly
     r = subprocess.run(["make", "-s", "sim", "FAST=1", "ISSUE=%d" % c[0], "BTB=%d" % c[1], "SQ=%d" % c[2], "SB=%d" % c[3], "TAG=_m", "JOBS=3"] + (c[4] != DEF[c[0]][3]) * ["ROB=%d" % c[4]] + (1 - c[5]) * ["OOO=0"] + ram * ["RAMULATOR=1"] + [
                         "DEFS=+define+LV_SRAM_INIT=1\\'b0"] + ARGS, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
