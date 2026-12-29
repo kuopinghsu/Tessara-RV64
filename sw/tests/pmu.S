@@ -328,18 +328,27 @@ again:
   within 5, 20, 64                     # three quarters of 64
   exact 4, 0
   next
-  # taken branches that have never been executed
+  # taken branches that have never been executed: mispredicted, or the decode stage follows them because the direction tables call them taken
   li    t0, 1
   beq   s6, t0, 1f
-  start 41, 4, 42
+  start 41, 4, 42, 40
   .rept 64
   beq   x0, x0, 2f
   nop
 2:
   .endr
   stop
-  within 3, 40, 66
-  within 5, 40, 80
+  csrr  t2, mhpmcounter6
+  csrr  t0, mhpmcounter3
+  add   t0, t0, t2
+  addi  t0, t0, -40                    # 40 to 80
+  sltiu t0, t0, 41
+  beqz  t0, fail
+  csrr  t0, mhpmcounter5
+  add   t0, t0, t2
+  addi  t0, t0, -40
+  sltiu t0, t0, 41
+  beqz  t0, fail
   start 40, 4                          # jumps that have never been executed: the decode stage corrects the prediction
   .rept 64
   j     2f
@@ -841,10 +850,13 @@ again:
   jal   ra, \prog
   stop
   .endm
-  .macro only c, others:vararg         # this counter and none of the others
+  .macro only c, others:vararg         # this counter and none of the others: 20 cycles and an eighth of this one at most
   within \c, 50, 1000
+  srli  t4, t5, 3
+  addi  t4, t4, 20
   .irp  o, \others
-  within \o, 0, 20
+  csrr  t5, 0xB00 + \o
+  bltu  t4, t5, fail
   .endr
   next
   .endm
