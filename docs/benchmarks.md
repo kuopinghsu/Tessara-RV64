@@ -82,6 +82,8 @@ Caches are the same everywhere: 32 KiB for instructions, 16 KiB for data, no sec
 * One structure is changed at a time. The others keep their defaults, which are **bold** in the tables.
 * "Speed" is the geometric mean over the 12 programs (both CoreMark builds and ten kernels), relative to the default of
   the same issue width.
+* The tables were measured with 4 [miss registers](#miss-registers) in the D-cache. There are 8 now: `memcpy` is 41 to 55 % faster and `spmv` 1 to 4 %. Of the other programs only two
+  change by more than 1 %, `median` (-4.7 %) and `vvadd` (-1.3 %) with 4 issues.
 * With 4 issues the tables were measured without the [port for store addresses](#a-port-for-store-addresses), which has been added since then (`LV_NSP=0` leaves it out). It makes the
   core 1.5 % faster over the 12 programs.
 * Results per cycle say nothing about the clock. A wider core or a larger buffer can cost clock frequency; see
@@ -194,6 +196,51 @@ the place of a load, and at most seven instructions start.
 - `sw/tests/eight.S` shows that eight instructions do start in one cycle. None of the 12 programs gets that far; seven is the most.
 - The tables for 4 issues in the other sections were measured with `LV_NSP=0`, and so were clock, power and area [after the layout](#after-the-layout).
 
+## Miss registers
+
+A miss register holds a line on its way from the memory to the D-cache, an evict buffer a changed line on its way back. There are 8 and 4 of them (`LV_MSHR_N`, `LV_EV_N`), and the
+prefetcher reads up to 6 lines ahead (`LV_PS_DEG`). Before, it was 4, 2 and 3 lines. These programs (`sw/bench/membw.c`) work on arrays that are four times as large as
+the D-cache. The memory answers after 60 cycles and moves 16 bytes per cycle; the bytes are those that the program loads and stores.
+
+<!-- table miss -->
+| Bytes per cycle | 4 issues, before | **8 registers** | 16 | 2 issues, before | **8** | 1 issue, before | **8** |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| read every word | 3.14 | 3.48 | 4.18 | 3.13 | 3.37 | 1.78 | 2.84 |
+| read one word of each line | 3.04 | 6.07 | 9.07 | 3.03 | 6.05 | 3.04 | 6.05 |
+| read lines in random order | 3.15 | 6.26 | 8.64 | 3.14 | 5.02 | 2.84 | 2.84 |
+| write | 1.79 | 3.60 | 4.23 | 1.79 | 3.60 | 1.80 | 3.57 |
+| copy | 2.55 | 3.69 | 4.20 | 2.60 | 3.57 | 2.49 | 3.32 |
+| `a[i] = b[i] + s * c[i]` | 2.50 | 3.90 | 4.65 | 2.52 | 4.01 | 1.84 | 3.62 |
+| change lines in random order | 2.84 | 4.52 | 4.64 | 2.85 | 3.79 | 2.22 | 2.25 |
+| code without branches | 1.64 | 1.64 | 1.64 | 1.61 | 1.62 | 1.53 | 1.53 |
+| write, writes take 60 cycles as well | 1.72 | 3.14 | 3.28 | 1.72 | 3.14 | 1.72 | 3.12 |
+| copy, the same | 2.26 | 3.53 | 3.81 | 2.45 | 3.53 | 2.38 | 3.32 |
+| read one word of each line, DDR5-4800 | 4.49 | 8.39 | 8.47 | 4.48 | 8.36 | 4.49 | 8.16 |
+| read lines in random order, DDR5-4800 | 4.40 | 8.13 | 8.98 | 4.33 | 5.90 | 3.51 | 3.60 |
+| write, DDR5-4800 | 2.31 | 3.81 | 4.08 | 2.32 | 3.85 | 2.30 | 3.83 |
+| copy, DDR5-4800 | 2.87 | 3.78 | 4.05 | 2.84 | 3.89 | 2.77 | 3.42 |
+<!-- end -->
+
+![Bytes per cycle with 4, 8 and 16 miss registers](miss_registers.png)
+
+- **What limits.** A line is 64 bytes, and its register is in use for about 84 cycles. So 4 registers get 3 bytes per cycle from this memory, 8 get 6, and
+  16 get 9, as long as the program finds enough misses ahead.
+- **Finding them** is the limit for the others. The load queue has room for 32 loads: four lines when a program reads every word. What comes on top is the work of the prefetcher.
+  With 1 issue the queue holds only 16 loads, two lines, so the prefetcher helps more there. The loop over lines in random order does not gain with 1 issue, because the 32 entries
+  of the reorder buffer hold only three rounds of it, with 10 instructions each.
+- A program that writes a line gets half as much as one that reads it: the line comes from the memory first and goes back later. `cbo.zero` avoids the first way.
+- A list in random order takes 74 cycles for a line at every size. Each load needs the result of the one before, so there is never more than one miss.
+- **Over the 12 programs** the core is 3.8, 3.1 and 2.6 % faster with 1, 2 and 4 issues. Nearly all of that is `memcpy` with +55, +41 and +41 %; `spmv` gains 1.7, 1.0 and 3.7 %.
+  The others work in the cache. `median` loses 4.7 % with 4 issues: in this short program 37 more branches are predicted wrong, only because results come at other times.
+- **Embench-IoT** changes by +0.3 % with 4 issues (3.74 before, 3.75 now, all memories starting with zeros). The largest changes: `xgboost` +4.6 %, `huffbench` +1.2 %, `qrduino` -0.2 %.
+- If the memory also takes 60 cycles to answer a write, `write` and `copy` lose less with 4 evict buffers: 3.14 and 3.53 bytes per cycle instead of 1.72 and 2.26.
+- **16 registers** (`make ... DEFS="+define+LV_MSHR_N=16 +define+LV_PS_DEG=12"`) add 0.8 % over the 12 programs, `memcpy` 16 %. The bus then needs 5 bits for the ID.
+- **Clock and area**, from the same synthesis as [below](#clock-and-area), mean of four random starts: 8 registers and 4 evict buffers instead of 4 and 2 cost 47, 54 and about 40 kGE with
+  1, 2 and 4 issues, the 8 event counters with their 105 events another 10, 15 and 5 kGE. The cores have 1,159, 1,608 and 2,449 kGE now. With 1 and 2 issues the clock stays at 642 MHz.
+  With 4 issues the best of the four is 621 MHz instead of 642. The longest path is the same as before, from a mispredicted branch to the reorder buffer, and has no part of the new logic.
+- With `sw/include/tessara_pmu.h` a program can count for itself how many misses are open and how often one has to wait, see [performance-counters.md](performance-counters.md).
+- The tables in the other sections were measured with 4 registers.
+
 ## Embench-IoT
 
 [Embench-IoT](https://github.com/embench/embench-iot) is a free collection of small real programs for embedded systems. It compares the time of each
@@ -275,6 +322,8 @@ cores: typical corner, a fixed 3 fF of wire for each connection, no placement.
 - The sizing of the gates is a random search. With four different starting points the clock of one core differs by up to 2 %, and with earlier versions of the RTL by up to 4 %.
 - `OOO=0` is for comparisons, not for a product: it keeps everything the out-of-order core needs, and finding the oldest instruction
   of all queues in one cycle has become its longest path.
+- The table is from before the last additions: the [port for store addresses](#a-port-for-store-addresses), the 8 event counters and the 8 [miss registers](#miss-registers). With them the three cores
+  have 1,159, 1,608 and 2,449 kGE and reach 642, 642 and 621 MHz.
 
 ### After the layout
 

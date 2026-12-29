@@ -20,6 +20,8 @@ branches, the front end, the caches, the memory, or the width of the core.
 
 * If bit 63 was clear before the counter passed zero, interrupt 13 becomes pending. Software sets the counter to minus the number of events up to the next
   sample and clears the bit.
+* `DTLB_ST`, `FENCE` and `cbo.zero` in `CBO` are counted one per cycle. With 2 and 4 issues several of them can retire together: if a trap or a return follows at once, the last ones
+  count for the mode behind it. The total is right.
 * An event counts in the mode in which it has happened, but reaches the counter a few cycles later. If the last ones of a short program matter, put a `fence` and
   some instructions between the program and the stop of the counter, as the macro `settle` in `sw/tests/pmu.S` does.
 * Nothing counts in debug mode.
@@ -42,6 +44,32 @@ reason:
 
 Several of the events for full queues can be true in the same cycle, so they do not add up to `SLOTS_BE`. `IQI_FULL`, `IQM_FULL` and `IQF_FULL` also count when a group has more
 instructions for a queue than it takes in one cycle (`LV_IQ_INT_E`, `LV_IQ_MEM_E`, `LV_IQ_FP_E`).
+
+**Example.** The 12 programs of [benchmarks.md](benchmarks.md) with 4 issues, from `make bench BENCH_ARGS="--events"`. The test bench counts from the reset to the end, with
+the start of the program and the check of its result, so the short programs have a lower IPC here than in that document:
+
+| Program | used | new start | front end | memory | queues full | IPC |
+|---|--:|--:|--:|--:|--:|--:|
+| coremark -O2 | 64 % | 3 % | 3 % | 10 % | 19 % | 2.45 |
+| coremark -O3 | 62 % | 3 % | 4 % | 10 % | 20 % | 2.36 |
+| dhrystone | 59 % | 1 % | 4 % | 8 % | 28 % | 2.34 |
+| median | 41 % | 28 % | 14 % | 7 % | 10 % | 1.02 |
+| multiply | 72 % | 5 % | 11 % | 4 % | 7 % | 2.85 |
+| qsort | 46 % | 30 % | 20 % | 2 % | 2 % | 1.06 |
+| rsort | 51 % | 1 % | 1 % | 19 % | 28 % | 2.00 |
+| towers | 31 % | 13 % | 16 % | 16 % | 25 % | 0.95 |
+| vvadd | 43 % | 20 % | 16 % | 17 % | 5 % | 1.54 |
+| memcpy | 34 % | 4 % | 4 % | 43 % | 15 % | 1.34 |
+| mm | 33 % | 1 % | 1 % | 2 % | 63 % | 1.30 |
+| spmv | 51 % | 19 % | 4 % | 13 % | 13 % | 1.48 |
+
+![Share of the dispatch slots that each program uses, and the reasons for the lost ones](slots.png)
+
+* `median`, `qsort`, `vvadd` and `spmv` lose 19 to 30 % to wrong predictions, and three of them 14 to 20 % more in the front end, which has to fetch the right path then. A better branch
+  prediction would help them, a wider core would not.
+* `memcpy` waits for the memory. `mm` waits for its own multiplications and additions: the queues are full of instructions that need the result of an earlier one.
+* CoreMark uses 64 % of the slots, `multiply` 72 %. IPC is lower than the used slots times 4, because some of these instructions are on a wrong path: few in
+  CoreMark, about 40 % in `qsort` and `median`.
 
 **Memory.** Some events are sums over the cycles, so that a division gives an average:
 
@@ -234,10 +262,11 @@ Retirement and special instructions:
 
 ## How the events are tested
 
-* `sw/tests/pmu.S` runs programs with a known number of each event and compares: exactly where the number is fixed, with a range where it depends on predictions or on the memory.
+* `sw/tests/pmu.S` runs programs with a known number of each event and compares: exactly where the number is fixed, with a range where it depends on predictions or on the memory. Events of
+  waiting are also compared in a program in which nothing waits.
   `sw/tests/hpm.S` tests the registers, the filters and the interrupt.
-* In every simulation the test bench counts instructions, traps, starts and transfers on the bus on its own and compares them with the events of the core at the end. It also checks the sums, such as the
-  one of the slots.
+* In every simulation the test bench counts instructions, traps, starts, and transfers and waits on the bus on its own and compares them with the events of the core at the end. It also checks
+  the sums, such as the one of the slots.
 * An assertion checks in every cycle that each slot has one reason.
 * Spike does not count events. In lockstep the values that a program reads come from the core.
 * `sim/check_events.py` checks that `rtl/lv_pkg.sv`, `sw/include/tessara_pmu.h` and the tables above have the same numbers.

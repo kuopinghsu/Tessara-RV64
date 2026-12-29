@@ -1570,7 +1570,8 @@ module lv_lsu
       .x (ld_wa),
       .ev(ev_wa)
   );
-  // These count like the other stores: when they retire, so in the privilege mode of the program
+  // These count when they retire, like the other stores, but one per cycle: if several of them retire just before a trap or an
+  // xRET, the last ones are counted in the mode behind it.
   lv_ev_ser #(
       .N(SQ_N),
       .W(SQ_W + 1)

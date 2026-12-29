@@ -169,7 +169,7 @@ static void usage() {
 #include "../sw/include/tessara_pmu.h"
 struct Own {
   uint64_t cyc = 0, inst = 0, ld = 0, st = 0, br = 0, ret = 0, fp = 0, csr = 0, amo = 0, fence = 0, fencei = 0, sfence = 0, xret = 0, cbo = 0, trap = 0, irq = 0, pf = 0,
-           wfi = 0, sta = 0, st0 = 0, st5 = 0, nr = 0, ari = 0, ard = 0, aru = 0, rb = 0, awd = 0, awu = 0, wb = 0, arw = 0, open = 0, osum = 0, obusy = 0; unsigned width = 0;
+           wfi = 0, sta = 0, stn[6] = {}, nr = 0, ari = 0, ard = 0, aru = 0, rb = 0, awd = 0, awu = 0, wb = 0, arw = 0, ww = 0, wopen = 0, open = 0, osum = 0, obusy = 0; unsigned width = 0;
   void commit(uint32_t x) {
     unsigned op = x & 0x7f, f3 = x >> 12 & 7, f7 = x >> 25, rd = x >> 7 & 31, rs1 = x >> 15 & 31, imm = x >> 20; inst++;
     auto lk = [](unsigned r) { return r == 1 || r == 5; };
@@ -184,14 +184,15 @@ struct Own {
     if (op == 0x07 || (op >> 4 == 4 && (op & 3) == 3 && op <= 0x4f) || (op == 0x53 && f7 >> 2 != 0x14 && f7 >> 2 != 0x18 && f7 >> 2 != 0x1c)) fp++;
   }
   template<class M> void cycle(M* t) {
-    cyc++; width = t->dw; wfi += t->wfi_idle; sta += t->nstart; st0 += t->nstart == 0; st5 += t->nstart >= 5; nr += !(t->c_v & 1);
+    cyc++; width = t->dw; wfi += t->wfi_idle; sta += t->nstart; stn[t->nstart < 5 ? t->nstart : 5]++; nr += !(t->c_v & 1);
     if (t->tr_v) { trap++; if (t->tr_int) irq++; else if (t->tr_cause == 12 || t->tr_cause == 13 || t->tr_cause == 15) pf++; }
     osum += open; obusy += open != 0;
     if (t->arvalid && t->arready) { open++; unsigned id = axi_src(t->arid); (id == 0 ? ard : id == 1 ? ari : aru)++; }
     if (t->arvalid && !t->arready) arw++;
     if (t->rvalid && t->rready) { rb++; if (t->rlast) open--; }
-    if (t->awvalid && t->awready) (axi_src(t->awid) == 0 ? awd : awu)++;
-    if (t->wvalid && t->wready) wb++;
+    if ((t->awvalid && !t->awready) || (t->wvalid && !t->wready && !t->awvalid && wopen)) ww++;      // data may come before their request
+    if (t->awvalid && t->awready) { wopen++; (axi_src(t->awid) == 0 ? awd : awu)++; }
+    if (t->wvalid && t->wready) { wb++; if (t->wlast) wopen--; }
   }
   // slack: the events arrive up to some cycles later than what the test bench sees, and the run ends in the middle of something
   template<class M> bool check(M* t, bool print, bool strict) {
@@ -208,20 +209,25 @@ struct Own {
       uint64_t d = core > mine ? core - mine : mine - core;
       if (d > slack) { printf("event %s: %" PRIu64 " in the core, %" PRIu64 " expected\n", what, core, mine); ok = false; } };
     const uint64_t W = width;
+    auto nm = [](unsigned n) { for (auto& l : L) if (l.n == n) return l.name; return "?"; };
     same("CYCLES", e(1), cyc, 0); same("INSTRET", e(2), inst, W); same("LOAD", e(8), ld, W); same("STORE", e(9), st, 2 * W);
     same("TRAP", e(12), trap, 1); same("IRQ", e(13), irq, 1); same("PAGE_FAULT", e(99), pf, 1);
     same("BR_RET", e(25), br, W); same("RETURN", e(31), ret, W); same("FP_RET", e(27), fp, W);
-    same("STARTED", e(22), sta, 8); same("START_0", e(48), st0, 1); same("START_5", e(53), st5, 1); same("NO_RET", e(96), nr, 1);
+    same("STARTED", e(22), sta, 8); same("NO_RET", e(96), nr, 1);
     same("WFI_CYC", e(104), wfi, 0); same("CSR", e(103), csr, 2); same("XRET", e(108), xret, 1); same("AMO", e(100), amo, 1); same("CBO", e(110), cbo, 2);
     same("FENCE", e(102), fence, 2 * W); same("FENCE_I", e(107), fencei, 1); same("SFENCE", e(106), sfence, 1);
     same("BUS_RD_I", e(84), ari, 1); same("BUS_RD_D", e(85), ard, 1); same("UC_RD", e(86), aru, 1); same("BUS_RBEAT", e(87), rb, 2);
     same("BUS_WR", e(90), awd + awu, 1); same("DC_WB", e(77), awd, 1); same("UC_WR", e(91), awu, 1); same("BUS_WBEAT", e(92), wb, 1); same("BUS_AR_WAIT", e(89), arw, 1);
     same("BUS_RD_SUM", e(24), osum + rb / 4, rb / 4 + aru + 64); same("BUS_RD_BUSY", e(88), obusy, ari + ard + aru + 4);      // its last beat is taken one cycle later
+    same("BUS_W_WAIT", e(93), ww, 1);
+    for (unsigned k = 0; k < 6; k++) same(nm(48 + k), e(48 + k), stn[k], 1);
     // what has to add up
     same("SLOTS", e(16), W * (cyc - wfi), 2 * W); same("16 = 17 + 18 + 19 + 20", e(16), e(17) + e(18) + e(19) + e(20), 0);
     same("4 = 42 + 43 + 44", e(4), e(42) + e(43) + e(44), 0); same("7 = 71 + 72", e(7), e(71) + e(72), 1);
     same("1 = 48 + ... + 53", e(1), e(48) + e(49) + e(50) + e(51) + e(52) + e(53), 0); same("83 = 84 + 85 + 86", e(83), e(84) + e(85) + e(86), 0);
     same("90 = 77 + 91", e(90), e(77) + e(91), 0); same("84 = 5 + 33", e(84), e(5) + e(33), 5); same("85 = 6 + 75", e(85), e(6) + e(75), 16);
+    uint64_t full = 0; for (unsigned k = 54; k < 60; k++) { full += e(k); if (e(k) > e(11) + 2) { printf("event %s: more than the cycles in which an instruction waits\n", nm(k)); ok = false; } }
+    if (e(11) > full + e(20) / W + 2) { printf("event DS_STALL: %" PRIu64 " cycles, but only %" PRIu64 " with a reason\n", e(11), full + e(20) / W); ok = false; }
     if (e(41) > e(4) || e(74) > e(6) || e(76) > e(75) || e(80) > e(23) || e(88) > e(24) || e(26) > e(3) || e(28) > e(8) || e(29) > e(8) || e(30) > e(8) || e(68) > e(9) + W || e(101) > e(100) || e(17) + W < e(2)) {
       printf("events: a part is more than the whole\n"); ok = false; }
     return ok;

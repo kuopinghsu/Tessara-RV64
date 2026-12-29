@@ -143,7 +143,7 @@ module lv_rob
         for (int k = 0; k <= DW; k++) x |= dn[k] & (cnt <= (ROB_W + 1)'(N - 1 - n - k));
         rdy[n] <= x;
       end
-  assign head = hd;
+  assign head   = hd;
   assign head_v = (cnt != 0) & ~stp;
   always_comb begin  // a slot never goes without those before it
     rob_t x;

@@ -387,6 +387,7 @@ again:
   within 5, 100, 1000000
   within 6, 1, 1000000
   exact 9, 48
+  within 4, 100, 1000000
   csrr  t0, mhpmcounter3               # on average more than two at the same time
   csrr  t1, mhpmcounter4
   slli  t1, t1, 1
@@ -535,7 +536,7 @@ again:
   addi  a1, a1, -1
   bnez  a1, 1b
   stop
-  within 3, 20, 10000
+  within 3, 15, 10000                  # the first ones may come late from the instruction cache, when the data are there
   exact 4, 20
   next
   # the address of a store comes late, and the load behind it needs its data: too early once or more often, then it waits
@@ -559,6 +560,45 @@ again:
   bltu  t0, t1, fail
   within 5, 20, 10000
   next
+  # eight loads of this kind that have never been executed: nothing tells that they depend on a store, so each comes too early
+  start 15, 8, 9
+  li    t1, 3
+  .rept 8
+  divu  t2, a0, t1
+  and   t2, t2, x0
+  add   t2, t2, a0
+  sd    t1, 0(t2)
+  ld    a3, 0(a0)
+  bne   a3, t1, fail
+  .endr
+  stop
+  within 3, 0, 8
+  li    t0, 2                          # the second time some of them may be known
+  bne   s6, t0, 1f
+  within 3, 6, 8
+1:
+  exact 4, 8
+  exact 5, 8
+  next
+  # plain calculations, at least 600 cycles: nothing waits for a store, a miss, a translation or a division, and the bus stands still, but
+  # for a line or two of the program behind them
+  .macro calm evs:vararg
+  start \evs
+  li    a1, 300
+1:
+  .rept 8
+  add   a2, a2, a1
+  .endr
+  addi  a1, a1, -1
+  bnez  a1, 1b
+  stop
+  .irp  n, 3,4,5,6,7,8,9,10
+  within \n, 0, 300
+  .endr
+  next
+  .endm
+  calm  62, 64, 65, 66, 67, 34, 38, 73
+  calm  63, 78, 80, 81, 82, 88, 89, 97
   # 6: accesses that are not cached
   li    a0, CMP
   li    a3, -1
@@ -791,6 +831,13 @@ again:
   only  9, 3,4,5,6,7,8,10
   waits f_iqf, 54, 58, 59, 60, 61, 55, 56, 57
   only  10, 3,4,5,6,7,8,9
+  waits f_iqf, 57, 11, 10, 36
+  within 4, 50, 1000
+  csrr  t0, mhpmcounter3
+  csrr  t1, mhpmcounter4
+  bltu  t1, t0, fail                   # an instruction waits in all cycles in which its queue is full
+  within 5, 0, 100                     # the front end has delivered the next ones
+  next
   waits f_reg, 54, 58, 59, 60, 61, 11, 36, 19
   li    t0, 4
   bne   s11, t0, 1f                    # with 1 and 2 issues the reorder buffer is full at the same time

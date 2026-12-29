@@ -20,8 +20,8 @@
 // banks, for the even and the odd blocks.  The arrays are addressed in F0 and read in F1; F2
 // compares the tags with the physical address and selects the way.
 //
-// Two fill buffers: one for the demand miss (critical beat first, streamed to the fetch pipe while
-// it fills), the other for the next-line prefetch.  A complete line is used from its buffer until
+// NFB fill buffers: one for the demand miss (critical beat first, streamed to the fetch pipe while
+// it fills), the others for the lines behind it.  A complete line is used from its buffer until
 // no fetch needs the arrays, or until a miss needs the buffer; then it is written to the way that
 // the tree-PLRU chooses.  The number of ways, 4 KiB each, is an option (`LV_IC_WAYS).
 //

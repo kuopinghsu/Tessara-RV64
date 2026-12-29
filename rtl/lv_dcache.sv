@@ -25,7 +25,7 @@
 //   * a line that a store has waited for stays until this store is written (wown): lines that have
 //     to share a way, see below, would otherwise replace each other for ever before any store gets
 //     through
-//   * two evict buffers
+//   * NEV evict buffers, used in turn
 //   * stream prefetcher: PS_N ascending streams, up to PS_DEG lines ahead
 //   * NLP load ports, each with its own copy of the tag and data arrays; every write goes to all
 //     copies

@@ -329,7 +329,7 @@ package lv_pkg;
   EV_FETCH = 32,  // blocks from the instruction cache
   EV_IC_PF = 33,  // lines requested in advance
   EV_IC_WAIT = 34,  // cycles in which the fetch waits for its line
-  EV_IC_NOBUF = 35,  // ... and both fill buffers are in use
+  EV_IC_NOBUF = 35,  // ... and all fill buffers are in use
   EV_IB_FULL = 36,  // cycles in which the fetch waits for room in the instruction buffer
   EV_ITLB_MISS = 37,  // fetches without a translation in the first-level TLB
   EV_ITLB_WAIT = 38,  // cycles in which the fetch waits for it

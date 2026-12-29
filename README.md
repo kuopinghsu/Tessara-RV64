@@ -37,7 +37,7 @@ The default core with 4 issues, simulated with 60 cycles from a read request to 
 | rsort, multiply, vvadd | 2.01, 3.45, 3.86 | |
 | mm (double-precision matrix multiply) | 1.55 | 1.82 flops per cycle |
 | qsort, median | 0.74, 1.40 | limited by unpredictable branches |
-| Linux boot and self test | 0.83 | 102.9 million instructions, 125 million cycles; limited by cache misses and branches |
+| Linux boot and self test | 0.86 | 103.1 million instructions, 120 million cycles; limited by cache misses and branches |
 
 CoreMark is the 2K performance run, with GCC 15.2 and 100 iterations if the table does not say otherwise; all check values are
 correct. It is not an official score: the rules ask for a run of at least 10 seconds, which
@@ -47,6 +47,9 @@ to 2 % less, because the branch predictor is still learning.
 All memories start with zeros here, as in [docs/benchmarks.md](docs/benchmarks.md). `make coremark` and `make bench` start the branch predictor with random
 contents instead. That changes CoreMark by less than 0.5 % with GCC, by about 1 % with Clang and 10 iterations, and the
 shortest programs by up to 10 %.
+
+The lines before the last one were measured with 4 miss registers in the D-cache. The 8 that it has now change CoreMark and Dhrystone by less than 0.1 % and Embench-IoT by 0.3 %. Copies of memory
+are 41 % faster, and the short `median` is 5 % slower because a few more branches are predicted wrong, see [docs/benchmarks.md](docs/benchmarks.md#miss-registers).
 
 Dhrystone uses the `strcmp` and `strcpy` in `sw/bench/rt.c`, which are written with the
 Zbb instruction `orc.b`. Do not compare the number with results from a plain C library.
@@ -139,7 +142,7 @@ been measured in 45 nm. On an FPGA, half the reorder buffer and other smaller si
 They come from layouts in the open Nangate 45 nm library, up to the clock tree and the repair of all late paths. The layouts are **not routed**: wire lengths are estimated
 from the placement, and the reserve at 600 MHz is small (34, 54 and 21 ps with 1, 2 and 4 issues). Clock and power are for the typical corner only (1.1 V, 25 °C). The power while the core
 is idle has not been measured. A newer process gives other values, but the three cores should compare in a similar way.
-The layouts are from before Zicboz, Svpbmt, Svnapot, Zfa and Sscofpmf were added. The steps are in [docs/layout.md](docs/layout.md).
+The layouts are from before Zicboz, Svpbmt, Svnapot, Zfa and Sscofpmf were added, and from before the D-cache got more miss registers and the core more event counters. The steps are in [docs/layout.md](docs/layout.md).
 
 There is no cache coherence, so several small cores cannot replace a wide one: this is a single-core design.
 
@@ -172,25 +175,23 @@ made are in [docs/benchmarks.md](docs/benchmarks.md).
 | Check | Command | Result |
 |-------|---------|--------|
 | riscv-tests, bare metal and with virtual memory | `make isa` | 324 of 324, with four memory timings |
-| Random programs with page faults and interrupts; devices and pages that are not cached mixed with memory; page tables with all sizes of pages that change during page walks; cache operations with a DMA device | `make stress STRESS_N=300` | 1200 of 1200, 41 million instructions, 527,000 traps |
+| Random programs with page faults and interrupts; devices and pages that are not cached mixed with memory; page tables with all sizes of pages that change during page walks; cache operations with a DMA device | `make stress STRESS_N=300` | 1200 of 1200, 40 million instructions, 522,000 traps |
 | Decoders against Spike: 55 million encodings in 6 machine states, all compressed instructions | `make decode` | 57 million cases, no difference |
 | All 4096 CSR addresses in M, S and U mode | `make csr` | 16 of 16, 12 million instructions |
 | Floating-point units against SoftFloat | `make fpu FPU_N=10000000` | 10 million results, no difference |
-| Directed tests: bugs found with Linux, Zephyr, random programs, the architecture tests and a review; memory protection, also with random regions; cache operations; Svinval, Zawrs, Svnapot, Svpbmt; event counters; instructions with constant time (Zkt); bus errors | `make directed` | 37 of 37, and three more with 7 memory delays |
+| Directed tests: bugs found with Linux, Zephyr, random programs, the architecture tests and a review; memory protection, also with random regions; cache operations; Svinval, Zawrs, Svnapot, Svpbmt; event counters and all kinds of events; instructions with constant time (Zkt); bus errors | `make directed` | 38 of 38, three of them with 7 more memory delays |
 | Debugger over JTAG: registers, memory, steps, breakpoints, reset, stopped clock; random programs stopped at any place | `make jtag` | 14 of 14 |
 | RISC-V architecture tests (riscv-arch-test, ACT4) | `make archtest` | 602 of 602, 7.3 million instructions; see below |
 | FreeRTOS, four programs | `make freertos` | 4 of 4, 14 million instructions |
-| Zephyr, 24 of its own tests for the kernel, user mode and memory protection | `make zephyr` | 24 of 24, 162 million instructions, about 1 hour |
-| Linux boot and self test | `make linux-test COSIM=1` | passes, 102.9 million instructions compared |
+| Zephyr, 24 of its own tests for the kernel, user mode and memory protection | `make zephyr` | 24 of 24, 161 million instructions, about 1 hour |
+| Linux boot and self test | `make linux-test COSIM=1` | passes, 103.1 million instructions compared |
 
-The table is for the default core with 4 issues. With 2 issues all of it passes as well, with 1 issue all but FreeRTOS and Zephyr, which have not run there; both with
+The table is for the default core with 4 issues. With 2 issues everything but Zephyr and Linux has run as well, with 1 issue everything but these two and FreeRTOS; both with
 400 random programs. In-order issue, short queues, a core without a store buffer and the sizes of the FPGA system with 4 issues are tested with riscv-tests, the directed tests, a part of the architecture tests and
 68 random programs each.
 
-The last change of the core is a correction in the D-cache: a line that `cbo.clean` has written back, and that a store has changed since, now waits until the first write
-has ended before it is written again. Before, a bus that changes the order of two writes could leave the old data in the memory. The directed tests, the random programs with cache operations,
-the architecture tests for them, Zephyr and Linux with 4 issues ran again with the correction, together with `cbo_evict.S`, a new test with memories that swap writes. The other results are
-from the run before it: the correction changes nothing, not even the number of cycles, unless `cbo.clean` or `cbo.flush` is used.
+These results are from a complete run with 8 miss registers and the larger performance monitoring unit. Zephyr and Linux ran with 4 issues only; with 2 issues they passed with the
+version before.
 
 All of these except `make fpu` run in lockstep with Spike: every committed instruction is
 compared, including its result, traps with `mtval` and `stval`, every access to a device, and the memory at the end.
@@ -263,7 +264,7 @@ make fpga ISSUE=2   # bitstream for the XCKU5P board with Vivado, also on Window
   OpenOCD). With `--jtag-wait` time only passes while the debugger sends something, so runs can be repeated exactly.
   `sim/jtag.py` is a small debugger library in Python. `sw/openocd.cfg` is meant for OpenOCD, but has not been tried with it.
 * `--gate` stops the clock of the core in WFI while no interrupt, bus transfer or debugger needs it, as a system may do.
-* A Linux boot simulates 125 million cycles and takes 20 to 30 minutes, with `ISSUE=2` 142 million and 15 to 20 minutes.
+* A Linux boot simulates 120 million cycles and takes 20 to 30 minutes, with `ISSUE=2` 142 million and 15 to 20 minutes.
 
 Third-party sources are not part of this directory tree. They are expected in `build/dl`:
 
