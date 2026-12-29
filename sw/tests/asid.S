@@ -392,15 +392,17 @@ _start:
   addi  s1, s1, -1
   bnez  s1, 1b
   next
-  # 6: a wrong path meets the empty entry: its branch waits for a word that is not in the cache, and nobody has seen it before, so the core goes on
-  # behind it.  The entry becomes valid long after that, and the access comes long after that again.  The fault of the
-  # wrong path may still be there, but it counts only once
+  # 6: a wrong path meets the empty entry: its jump waits for a word that is not in the cache, and nobody has seen it before, so the core goes on
+  # behind it (no branch: the predictor calls some taken that it has never seen).  The entry becomes valid long after that, and the access comes long
+  # after that again.  The fault of the wrong path may still be there, but it counts only once
   .macro wrong op:vararg
   la    t0, slow
   cbo.flush (t0)
   fence
-  ld    t1, 0(t0)
-  beqz  t1, .Lw\@
+  ld    t1, 0(t0)                      # 0
+  la    t2, .Lw\@
+  add   t2, t2, t1
+  jr    t2
   \op
   fence
 .Lw\@:

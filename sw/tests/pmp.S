@@ -274,13 +274,14 @@ _start:
   # ---------------------------------------------------------- a load of the wrong path must not trap
   li    a4, P + 0x3000
   li    s8, 20
-1: andi t1, s8, 3
-  div   t1, t1, s8
-  beqz  t1, 2f
+  .rept 16                              # jumps that nobody has seen before: the core goes on behind each until the division has ended
+  div   t1, x0, s8
+  la    t2, 2f
+  add   t2, t2, t1
+  jr    t2
   lw    a0, 0(a4)
-2: addi s8, s8, -1
-  li    t1, 3
-  bgt   s8, t1, 1b
+2:
+  .endr
 
   li    gp, 1
   j     done
