@@ -18,8 +18,8 @@ def mem(sz):
         E("li x29, %d" % (R.randrange(0, 512) * 64 + (R.randrange(0, 64) & -8))); E("add x29, x29, x7"); return "%d(x29)" % (R.randrange(0, 8) & -sz)
     if R.random() < .7: return "%d(x3)" % (R.randrange(0, 128) & -sz)
     E("andi x29, %s, 0x7f8" % x()); E("add x29, x29, x3"); return "%d(x29)" % (R.randrange(0, 8) & -sz)
-LD = {1: ["lb", "lbu"], 2: ["lh", "lhu"], 4: ["lw", "lwu", "flw"], 8: ["ld", "ld", "fld"]}
-ST = {1: ["sb"], 2: ["sh"], 4: ["sw", "sw", "fsw"], 8: ["sd", "sd", "fsd"]}
+LD = {1: ["lb", "lbu"], 2: ["lh", "lhu", "flh", "flh"], 4: ["lw", "lwu", "flw"], 8: ["ld", "ld", "fld"]}
+ST = {1: ["sb"], 2: ["sh", "fsh"], 4: ["sw", "sw", "fsw"], 8: ["sd", "sd", "fsd"]}
 def rg(i): return "f%d" % R.randrange(32) if i[0] == "f" else x()
 def slow():
     k = R.random()
@@ -27,7 +27,7 @@ def slow():
     else: E("ld x29, %d(x7)" % (R.randrange(0, 512) * 64 & 2047)); 
     E("and x29, x29, x0")
 def op(d=0):
-    k = R.random(); s = R.choice([1, 2, 4, 8])
+    k = R.random(); s = R.choice([1, 2, 2, 2, 4, 8])
     if k < .17: i = R.choice(LD[s]); E("%s %s, %s" % (i, rg(i), dev(s)))
     elif k < .34: i = R.choice(ST[s]); E("%s %s, %s" % (i, rg(i), dev(s)))
     elif k < .46: a = mem(s); i = R.choice(LD[s]); E("%s %s, %s" % (i, rg(i), a))

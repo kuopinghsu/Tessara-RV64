@@ -127,8 +127,9 @@ OpenRAM macros, for example after a change of their ports, it uses a provisional
 get the times of `lvram_tage`, the smallest one. The first line of the report names them.
 
 The layout of `lv_top` with these macros has been run up to the step `limits`, not through the routing. All layouts have a data cache of 16 KiB; for 4 issues
-that is `DC=16`, because the default there is 32 KiB. They are from before Zicboz, Svpbmt, Svnapot, Zfa, Zfhmin and Sscofpmf were added. Without Zfhmin, which
-has not been measured, these make the logic 1 to 2 % larger, and in the synthesis the clock has not become slower ([benchmarks.md](benchmarks.md#clock-and-area)).
+that is `DC=16`, because the default there is 32 KiB. They are from before Zicboz, Svpbmt, Svnapot, Zfa, Zfhmin, pointer masking and Sscofpmf were added, and from before
+the branch predictor got longer histories (with 4 issues 12 instead of 8 macros for its tables). Without Zfhmin, pointer masking and the predictor, which
+have not been measured, these make the logic 1 to 2 % larger, and in the synthesis the clock has not become slower ([benchmarks.md](benchmarks.md#clock-and-area)).
 Worst slack and sum of all negative slacks for a clock of 1.667 ns, with wires estimated from the placement:
 
 | After | 1 issue | 2 issues | 4 issues |

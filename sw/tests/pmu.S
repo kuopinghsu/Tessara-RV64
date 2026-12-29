@@ -843,9 +843,12 @@ again:
   sfence.vma
   next
   # 9: what the dispatch waits for.  Each program begins with a chain of divisions, so nothing behind them can retire, and has more of one kind of
-  # instructions than there is room for.  It runs twice, because its instructions have to be in the cache
+  # instructions than there is room for.  It runs four times: before the last one its instructions have to be in the cache, and its branches have to be
+  # predicted right, also those that the direction tables call taken after reset
   .macro waits prog, evs:vararg
+  .rept 3
   jal   ra, \prog
+  .endr
   start \evs
   jal   ra, \prog
   stop

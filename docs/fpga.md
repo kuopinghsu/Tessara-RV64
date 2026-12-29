@@ -34,7 +34,8 @@ Earlier placement and routing results for the single-chip DDR4 target at 100 MHz
 | Slack of all clocks: setup, hold | 0.484, 0.010 ns | 0.294, 0.010 ns | 0.349, 0.011 ns | |
 | Power, estimate of Vivado | 1.7 W | 1.9 W | 2.1 W | |
 
-These numbers predate the addition of Zicboz, Svpbmt, Svnapot, Zfa and Sscofpmf for [RVB23](architecture.md#profile-rvb23), and of Zfhmin.
+These numbers predate the addition of Zicboz, Svpbmt, Svnapot, Zfa and Sscofpmf for [RVB23](architecture.md#profile-rvb23), of Zfhmin and
+pointer masking, and of the longer histories of the branch predictor.
 The extensions of RVB23 add 1 to 2 % to the core logic, and the old four-issue build used 99 % of the CLBs. The four-issue build
 on the Bochen target still needs placement and routing verification.
 

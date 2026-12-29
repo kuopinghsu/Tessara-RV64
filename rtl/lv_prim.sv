@@ -32,8 +32,6 @@
 //   lv_dup       copy of a register for readers far away from the others
 //   lv_inv       inverters in front of a group of loads that will stand together
 //
-// Performance monitoring
-//
 // Some of them are modules only because synthesis maps every module alone: it can neither merge the
 // copies again nor move a late signal deeper into the logic.
 // ============================================================================
