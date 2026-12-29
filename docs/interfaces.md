@@ -37,7 +37,6 @@ memories, made with OpenRAM; it has the same ports without the SRAM and trace po
 | `LV_TG_AGE` | 4 | 1 to 8: useful entries of these tables are given free after a time, and a wrong prediction gets up to two entries. The number is the weight of a wrong prediction that finds no room: the higher, the sooner. 0: they stay |
 | `LV_BR_LATE` | 1 | 1: a branch that the BTB does not have and the direction tables call taken is followed from the decode stage on |
 | `LV_TRN_ORD` | 1 | 1: branches train the direction tables in program order, after all older ones are resolved. 0: when they are resolved, also behind a mispredicted branch |
-| `LV_GHR_CLR` | 1 | 1: the history of the branches starts empty after a trap, a return from it and all else that empties the pipeline. 0: it goes on with what was fetched behind |
 | `LV_IC_WAYS` | 8 | ways of the I-cache, 4 KiB each: a power of two. Changes the shape of the memory `ic_tag` |
 | `LV_DC_WAYS` | 4, 4, 8 | ways of the D-cache, 4 KiB each: 4, 8 or 16. `lv_top` follows it |
 | `LV_MSHR_N` | 8 | miss registers of the D-cache: lines on their way from the memory. 4, 8 or 16; with 16 the bus has 5 bits for the ID |

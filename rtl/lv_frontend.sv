@@ -119,6 +119,7 @@ module lv_frontend
   logic f1_go, f1_adv, f2_done, f2_replay;
   bpmeta_t f2_meta;
   logic    un;  // new entries of the direction tables count
+  logic    hold;  // a write of the BTB needs this cycle
   logic    arr_busy;
   logic push_rdy, push_near;
 
@@ -174,7 +175,7 @@ module lv_frontend
   );
   // Data read now could not be taken in the next cycle: the instruction buffer is too full for the block in F2.
   assign park    = f2_v & ~push_rdy & ~push_near;
-  assign f0_fire = ~arr_busy & (rd.valid | ~(stop | f2_replay | park));
+  assign f0_fire = ~arr_busy & (rd.valid | ~(stop | f2_replay | park | hold));
 
   // The ITLB lookup is valid for f1_pc
   logic itlb_hit, i_nc, i_frhit;
@@ -394,6 +395,7 @@ module lv_frontend
       .f2_off,
       .f2_meta,
       .un,
+      .hold,
       .upd      (bp_upd),
       .trn_i    (bp_trn),
       .btb_req,

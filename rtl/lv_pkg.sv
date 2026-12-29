@@ -225,12 +225,6 @@ package lv_pkg;
   `define LV_BR_LATE 1
 `endif
   localparam bit BR_LATE = (`LV_BR_LATE) != 0;
-  // 1: a trap, a return from it and everything else that empties the pipeline begin with an empty history.  0: the history of the
-  // branches stays that were fetched behind the instruction and never executed: another one each time.
-`ifndef LV_GHR_CLR
-  `define LV_GHR_CLR 1
-`endif
-  localparam bit GHR_CLR = (`LV_GHR_CLR) != 0;
   // 1: branches train the direction tables in program order, when all older branches are resolved.  Then none does behind a
   // mispredicted one, but one behind an instruction that traps can.  0: each when it is resolved.
 `ifndef LV_TRN_ORD

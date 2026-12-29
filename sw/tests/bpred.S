@@ -5,6 +5,8 @@
 #   3  a series of branches that comes again and again, after other code has filled the tables with entries that were useful for it
 #   4  two branches in each group of four instructions: with 4 issues a round of the loop takes one cycle, so the checkpoints have
 #      to be given free as fast as they are taken, although the tables learn from one branch in a cycle
+#   5  a branch that is taken for the first time after 100 rounds, in a loop that fits into one fetch: its entry has to get into the
+#      BTB although the row is read in every cycle.  Without it, every round has a redirect before the renaming (event 40)
   .option norelax
   .globl _start
   .equ  N3, 768                        # branches in the series of part 3
@@ -126,6 +128,31 @@ _start:
   li    t0, 5000
   bgeu  s3, t0, fail
 1:
+
+  # 5: the first bytes are not zero, so the branch is not taken there
+  li    s1, 5
+  la    a0, bits
+  li    t0, 100
+  li    t1, 1
+1:
+  sb    t1, 0(a0)
+  addi  a0, a0, 1
+  addi  t0, t0, -1
+  bnez  t0, 1b
+  li    t0, 2 * N3 - 100
+1:
+  sb    x0, 0(a0)
+  addi  a0, a0, 1
+  addi  t0, t0, -1
+  bnez  t0, 1b
+  la    a0, bits
+  li    a1, 2 * N3
+  li    a2, 0
+  start 40
+  call  count
+  below 60
+  li    t0, 100
+  bne   a2, t0, fail
   li    a0, 1
   j     out
 trap:
@@ -177,6 +204,18 @@ two:
   beqz  a0, two
   addi  a1, a1, -1
   bnez  a1, two
+  ret
+
+  .balign 64
+count:                                 # 14 bytes
+  lbu   a3, 0(a0)
+  addi  a0, a0, 1
+  c.beqz a3, 1f
+  addi  a2, a2, 1
+1:
+  addi  a1, a1, -1
+  bnez  a1, count
+  nop
   ret
 
   .balign 64

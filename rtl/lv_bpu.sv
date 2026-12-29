@@ -140,6 +140,7 @@ module lv_bpu
     output logic [NT-1:0][PSW-1:0] f2_off,  // positions of the last halfwords of the branches
     output bpmeta_t f2_meta,
     output logic un,  // new entries of the tagged tables count (tg_use)
+    output logic hold,  // no fetch in this cycle, a write of the BTB has waited for too long
     // training
     input bpupd_t upd,  // BTB
     input bptrn_t [NBR-1:0] trn_i,  // direction
@@ -246,6 +247,20 @@ module lv_bpu
       .d  (cw_c),
       .y  ({bht_req.wen, cw_go})
   );
+  // In a loop that stays in one row a write could wait as long as the loop runs, and in every round the branch without an entry
+  // costs a redirect (`LV_BR_LATE).  After 16 cycles the write gets a cycle without a fetch.
+  logic [3:0] tw_age;
+  logic tw_gq;
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) begin
+      tw_age <= '0;
+      tw_gq  <= 1'b0;
+      hold   <= 1'b0;
+    end else begin
+      tw_gq  <= tw_go;
+      tw_age <= (tw_v & ~tw_gq) ? tw_age + 4'(~&tw_age) : '0;
+      hold   <= BR_LATE & tw_v & (&tw_age) & ~tw_gq & ~hold;
+    end
   logic  [BTB_IW-1:0] cl_idx;
   btbe_t              tw_e;
   lv_wrbuf #(

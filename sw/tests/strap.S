@@ -7,7 +7,7 @@
   .option arch, +zicbom, +zicboz
   .globl _start
   .section .text.init, "ax"
-  .equ  VS, 0x40000000                 # 16 pages for S mode, see level0
+  .equ  VS, 0x40000000                 # 18 pages for S mode, see level0
   .equ  VU, 0x40020000                 # the same for U mode
   .equ  UP, 0x80000000                 # the program is there a second time for U mode, this much higher
   .equ  PA, 0x80100000                 # memory of these pages
@@ -93,9 +93,11 @@ _start:
   li    gp, 3
   la    t0, mtrap
   csrw  mtvec, t0
+  li    t0, (PA + 0x11000) >> 2 | 0x1ff
+  csrw  pmpaddr0, t0                   # nobody but M mode may do anything in page 17
   li    t0, -1
-  csrw  pmpaddr0, t0
-  li    t0, 0x1f
+  csrw  pmpaddr1, t0
+  li    t0, 0x1f18
   csrw  pmpcfg0, t0
   li    t0, 0x02004000                 # mtimecmp: no interrupt of M mode
   li    t1, -1
@@ -124,7 +126,7 @@ _start:
   or    t0, t0, t1
   csrw  satp, t0
   sfence.vma
-  # the first half of an instruction with 32 bits at the end of the pages 8, 10 and 12, one with 16 bits in page 0
+  # the first half of an instruction with 32 bits at the end of the pages 8, 10, 12 and 16, one with 16 bits in page 0
   li    t0, PA + 0x8ffe
   li    t1, 0x13
   li    t2, 0x2000
@@ -132,6 +134,8 @@ _start:
   add   t0, t0, t2
   sh    t1, 0(t0)
   add   t0, t0, t2
+  sh    t1, 0(t0)
+  li    t0, PA + 0x10ffe
   sh    t1, 0(t0)
   li    t0, PA + 0xffe
   li    t1, 1
@@ -228,6 +232,8 @@ body:
   go    1,  0x2000, 0x2000, 0x2000
   go    1,  0x2ffe, 0x2ffe, 0x2ffe
   go    1,  0xaffe, 0xaffe, 0xb000
+  go    1,  0x11000, 0x11000, 0x11000  # memory that is protected
+  go    1,  0x10ffe, 0x10ffe, 0x11000
   li    a5, VT + 0x1234                # a walk that leaves the memory
   mv    s2, a5
   mv    s5, a5
@@ -271,6 +277,9 @@ body:
   mem   7, 0x2014, amoor.w t0, t0, (a5)
   mem   7, 0x2039, cbo.clean 0(a5)
   mem   7, 0x203b, cbo.zero 0(a5)
+  mem   5, 0x11008, ld t0, 0(a5)       # memory that is protected
+  mem   7, 0x11010, sd t0, 0(a5)
+  mem   7, 0x11031, cbo.flush 0(a5)
   li    a5, VT + 0x5678
   mv    s2, a5
   try   5, ld t0, 0(a5)
@@ -460,8 +469,9 @@ level0:
   .endif
   .set  n, n + 1
   .endr
+  .dword ((PA + 0x10000) >> 2) | 0xcf | \u, ((PA + 0x11000) >> 2) | 0xcf | \u
   .endm
   pages 0
-  .zero 128
+  .zero 112
   pages 0x10
-  .zero 4096 - 3 * 128
+  .zero 4096 - 2 * 144 - 112

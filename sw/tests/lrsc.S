@@ -5,7 +5,7 @@
 # it works in the core, which keeps 8 bytes, and not in Spike, which wants the address of the lr.
   .option norelax
   .option norvc
-  .option arch, +zicbom
+  .option arch, +zicbom, +zicboz
   .globl _start
   .section .text.init, "ax"
   .equ  CMP, 0x02004000                # mtimecmp
@@ -190,6 +190,25 @@ _start:
   .endm
   gone  lr.d, sc.d, 0
   gone  lr.w, sc.w, 4
+  # every cache-block operation takes the reservation away, on its line and on another one
+  .macro ends op, at, val
+  li    t1, 0x1234
+  sd    t1, 0(a0)
+  cbo.clean (a0)
+  cbo.clean (a1)
+  lr.d  t0, (a0)
+  \op   (\at)
+  sc.d  t2, x0, (a0)
+  beqz  t2, fail
+  same  0(a0), \val
+  .endm
+  .irp  r, a0, a1
+  ends  cbo.inval, \r, 0x1234
+  ends  cbo.clean, \r, 0x1234
+  ends  cbo.flush, \r, 0x1234
+  .endr
+  ends  cbo.zero, a0, 0
+  ends  cbo.zero, a1, 0x1234
   next
   # 7: loops with an interrupt every 100 to 300 cycles; the handler does something else to the line each time
   sd    x0, 0(a0)
@@ -274,10 +293,10 @@ trap:
 3:
   cbo.clean (a0)
   j     5f
-4:                                     # lines of the same set replace it
-  li    t4, 8192
-  add   t3, a0, t4
-  .rept 6
+4:                                     # lines of the same set replace it, more than the largest cache has ways
+  li    t4, 4096
+  add   t3, a1, t4
+  .rept 18
   lb    x0, 0(t3)
   add   t3, t3, t4
   .endr
@@ -307,6 +326,6 @@ fromhost: .dword 0
   .balign 4096
   .space 1024
 area:
-  .space 65536
+  .space 4096 * 22
 other:
   .space 64

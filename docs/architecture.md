@@ -264,12 +264,14 @@ history predicts; without a match the plain counter does. A new entry is ignored
   by two for each search that finds one. A search that finds no room counts four times (`LV_TG_AGE`), because its branch goes on to be
   predicted wrong. At 256 the next period starts, and the marks of older periods count no longer. Marks without an end
   would fill the tables with what earlier parts of a program have left behind.
-* After a trap, a return from it, a write to a CSR and everything else that empties the pipeline the history starts empty (`LV_GHR_CLR`). It
-  could go on with the branches that were fetched behind this instruction and never executed. But these are other ones each time, so the
-  tables would not find again what they have learned.
+* After a trap, a return from it, a write to a CSR and everything else that empties the pipeline the history goes on with the branches that
+  were fetched behind this instruction and never executed. They are mostly the same ones each time, so the tables find again what they have
+  learned. To begin with an empty history brought nothing: +0.3 % instructions per cycle in a program of FreeRTOS, -0.6 % in one of Zephyr.
 * The BTB has two entries for a block of 16 bytes, but the direction tables know every branch. The rename stage follows a conditional branch
   that they call taken and that the BTB does not have, as it does with a direct jump (`LV_BR_LATE`). That costs about half as much as a
   mispredicted branch, and the BTB gets the branch at the same time.
+  The BTB is written in a cycle in which the fetch reads another row. A loop that fits into one fetch leaves no such cycle, so after 16
+  cycles the write gets one without a fetch. Otherwise a second branch in the loop could stay without an entry until the loop ends.
 * The BTB has its valid bit in the memory. The core clears it after reset through the write buffer,
   which takes two cycles for every row, about 1000 with the default size; until then nothing is predicted.
 * A new branch that finds no entry of its own goes into the way that was not written last, if the last write was to the same
