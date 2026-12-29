@@ -43,6 +43,9 @@
 // instruction.  Stores to devices, fences and cbo.zero take effect after their commit, at the head
 // of the store queue.  Page table entries for lv_mmu are read through port 0.  An arbiter gives the
 // slots of port 0 to these internal operations or to the issue queue.
+//
+// Pointer masking changes only the check for a valid address, which leaves out the masked bits, and
+// the address reported by an exception.  Nothing else looks at the upper bits of an address.
 // ============================================================================
 module lv_lsu
   import lv_pkg::*;
@@ -202,6 +205,19 @@ module lv_lsu
   endfunction
   function automatic logic [LQ_N-1:0] thml(input logic [LQ_W-1:0] x);
     for (int i = 0; i < LQ_N; i++) thml[i] = (LQ_W'(i) < x);
+  endfunction
+
+  // Pointer masking, pm: see pmm_fit.  A virtual address has copies of bit 38 above it, a physical one zeros from bit 40 on.
+  // va_bad: x has the address bits 63:39 that differ from that; those that are masked do not matter.
+  function automatic logic va_bad(input logic [24:0] x, input logic [1:0] pm);
+    return (|x[8:0]) | (~pm[0] & (|x[17:9])) | (~pm[1] & (|x[24:18]));
+  endfunction
+  // The address after masking: copies of the highest bit that is left, or zeros without translation
+  function automatic logic [63:0] va_fit(input logic [63:0] a, input logic [1:0] pm,
+                                         input logic vm);
+    logic s;
+    s = vm & (pm[0] ? a[47] : a[56]);
+    return {pm[1] ? {7{s}} : a[63:57], pm[0] ? {9{s}} : a[56:48], a[47:0]};
   endfunction
 
   typedef enum logic [2:0] {
@@ -550,7 +566,8 @@ module lv_lsu
       dt_v[p] = m2[p].v & m2_xl[p];
       dt_vpn[p] = m2[p].va[38:12];
       dt_acc[p] = dt_wr[p] ? ACC_W : ACC_R;
-      m2_nc[p] = m2_xl[p] ? (m2[p].va[63:39] != {25{m2[p].va[38]}}) : (m2[p].va[63:PAW] != '0);
+      m2_nc[p] = m2_xl[p] ? va_bad(m2[p].va[63:39] ^ {25{m2[p].va[38]}}, vc.pm) :
+          va_bad({m2[p].va[63:PAW], 1'b0}, vc.pm);
       m2_mis[p] = (m2[p].k == K_LD || m2[p].k == K_STA) & ~m2[p].cbo &
           misal(m2[p].op[1:0], m2[p].va[2:0]);
       m2_frh[p] = fr_v & (fr_vpn == m2[p].va[38:12]) & (fr_st == m2_wr[p]);
@@ -756,7 +773,8 @@ module lv_lsu
       m4_dep <= '0;
       m4_miss <= '0;
       for (int p = 0; p < NMP; p++) begin
-        m4[p].v <= m3_alive[p];
+        m4[p].v  <= m3_alive[p];
+        m4[p].va <= va_fit(m3[p].va, vc.pm, vc.vm);  // for the report of an exception
         if (p == 0 || p == SP)
           m4_cause[p] <= m3_xc[p] ? m3_cause[p] : ((m3_pmx[p] & is_sta(
               p, m3[p]
@@ -786,6 +804,8 @@ module lv_lsu
   logic           m4_lost;  // port 1 has to try again
   logic ex_l, ex_s;  // exceptions of port 0 and of a port of the stores
   logic [PAW-1:0] mq_pa;
+  logic [VAW-1:0] ex_a;  // address of an operation of port 0 that comes again with the physical one
+  assign ex_a = (m4[0].k == K_INJ) ? lq_va[m4[0].lq][VAW-1:0] : sq_va[sh];
   always_comb begin
     for (int p = 0; p < NMP; p++) m4_alive[p] = m4[p].v & ~dead(kill, m4[p]);
     for (int p = 0; p < NLP; p++) begin
@@ -804,8 +824,9 @@ module lv_lsu
     ex.rob   = ex_s ? m4[SP].rob : m4[0].rob;
     ex.cause = ex_s ? m4_cause[SP] : m4_cause[0];
     ex.tval  = ex_s ? m4[SP].va : m4[0].va;
-    if (~ex_s & (m4[0].k == K_INJ)) ex.tval = lq_va[m4[0].lq];
-    if (~ex_s & (m4[0].k == K_AMO)) ex.tval = {{24{sq_va[sh][VAW-1]}}, sq_va[sh]};
+    // Errors of the bus: these addresses are valid, so after the masking their upper bits are copies of bit 39 or, without
+    // translation, zeros.
+    if (~ex_s & (m4[0].k == K_INJ || m4[0].k == K_AMO)) ex.tval = {{24{vc.vm & ex_a[VAW-1]}}, ex_a};
   end
 
   // ---------------------------------------------------- memory order violation

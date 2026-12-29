@@ -1290,9 +1290,16 @@ package lv_pkg;
     logic             sum;
     logic             mxr;
     logic             vm;    // translation active
+    logic [1:0]       pm;    // pointer masking of data accesses, see pmm_fit
     logic [ASIDW-1:0] asid;
     logic [43:0]      ppn;
   } vmctx_t;
+
+  // Pointer masking (Smmpm, Smnpm, Ssnpm): the field PMM of mseccfg, menvcfg and senvcfg.  0: off, 2: the upper 7 bits of an
+  // address are ignored, 3: the upper 16.  1 is reserved and becomes 0.  So bit 1 stands for address bits 63:57 and bit 0 for 56:48.
+  function automatic logic [1:0] pmm_fit(input logic [1:0] v);
+    return {v[1], v[1] & v[0]};
+  endfunction
 
   typedef enum logic [1:0] {
     ACC_X = 2'd0,

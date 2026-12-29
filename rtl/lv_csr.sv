@@ -22,6 +22,8 @@
 //   * Performance monitoring: HPM_N counters, each for one of the events that lv_core collects
 //     (Zihpm), with overflow interrupt (Sscofpmf), and filters by mode for them and for cycle and
 //     instret (Smcntrpmf)
+//   * Pointer masking (Smmpm, Smnpm, Ssnpm): the fields PMM of mseccfg, menvcfg and senvcfg, and the
+//     choice of the one for data accesses
 //   * A CSR instruction is executed when it is the oldest one (ex_*).  ex_ill: the CSR does not
 //     exist or may not be accessed in this mode
 //   * Traps and returns come from lv_rob (ev_*), one cycle after they have reached the head of the
@@ -110,6 +112,7 @@ module lv_csr
   logic [31:0] mcounteren, scounteren;
   logic me_fiom, se_fiom, me_stce, me_cbcf, se_cbcf, me_cbze, se_cbze, me_pbmt;
   logic [1:0] me_cbie, se_cbie;
+  logic [1:0] ms_pmm, me_pmm, se_pmm;  // pointer masking in M, S and U mode
   logic [63:0] satp, stimecmp, mcycle, minstret;
   logic [4:0] fflags;
   logic [2:0] r_frm;
@@ -213,11 +216,14 @@ DW+1
     ivm.vm   = satp[63];
     ivm.asid = satp[59:44];
     ivm.ppn  = satp[43:0];
+    ivm.pm   = '0;  // fetches are never masked
     dvm      = ivm;
     dvm.prv  = (s_mprv & (~dbg | d_mprv)) ? s_mpp : prv;
     dvm.sum  = s_sum;
     dvm.mxr  = s_mxr;
     dvm.vm   = satp[63] & (dvm.prv != PRV_M);
+    // Pointer masking: the setting of the effective mode.  While MXR is set there is none below M mode, translated or not.
+    dvm.pm   = (dvm.prv == PRV_M) ? ms_pmm : s_mxr ? 2'd0 : (dvm.prv == PRV_S) ? me_pmm : se_pmm;
     ivm.vm   = satp[63] & (prv != PRV_M);
   end
 
@@ -316,7 +322,7 @@ DW+1
       12'h104: rv = {50'd0, mie & mideleg};
       12'h105: rv = stvec;
       12'h106: rv = {32'd0, scounteren};
-      12'h10A: rv = {56'd0, se_cbze, se_cbcf, se_cbie, 3'd0, se_fiom};
+      12'h10A: rv = {30'd0, se_pmm, 24'd0, se_cbze, se_cbcf, se_cbie, 3'd0, se_fiom};
       12'h140: rv = sscratch;
       12'h141: rv = sepc;
       12'h142: rv = scause;
@@ -331,7 +337,8 @@ DW+1
       12'h304: rv = {50'd0, mie};
       12'h305: rv = mtvec;
       12'h306: rv = {32'd0, mcounteren};
-      12'h30A: rv = {me_stce, me_pbmt, 54'd0, me_cbze, me_cbcf, me_cbie, 3'd0, me_fiom};
+      12'h30A:
+      rv = {me_stce, me_pbmt, 28'd0, me_pmm, 24'd0, me_cbze, me_cbcf, me_cbie, 3'd0, me_fiom};
       12'h320: rv = {32'd0, hp_ihv};
       12'h321: rv = {1'b0, cy_md, 60'd0};
       12'h322: rv = {1'b0, ir_md, 60'd0};
@@ -340,6 +347,7 @@ DW+1
       12'h342: rv = mcause;
       12'h343: rv = mtval;
       12'h344: rv = {50'd0, mip};
+      12'h747: rv = {30'd0, ms_pmm, 32'd0};  // mseccfg, without Smepmp
       12'h7A0, 12'h7A1, 12'h7A2, 12'h7A3: rv = '0;  // no triggers
       12'h7A4: rv = 64'd1;  // tinfo: no trigger here
       // bit 10: the counters stop in debug mode; there are no NMIs
@@ -594,6 +602,7 @@ DW+1
       se_fiom <= 1'b0;
       me_stce <= 1'b0;
       {me_cbcf, me_cbie, se_cbcf, se_cbie, me_cbze, se_cbze, me_pbmt} <= '0;
+      {ms_pmm, me_pmm, se_pmm} <= '0;
       satp <= '0;
       stimecmp <= '1;
       mcycle <= '0;
@@ -662,6 +671,7 @@ DW+1
             se_cbcf <= wv[6];
             se_cbze <= wv[7];
             se_cbie <= (wv[5:4] == 2'd2) ? 2'd0 : wv[5:4];
+            se_pmm  <= pmm_fit(wv[33:32]);
           end
           12'h140:   sscratch <= wv;
           12'h141:   sepc <= wv & ~64'd1;
@@ -699,6 +709,7 @@ DW+1
             me_cbze <= wv[7];
             me_pbmt <= wv[62];
             me_cbie <= (wv[5:4] == 2'd2) ? 2'd0 : wv[5:4];
+            me_pmm  <= pmm_fit(wv[33:32]);
             me_stce <= wv[63];
           end
           12'h340:   mscratch <= wv;
@@ -710,6 +721,7 @@ DW+1
             r_stip <= me_stce ? r_stip : wv[5];
             r_seip <= wv[9];
           end
+          12'h747:   ms_pmm <= pmm_fit(wv[33:32]);
           CSR_DCSR: begin
             d_ebm <= wv[15];
             d_ebs <= wv[13];
