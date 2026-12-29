@@ -126,7 +126,8 @@ OpenRAM macros, for example after a change of their ports, it uses a provisional
 get the times of `lvram_tage`, the smallest one. The first line of the report names them.
 
 The layout of `lv_top` with these macros has been run up to the step `limits`, not through the routing. The layouts are from before Zicboz, Svpbmt, Svnapot,
-Zfa and Sscofpmf were added. These make the logic 1 to 2 % larger, and in the synthesis the clock has not become slower ([benchmarks.md](benchmarks.md#clock-and-area)).
+Zfa, Zfhmin and Sscofpmf were added. Without Zfhmin, which has not been measured, these make the logic 1 to 2 % larger, and in the synthesis the clock has not become
+slower ([benchmarks.md](benchmarks.md#clock-and-area)).
 Worst slack and sum of all negative slacks for a clock of 1.667 ns, with wires estimated from the placement:
 
 | After | 1 issue | 2 issues | 4 issues |

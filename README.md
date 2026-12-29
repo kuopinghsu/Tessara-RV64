@@ -142,7 +142,7 @@ been measured in 45 nm. On an FPGA, half the reorder buffer and other smaller si
 They come from layouts in the open Nangate 45 nm library, up to the clock tree and the repair of all late paths. The layouts are **not routed**: wire lengths are estimated
 from the placement, and the reserve at 600 MHz is small (34, 54 and 21 ps with 1, 2 and 4 issues). Clock and power are for the typical corner only (1.1 V, 25 °C). The power while the core
 is idle has not been measured. A newer process gives other values, but the three cores should compare in a similar way.
-The layouts are from before Zicboz, Svpbmt, Svnapot, Zfa and Sscofpmf were added, and from before the D-cache got more miss registers and the core more event counters. The steps are in [docs/layout.md](docs/layout.md).
+The layouts are from before Zicboz, Svpbmt, Svnapot, Zfa, Zfhmin and Sscofpmf were added, and from before the D-cache got more miss registers and the core more event counters. The steps are in [docs/layout.md](docs/layout.md).
 
 There is no cache coherence, so several small cores cannot replace a wide one: this is a single-core design.
 
