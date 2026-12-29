@@ -4,7 +4,7 @@
 // Without options it is the predictor of the core with 4 issues.  It goes through a trace fetch by fetch as the hardware does: a
 // fetch ends with the first taken branch or after one or two blocks of 16 bytes, and reads one row of every table for each block.
 // The row depends on the history at the entry of the fetch before, the tag on the complete history.  A branch trains the tables with
-// what it read at its prediction, some fetches later.  Left out: fetches on a wrong path, table writes that find no free
+// what it read at its prediction, some fetches later, or with one of the last writes if that has changed the counter since.  Left out: fetches on a wrong path, table writes that find no free
 // cycle, and the next-block table, which costs cycles and no mispredictions.
 // Several traces run one after the other in the same tables, each at other addresses, as programs that take turns.
 #include <algorithm>
@@ -26,7 +26,8 @@ static map<string, int> P = {
   {"rows", 9}, {"tag", 0}, {"base", 11}, {"btb", 9},     // 2^n rows of the tagged tables, the 2-bit counters and the BTB (of each bank);  bits of a tag
   {"age", 4}, {"period", 256}, {"allocn", 0}, {"skip1", 0},   // LV_TG_AGE, length of a period, entries for each allocation, leave out the first table every n-th time
   {"late", 1},                                      // LV_BR_LATE
-  {"wait", 9}, {"waiti", 24},                       // a branch trains after so many fetches and instructions
+  {"last", 2},                                      // LV_TRN_LAST
+  {"wait", 0}, {"waiti", 0},                        // a branch trains after so many fetches and instructions;  0: about as many as in the core
   {"rinit", 0},                                     // not 0: random contents at the start
   {"top", 0}, {"skip", 0}, {"max", 0}, {"stat", 0}, // the n branches with most mispredictions;  first records that are not counted;  records;  more numbers
 };
@@ -57,7 +58,8 @@ int main(int argc, char** argv) {
   const int W = P["w"], FSB = W == 4 ? 2 : 1, FSW = FSB - 1, NT = P["nt"] ? P["nt"] : W == 4 ? 6 : 4, GHR = P["ghr"] ? P["ghr"] : W == 4 ? 128 : 64;
   const int R = P["rows"], B = P["base"], BI = P["btb"], TW = P["tag"] ? P["tag"] : P["age"] ? 8 : 9, PERIOD = P["period"];
   const int AGE = P["age"]; const bool LATE = P["late"];
-  const int ALLOCN = P["allocn"] ? P["allocn"] : AGE ? 2 : 1, SKIP1 = P["skip1"] ? P["skip1"] : AGE ? 2 : 4, WAIT = P["wait"], WAITI = P["waiti"];
+  const int ALLOCN = P["allocn"] ? P["allocn"] : AGE ? 2 : 1, SKIP1 = P["skip1"] ? P["skip1"] : AGE ? 2 : 4,
+    WAIT = P["wait"] ? P["wait"] : 8 * W, WAITI = P["waiti"] ? P["waiti"] : W == 1 ? 40 : W == 2 ? 96 : 128, LAST = P["last"];
   if (NT < 1 || NT > MT || GHR > 256) { fprintf(stderr, "at most %d tables and 256 bits of history\n", MT); return 2; }
   static const int S4[] = {8, 18, 36}, L4[] = {8, 20, 48}, S5[] = {6, 12, 22, 38}, L5[] = {8, 16, 30, 60}, S6[] = {6, 10, 16, 26, 42}, L6[] = {8, 14, 26, 46, 80}, L8[] = {6, 10, 16, 26, 42, 66, 106};
   int L[MT]; const int* LT = NT <= 4 ? GHR > 96 ? L4 : S4 : NT == 5 ? GHR > 96 ? L5 : S5 : NT == 6 ? GHR > 96 ? L6 : S6 : L8;
@@ -85,11 +87,16 @@ int main(int argc, char** argv) {
   int ep = 1, tick = 0, ua = 0, skipc = 0, failc = 0;            // running period; failures more than successes; new entries count if ua < 0
   long s_alloc = 0, s_fail = 0, s_periods = 0;
   auto weak = [](int c) { return c == 0 || c == -1; };
-  auto train = [&](const Upd& u) {
+  struct Last { int t; unsigned ix, tg; int slot; int8_t c; }; deque<Last> lt, lb;                 // the last writes of the tagged tables and of the 2-bit counters
+  auto note = [&](deque<Last>& d, Last l) { d.push_front(l); if ((int)d.size() > LAST) d.pop_back(); };
+  auto train = [&](Upd u) {
+    if (u.prov >= 0) for (auto& l : lt) if (l.t == u.prov && l.ix == u.ix[l.t] && l.tg == u.tg[l.t] && l.slot == u.slot) { u.c[l.t] = l.c; break; }
+    for (auto& l : lb) if ((int)l.ix == u.bi) { u.bc = l.c; break; }
     const int p = u.prov; const bool bp = u.bc >= 2, pp = p >= 0 ? u.c[p] >= 0 : bp, ap = u.alt >= 0 ? u.c[u.alt] >= 0 : bp, wk = p >= 0 && !u.u[p] && weak(u.c[p]);
-    if (p < 0 || (wk && u.alt < 0)) { const int c = u.tk ? min(3, u.bc + 1) : max(0, u.bc - 1); if (c != u.bc) base[u.bi] = c; }
+    if (p < 0 || (wk && u.alt < 0)) { const int c = u.tk ? min(3, u.bc + 1) : max(0, u.bc - 1); if (c != u.bc) { base[u.bi] = c; note(lb, {0, (unsigned)u.bi, 0, 0, (int8_t)c}); } }
     if (p >= 0) {
       const int c = u.tk ? min(3, u.c[p] + 1) : max(-4, u.c[p] - 1); const bool us = pp != ap ? pp == u.tk : u.u[p];
+      if (c != u.c[p]) note(lt, {p, u.ix[p], u.tg[p], u.slot, (int8_t)c});
       if (c != u.c[p] || us != u.u[p]) T[p][u.ix[p]] = TagE{(uint16_t)u.tg[p], (uint8_t)u.slot, (uint8_t)(us ? ep : 0), (int8_t)c};
       if (wk && pp != ap) ua = max(-8, min(7, ua + (ap == u.tk ? 1 : -1)));
     }

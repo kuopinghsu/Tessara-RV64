@@ -1,6 +1,8 @@
 # Ziccif: an aligned instruction of 32 bits is fetched in one piece.  The program changes four of them with sw and calls them without fence.i.
 # So it may get the old or the new ones, but never one half of each.  Often the line is on its way to the memory while the I-cache
 # reads it from there.  Behind a fence.i only the new ones are right (Zifencei).
+# The line must not be fetched on a wrong path before the time has come, or the I-cache always has the old ones.  So every call goes
+# through one jump (go).  When it goes to the line, its last target was another one, and the address depends on the end of the loop that waits.
 # Not compared with Spike: what a fetch gets without fence.i depends on the caches.
   .option norelax
   .option norvc
@@ -41,6 +43,8 @@ _start:
   sext.w s8, s8
 
 round:
+  la    t1, other
+  jal   go
   # the I-cache loses the line
   li    s9, WAYS
   mv    s10, s1
@@ -61,8 +65,8 @@ round:
   sw    t2, 12(s0)
   sw    t3, 28(s0)
   sw    t4, 60(s0)
-  # in every other pair of rounds the line goes to the memory, and the fetch starts 0 to 47 cycles later.  cbo.clean has to wait for a store
-  # that misses the cache, so the fetch can be the first one
+  # in every other pair of rounds the line goes to the memory, and the fetch starts 0 to 39 cycles later, or in some rounds so late that
+  # it must find the new ones.  cbo.clean has to wait for a store that misses the cache, so the fetch can be the first one
   andi  t0, s4, 2
   beqz  t0, 2f
   sd    x0, 0(s11)
@@ -71,10 +75,16 @@ round:
   cbo.clean (s0)
 2:
   srli  t0, s4, 2
+  addi  t0, t0, 1
+  li    t1, 41
+  blt   t0, t1, 1f
+  li    t0, 1000
 1:
   addi  t0, t0, -1
-  bgtz  t0, 1b
-  jalr  ra, 0(s0)
+  bnez  t0, 1b
+  slli  t1, t0, 6                      # on a wrong path the loop is not at its end, and this leads to another line
+  add   t1, t1, s0
+  jal   go
   .irp  r, a0, a1, a2, a3
   beq   \r, s8, 1f
   bne   \r, s7, fail                   # neither the old nor the new instruction
@@ -86,7 +96,8 @@ round:
   .endr
   # behind the fence all four are new
   fence.i
-  jalr  ra, 0(s0)
+  mv    t1, s0
+  jal   go
   .irp  r, a0, a1, a2, a3
   bne   \r, s8, fail2
   .endr
@@ -109,6 +120,13 @@ fail:
 1:
   sd    gp, 0(t0)
   j     1b
+
+  .balign 64
+go:
+  jr    t1
+  .balign 64
+other:
+  ret
 
   .balign 64
 words:                                 # the first round has an even number: it puts the new ones in

@@ -26,7 +26,8 @@
 //   * TAGE direction predictor: 8192 bimodal counters and `LV_TG_N tagged tables (4 to 6) with 512
 //     entries, each indexed with a longer part of the global history than the one before; the last
 //     one uses all `LV_GHR_W bits (tg_len in lv_pkg)
-//   * return address stack with pointer + top-of-stack repair
+//   * return address stack: a redirect of a branch restores the pointer and the top entry, one of
+//     the reorder buffer everything, from the return addresses that have retired (`LV_RAS_COPY)
 //   * next-block table: 64 entries in flip-flops with the last prediction for a block
 //
 // The tables are read with the next fetch address (F0), the SRAMs deliver in F1 into registers, and
@@ -38,13 +39,15 @@
 //
 // Training of the direction tables (trn): a conditional branch trains them when all older ones are
 // resolved, so in program order and not behind a mispredicted one (`LV_TRN_ORD = 0: when it is
-// resolved itself).  The entry with the longest history that matched is trained.  If its prediction
-// was wrong, the branch gets one or two entries in tables with a longer history, in places that are
-// not marked as useful.  The mark is the number of a period, 1 to 3: when these searches have met
-// many more useful entries than free ones, or found no room several times, the next period starts,
-// and the older marks count no longer.
-// So entries that another program or an earlier phase has left behind go away without a walk
-// through the tables (`LV_TG_AGE = 0: the mark is one bit and stays).
+// resolved itself).  The entry with the longest history that matched is trained.  Its counter was
+// read at the prediction; if one of the last writes (`LV_TRN_LAST) has changed it since, the
+// training goes on from there.  If the prediction was wrong, the branch gets one or two entries in
+// tables with a longer history, in places that are not marked as useful.  The mark is the number of
+// a period, 1 to 3: when these searches have met many more useful entries than free ones, or found
+// no room several times, the next period starts, and the marks of the one before count no longer
+// (after three periods, one that nobody has replaced counts again).  So most entries that another
+// program or an earlier phase has left behind go away without a walk through the tables
+// (`LV_TG_AGE = 0: the mark is one bit and stays).
 //
 // The BTB learns taken branches that were predicted wrong and jumps that it did not know, and
 // forgets an entry that points into the middle of an instruction (upd).  After reset it is cleared
@@ -53,6 +56,7 @@
 //
 //   lv_wrbuf  queue for the writes of one table: a table must not read and write the same row in
 //             one cycle
+//   lv_lastw  the last writes of a table, for records that were read before them
 //   lv_bpu    everything else
 //
 // sim/bpmodel.cpp is a fast model of the direction predictor and the BTB.
@@ -105,6 +109,52 @@ module lv_wrbuf #(
     end
 endmodule
 
+// The last N writes of a table.  A record of the training was read long before; if its place has been written since, it gets the
+// new value.  It is looked up one cycle before it is worked on, so the write of the record just before it counts, too.
+module lv_lastw #(
+    parameter int unsigned N  = 2,
+    parameter int unsigned KW = 8,
+    parameter int unsigned DW = 2
+) (
+    input  logic          clk,
+    rst_n,
+    input  logic [KW-1:0] k,    // the next record: its place
+    input  logic [DW-1:0] d,    // ... and what it has read there
+    output logic [DW-1:0] q,    // the record worked on: present value of its place
+    input  logic          wr,   // ... it writes there
+    input  logic [DW-1:0] wd
+);
+  logic [N-1:0] v;
+  logic [N-1:0][KW-1:0] lk;
+  logic [N-1:0][DW-1:0] ld;
+  logic [KW-1:0] kq;
+  logic [DW-1:0] dn, dq;
+  logic same, wq;  // the place of the record before it; that one has written
+  always_comb begin
+    dn = d;
+    for (int i = N - 1; i >= 0; i--) if (v[i] & (lk[i] == k)) dn = ld[i];
+  end
+  assign q = (same & wq) ? ld[0] : dq;
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) begin
+      v  <= '0;
+      wq <= 1'b0;
+    end else begin
+      wq <= wr;
+      if (wr) for (int i = 0; i < N; i++) v[i] <= (i == 0) | v[(i+N-1)%N];
+    end
+  always_ff @(posedge clk) begin
+    kq   <= k;
+    dq   <= dn;
+    same <= k == kq;
+    if (wr)
+      for (int i = 0; i < N; i++) begin
+        lk[i] <= (i == 0) ? kq : lk[(i+N-1)%N];
+        ld[i] <= (i == 0) ? wd : ld[(i+N-1)%N];
+      end
+  end
+endmodule
+
 module lv_bpu
   import lv_pkg::*;
 #(
@@ -119,6 +169,7 @@ module lv_bpu
     input vpc_t [NT+3:0] f0_cand,  // candidates for the next address, as in f0_sel
     input vpc_t f0_pc,
     input redirect_t rd,
+    input vpc_t [RAS_N-1:0] cstk,  // return addresses for a redirect of the reorder buffer
     // F1
     input vpc_t f1_pc,
     input vpc_t f1_pcb,  // a copy of it for the comparison with the targets
@@ -323,7 +374,7 @@ module lv_bpu
       ctr <= bht_rd;
       te  <= tage_rd;
     end
-  logic init;  // the BTB is being cleared: no predictions
+  logic init;  // the BTB is being cleared: the fetch predicts nothing
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       lfsr   <= 7'd1;
@@ -644,6 +695,10 @@ module lv_bpu
         if (rd.ras_v) rptr <= rd.ras_ptr;
         if (rd.ras_v && rd.ras_top_v) ras[rd.ras_ptr] <= rd.ras_top;
         if (rd.ras_v) rtop <= rd.ras_top_v ? rd.ras_top : ras[rd.ras_ptr];
+        if (RAS_COPY && rd.ras_v && !rd.ghr_v) begin  // from the reorder buffer
+          for (int i = 0; i < RAS_N; i++) ras[i] <= cstk[i];
+          rtop <= cstk[rd.ras_ptr];
+        end
       end else if (f2_done && taken) begin
         if (f2_ty == BT_CALL) begin
           rptr <= rptr + 1'b1;
@@ -704,8 +759,9 @@ module lv_bpu
   // The provider (longest matching history) is trained.  If it was wrong, entries of longer histories are allocated.
   // In program order there is one record in a cycle.  Otherwise two branch units can bring two: they wait in a queue, and one
   // is lost if there is no room.
+  bptrn_t tin;
   if (NBR == 1 || TRN_ORD) begin : g_t1
-    assign trn = trn_i[0];
+    assign tin = trn_i[0];
   end else begin : g_t2
     bptrn_t [3:0] tq;
     logic [1:0] twp, trp;
@@ -729,8 +785,8 @@ module lv_bpu
         tq[2'(twp+2'(a))] <= trn_i[NBR-1];  // the outer cast: sv2v would let the sum grow beyond 3
     end
     always_comb begin
-      trn = tq[trp];
-      trn.valid = tcn != 0;
+      tin = tq[trp];
+      tin.valid = tcn != 0;
     end
   end
   logic [TG_N-1:0] wv;
@@ -743,28 +799,84 @@ module lv_bpu
       fs,
       cand;  // provider; tables with a longer history than it; the first of them; those with room
   logic [TG_N-1:0] full;  // from the first one on all entries are in use
+  // Present values of the counters that the record trains: the bimodal one, and that of the provider.
+  logic [1:0] bctr;
+  logic [2:0] pctr, pnew;
+  logic pw;  // the counter of the provider changes
+  function automatic logic [TG_N-1:0] longest(input logic [TG_N-1:0] h);
+    for (int t = 0; t < TG_N; t++) longest[t] = h[t] & ~(|(h >> (t + 1)));
+  endfunction
+  function automatic logic [2:0] pick(input logic [TG_N-1:0] s, input logic [TG_N-1:0][2:0] c);
+    pick = '0;
+    for (int t = 0; t < TG_N; t++) pick |= {3{s[t]}} & c[t];
+  endfunction
+  assign ph = longest(trn.th);
+  if (TRN_LAST == 0) begin : g_l0
+    assign trn  = tin;
+    assign bctr = trn.ctr;
+    assign pctr = pick(ph, trn.tc);
+  end else begin : g_l1
+    logic [ TG_N-1:0] p;
+    logic [TG_IW-1:0] fx;
+    logic [TG_TW-1:0] ft;
+    always_comb begin
+      p  = longest(tin.th);
+      fx = '0;
+      ft = '0;
+      for (int t = 0; t < TG_N; t++) begin
+        fx |= {TG_IW{p[t]}} & tin.tfx[t];
+        ft |= {TG_TW{p[t]}} & tin.tft[t];
+      end
+    end
+    always_ff @(posedge clk) begin
+      trn <= tin;
+      trn.valid <= rst_n & tin.valid;
+    end
+    lv_lastw #(
+        .N (TRN_LAST),
+        .KW(CXW + 2),
+        .DW(2)
+    ) u_b (
+        .clk,
+        .rst_n,
+        .k (tin.pc[2+:CXW+2]),
+        .d (tin.ctr),
+        .q (bctr),
+        .wr(cw_push),
+        .wd(nctr)
+    );
+    // an entry is known by its table, row, tag and halfword; the row has bit 4 of the address with two banks
+    lv_lastw #(
+        .N (TRN_LAST),
+        .KW(TG_N + TG_IW + TG_TW + 4),
+        .DW(3)
+    ) u_t (
+        .clk,
+        .rst_n,
+        .k ({p, tg_row(tin.pc, fx), tin.pc[4+:TG_TW] ^ ft, tin.pc[4:1]}),
+        .d (pick(p, tin.tc)),
+        .q (pctr),
+        .wr(pw),
+        .wd(pnew)
+    );
+  end
   always_comb begin
-    logic [TG_N-1:0] ot, ah, c2, al;
-    logic p_v, p_pred, p_weak, a_v, a_pred, chg, use_n;
-    for (int t = 0; t < TG_N; t++) begin
-      up[t] = ~(|(trn.th >> t));
-      ph[t] = trn.th[t] & ~(|(trn.th >> (t + 1)));
-    end
-    ot = trn.th & ~ph;  // the others: the longest one is the alternative
-    for (int t = 0; t < TG_N; t++) ah[t] = ot[t] & ~(|(ot >> (t + 1)));
-    p_v    = |ph;
-    a_v    = |ah;
-    p_pred = ~p_v & trn.ctr[1];
-    a_pred = ~a_v & trn.ctr[1];
-    p_weak = 1'b0;
-    for (int t = 0; t < TG_N; t++) begin
-      p_pred |= ph[t] & trn.tc[t][2];
-      a_pred |= ah[t] & trn.tc[t][2];
-      p_weak |= ph[t] & ~tg_use(trn.tu[t], 1'b0, trn.tc[t]);
-    end
+    logic [TG_N-1:0] ah, c2, al;
+    logic p_v, p_pred, p_weak, p_use, a_v, a_pred, use_n;
+    for (int t = 0; t < TG_N; t++) up[t] = ~(|(trn.th >> t));
+    ah = longest(trn.th & ~ph);  // the alternative: the longest one of the others
+    p_v = |ph;
+    a_v = |ah;
+    p_use = |(ph & trn.tu);
+    p_pred = p_v ? pctr[2] : bctr[1];
+    a_pred = a_v ? (pick(ah, trn.tc) >= 3'd4) : bctr[1];
+    p_weak = p_v & ~tg_use(p_use, 1'b0, pctr);
     // counters
-    nctr = trn.taken ? ((trn.ctr == 2'd3) ? 2'd3 : trn.ctr + 2'd1) : ((trn.ctr == 2'd0) ? 2'd0 : trn.ctr - 2'd1);
-    cw_push = trn.valid & (~p_v | (p_weak & ~a_v)) & (nctr != trn.ctr);
+    nctr = trn.taken ? ((bctr == 2'd3) ? 2'd3 : bctr + 2'd1) : ((bctr == 2'd0) ? 2'd0 : bctr - 2'd1);
+    cw_push = trn.valid & (~p_v | (p_weak & ~a_v)) & (nctr != bctr);
+    pnew = trn.taken ? ((pctr == 3'd7) ? 3'd7 : pctr + 3'd1) : ((pctr == 3'd0) ? 3'd0 : pctr - 3'd1);
+    pw = trn.valid & p_v & (pnew != pctr);
+    use_n = (p_pred != a_pred) ? (p_pred == trn.taken) : p_use;
     // Allocation: the first table with room.  With ageing also a second one, which is not the next table: so a branch that needs a
     // long history gets there soon.
     al_try = trn.valid & (p_pred != trn.taken) & up[TG_N-1];
@@ -784,12 +896,9 @@ module lv_bpu
     for (int unsigned t = 0; t < TG_N; t++) begin
       wd[t].tag = trn.pc[4+:TG_TW] ^ trn.tft[t];
       wd[t].slot = trn.pc[3:1];
-      wd[t].ctr  = ~ph[t] ? (trn.taken ? 3'd4 : 3'd3) :
-          trn.taken ? ((trn.tc[t] == 3'd7) ? 3'd7 : trn.tc[t] + 3'd1) : ((trn.tc[t] == 3'd0) ? 3'd0 : trn.tc[t] - 3'd1);
-      use_n = (p_pred != a_pred) ? (p_pred == trn.taken) : trn.tu[t];
+      wd[t].ctr = ph[t] ? pnew : trn.taken ? 3'd4 : 3'd3;
       wd[t].u = {TG_UW{ph[t] & use_n}} & TG_UW'(ep);
-      chg = (wd[t].ctr != trn.tc[t]) | (use_n != trn.tu[t]);
-      wv[t] = (trn.valid & ph[t] & chg) | (al_try & al[t]);
+      wv[t] = (ph[t] & (pw | (trn.valid & (use_n != p_use)))) | (al_try & al[t]);
     end
     ua_inc = trn.valid & p_weak & (p_pred != a_pred) & (a_pred == trn.taken);
     ua_dec = trn.valid & p_weak & (p_pred != a_pred) & (a_pred != trn.taken);

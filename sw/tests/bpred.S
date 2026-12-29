@@ -7,6 +7,14 @@
 #      to be given free as fast as they are taken, although the tables learn from one branch in a cycle
 #   5  a branch that is taken for the first time after 100 rounds, in a loop that fits into one fetch: its entry has to get into the
 #      BTB although the row is read in every cycle.  Without it, every round has a redirect before the renaming (event 40)
+#   6  a return that only the wrong path sees, behind three branches of one block, one of which is always followed late: the stack
+#      of return addresses has to be as before (event 43 counts the returns that were predicted wrong)
+#   7  an indirect jump that has got a second entry in its row of the BTB, and then another target: the entry that predicts has to
+#      be the one that learns it.  The second entry comes when an entry in front of the jump ends inside an instruction, because
+#      the code has changed: the row is then read without a prediction, and the jump is learned once more (event 44)
+#   8  functions that end with a write to a CSR and a return, called one after the other: the write starts the pipeline again when the
+#      calls behind the return have already written over its address
+#   9  the end of a loop over a list: every round waits for a load, so many rounds are in flight before the first of them trains the tables
   .option norelax
   .globl _start
   .equ  N3, 768                        # branches in the series of part 3
@@ -77,6 +85,7 @@ _start:
   bne   s2, t0, 1f
   li    a2, 40
 1:
+  mv    s10, a2
   li    a1, 300
   call  loops
   start 4
@@ -153,6 +162,85 @@ _start:
   below 60
   li    t0, 100
   bne   a2, t0, fail
+
+  # 6: first a0 is not zero, so that the return is learned
+  li    s1, 6
+  li    a0, 1
+  li    s0, 4
+1:
+  call  back
+  addi  s0, s0, -1
+  bnez  s0, 1b
+  li    a0, 0
+  li    s0, 50
+1:
+  call  back
+  addi  s0, s0, -1
+  bnez  s0, 1b
+  start 43
+  li    s0, 100
+1:
+  call  back
+  addi  s0, s0, -1
+  bnez  s0, 1b
+  below 5
+
+  # 7
+  li    s1, 7
+  la    s5, row
+  lw    s6, 0(s5)                      # a jump and a c.nop
+  li    s7, 0x00170713                 # addi a4, a4, 1
+  li    s8, 64
+1:
+  sw    s7, 0(s5)                      # the indirect jump alone
+  fence.i
+  la    s9, one
+  li    a1, 4
+  call  rows
+  sw    s6, 0(s5)                      # the jump in front of it
+  fence.i
+  li    a1, 2
+  call  rows
+  sw    s7, 0(s5)                      # its entry ends inside the addi now
+  fence.i
+  li    a1, 3
+  call  rows
+  la    s9, other
+  start 44
+  li    a1, 20
+  call  rows
+  below 8
+  addi  s8, s8, -1
+  bnez  s8, 1b
+
+  # 8
+  li    s1, 8
+  li    a1, 5
+  call  csrs
+  start 43
+  li    a1, 40
+  call  csrs
+  below 20
+
+  # 9: as many elements as part 2 has rounds
+  li    s1, 9
+  la    a0, bits
+  mv    t0, a0
+  mv    t1, s10
+1:
+  addi  t2, t0, 24
+  sd    t2, 0(t0)
+  mv    t3, t0
+  mv    t0, t2
+  addi  t1, t1, -1
+  bnez  t1, 1b
+  sd    x0, 0(t3)
+  li    a1, 300
+  call  list
+  start 4
+  li    a1, 100
+  call  list
+  below 10
   li    a0, 1
   j     out
 trap:
@@ -216,6 +304,73 @@ count:                                 # 14 bytes
   addi  a1, a1, -1
   bnez  a1, count
   nop
+  ret
+
+  .balign 64
+back:
+  c.beqz a0, 1f
+2:
+  c.beqz a0, 3f
+4:
+  c.beqz a0, 5f
+  c.nop
+  .balign 16
+  ret
+  .balign 32
+1:
+  j     2b
+  .balign 32
+3:
+  j     4b
+  .balign 32
+5:
+  ret
+
+  .balign 64
+csrs:
+  mv    a6, ra
+1:
+  .rept 8
+  call  csr_ret
+  call  one
+  .endr
+  addi  a1, a1, -1
+  bnez  a1, 1b
+  jr    a6
+  .balign 64
+csr_ret:
+  csrw  mscratch, a1
+  ret
+
+  .balign 64
+list:
+  mv    t0, a0
+1:
+  ld    t0, 0(t0)
+  bnez  t0, 1b
+  addi  a1, a1, -1
+  bnez  a1, list
+  ret
+
+rows:                                  # a1 calls of row
+  mv    a6, ra
+1:
+  call  row
+  addi  a1, a1, -1
+  bnez  a1, 1b
+  jr    a6
+  .balign 64
+row:
+  c.j   one
+  c.nop
+  c.jr  s9
+  .balign 32
+one:
+  addi  a5, a5, 2
+  ret
+  .balign 32
+other:
+  addi  a5, a5, 3
   ret
 
   .balign 64

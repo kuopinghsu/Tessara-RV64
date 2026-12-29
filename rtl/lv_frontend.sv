@@ -47,6 +47,7 @@ module lv_frontend
     input logic [PAW-1:0] dram_end,
     // redirects: backend has priority over the decode-stage check
     input redirect_t be_rd,
+    input vpc_t [RAS_N-1:0] cstk,  // return addresses that have retired, for one of the reorder buffer
     input redirect_t dc_rd,
     input bpupd_t bp_upd,
     input bptrn_t [NBR-1:0] bp_trn,
@@ -376,6 +377,7 @@ module lv_frontend
       .f0_cand,
       .f0_pc,
       .rd,
+      .cstk,
       .f1_pc,
       .f1_pcb,
       .f1_nopred(f1_np),

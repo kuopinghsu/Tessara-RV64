@@ -111,7 +111,7 @@ Names that end in `.S` are programs in `sw/tests` (`make directed`). "ISA" stand
 | Zicboz | complete | `lv_lsu`, `lv_dcache` | ACT, `cboz.S`, random |
 | Zicbop | the prefetches have no effect. They never trap, whatever the address is | `lv_decode` | ACT, `hints.S` |
 | Zihintntl | the hints have no effect | `lv_decode` | ACT, `hints.S` |
-| Zihintpause | `pause` works like a `fence`: a loop that waits for a change in memory takes 12 to 13 cycles for each pass with it, and 1 to 2 without | `lv_decode` | ACT, `hints.S` |
+| Zihintpause | `pause` works like a `fence`: a loop that waits for a change in memory takes 12 to 15 cycles for each pass with it, and 1 to 4 without | `lv_decode` | ACT, `hints.S` |
 | Zawrs | `wrs.nto` and `wrs.sto` end at once, as if the wait had been cut short | `lv_decode` | `svinval.S`, random |
 | Zkt | the instructions of its list take the same time for all values | `lv_exu` | `zkt.S` measures it |
 | Zicond | complete | `lv_exu` | ACT, random |
@@ -254,6 +254,10 @@ history predicts; without a match the plain counter does. A new entry is ignored
   the reorder buffer has not been asked: branches that were executed behind an instruction that traps are learned, too, and those that still
   wait for their turn when a trap empties the pipeline are lost. The values read at the prediction are kept beside the checkpoint, not in
   the reorder buffer. Table writes wait in two-entry buffers for a free cycle; each buffer writes at most every second cycle.
+* In a short loop many branches are in flight that have all read the same counter before the first of them trains it. If each went on from
+  what it had read, all of them together would count as one, and a counter that has just turned would turn back. So the last two writes of
+  the tagged tables and of the plain counters are remembered, and a branch goes on from there if its counter is among them
+  (`LV_TRN_LAST`). Without this, CoreMark `-O2` had a third more mispredictions with 2 issues.
 * One branch trains in a cycle, so one checkpoint is given free in a cycle. With 4 issues that is not enough for a loop with two branches in
   four instructions, which takes two checkpoints in every cycle. When only a quarter of the checkpoints is left, a second one is given
   free if its branch was predicted right, and this branch trains nothing.
@@ -262,8 +266,13 @@ history predicts; without a match the plain counter does. A new entry is ignored
 * An entry that was right where the next shorter history was wrong is useful, and nobody takes its place. This mark has the number of
   a period, 1 to 3. A counter goes up by one for each useful entry that a search for room meets before a free one, and down
   by two for each search that finds one. A search that finds no room counts four times (`LV_TG_AGE`), because its branch goes on to be
-  predicted wrong. At 256 the next period starts, and the marks of older periods count no longer. Marks without an end
+  predicted wrong. At 256 the next period starts, and the marks of the one before count no longer (an entry that nobody has replaced after three
+  periods counts again, because the numbers repeat). Marks without an end
   would fill the tables with what earlier parts of a program have left behind.
+* The stack of return addresses is that of the fetch. After a mispredicted branch the position and the top entry are set back. After a trap, a
+  write to a CSR and everything else that empties the pipeline that is not enough: the calls that were fetched behind this instruction have
+  written over the addresses, and a function that ends with a write to a CSR, as many do in a kernel, was predicted wrong at its return each
+  time. So the reorder buffer has a second stack with the calls that have retired, and the whole stack is taken from there (`LV_RAS_COPY`).
 * After a trap, a return from it, a write to a CSR and everything else that empties the pipeline the history goes on with the branches that
   were fetched behind this instruction and never executed. They are mostly the same ones each time, so the tables find again what they have
   learned. To begin with an empty history brought nothing: +0.3 % instructions per cycle in a program of FreeRTOS, -0.6 % in one of Zephyr.
@@ -273,7 +282,10 @@ history predicts; without a match the plain counter does. A new entry is ignored
   The BTB is written in a cycle in which the fetch reads another row. A loop that fits into one fetch leaves no such cycle, so after 16
   cycles the write gets one without a fetch. Otherwise a second branch in the loop could stay without an entry until the loop ends.
 * The BTB has its valid bit in the memory. The core clears it after reset through the write buffer,
-  which takes two cycles for every row, about 1000 with the default size; until then nothing is predicted.
+  which takes two cycles for every row, about 1000 with the default size; until then a branch is followed from the decode stage on
+  at the earliest.
+* A branch can stand in both ways of its row: when an entry of another program ends inside an instruction, the block is fetched again
+  without a prediction, and the branch behind it is learned as a new one. The prediction comes from way 0 then, and so a new target goes there.
 * A new branch that finds no entry of its own goes into the way that was not written last, if the last write was to the same
   row, and otherwise into a pseudo-random way; a quarter of the choices in the same row are random, too. A bit that only
   toggles is not enough. In a block with three branches, even if one of them is only reached on the wrong path, the same

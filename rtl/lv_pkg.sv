@@ -204,7 +204,8 @@ package lv_pkg;
   `define LV_GHR_W by_w(64, 64, 128)
 `endif
   localparam int unsigned GHR_W = `LV_GHR_W;
-  // Tagged direction tables (TAGE), 4 to 6, each with a longer part of the history than the one before (tg_len).
+  // Tagged direction tables (TAGE), 4 to 6, each with a longer part of the history than the one before (tg_len); the last two have
+  // the same one if LV_GHR_W is less than 37 (4 tables), 39 (5) or 43 (6).
 `ifndef LV_TG_N
   `define LV_TG_N by_w(4, 4, 6)
 `endif
@@ -231,15 +232,29 @@ package lv_pkg;
   `define LV_TRN_ORD 1
 `endif
   localparam bit TRN_ORD = (`LV_TRN_ORD) != 0;
+  // A branch trains with the counters that were read at its prediction, and older branches may have changed them since.  So the last
+  // writes, this many, are remembered, and their values take the place of the old ones.  0: all branches of a short loop that are in
+  // flight together count as one.
+`ifndef LV_TRN_LAST
+  `define LV_TRN_LAST 2
+`endif
+  localparam int unsigned TRN_LAST = `LV_TRN_LAST;
 `ifndef LV_NB_N
   `define LV_NB_N 64
 `endif
-  localparam int unsigned NB_N   = `LV_NB_N;       // next-block table, power of two
-  localparam int unsigned NB_W   = $clog2(NB_N);
-  localparam int unsigned NB_TW  = 10;             // partial tag
-  localparam int unsigned NB_LW  = 20;             // target bits
-  localparam int unsigned RAS_N  = 16;
-  localparam int unsigned RAS_W  = $clog2(RAS_N);
+  localparam int unsigned NB_N  = `LV_NB_N;       // next-block table, power of two
+  localparam int unsigned NB_W  = $clog2(NB_N);
+  localparam int unsigned NB_TW = 10;             // partial tag
+  localparam int unsigned NB_LW = 20;             // target bits
+  localparam int unsigned RAS_N = 16;
+  localparam int unsigned RAS_W = $clog2(RAS_N);
+  // 1: there is a second stack with the return addresses of the calls that have retired.  A trap, a CSR write and everything else that
+  // starts the pipeline again takes the contents from it.  0: only the position, and calls that were fetched ahead have written over
+  // the addresses.
+`ifndef LV_RAS_COPY
+  `define LV_RAS_COPY 1
+`endif
+  localparam bit RAS_COPY = (`LV_RAS_COPY) != 0;
 
   // --------------------------------------------------------------------------
   // L1 caches: VIPT, 4 KiB per way, 64-byte lines

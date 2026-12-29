@@ -277,6 +277,7 @@ module lv_ibuf
     brinfo_t       b;
     bpsub_t        x;
     logic    [2:0] o;
+    logic          h0;
     x        = m.s[(FSB==2)&p[PSW-1]];
     o        = p[2:0];
     b.taken  = tkn;
@@ -289,8 +290,10 @@ module lv_ibuf
     b.ras_ptr = m.ras_ptr;
     b.ras_top = m.ras_top;
     b.ctr     = x.ctr[o[2:1]];
-    b.btb_way = x.btb_hit[1] & (x.btb_off[1] == o);
-    b.btb_hit = b.btb_way | (x.btb_hit[0] & (x.btb_off[0] == o));
+    // Both ways can have the branch, when one entry is that of another program.  The prediction was that of way 0 then.
+    h0        = x.btb_hit[0] & (x.btb_off[0] == o);
+    b.btb_way = x.btb_hit[1] & (x.btb_off[1] == o) & ~h0;
+    b.btb_hit = b.btb_way | h0;
     b.ty      = BT_COND;
     return b;
   endfunction

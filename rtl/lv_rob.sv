@@ -98,6 +98,7 @@ module lv_rob
     input logic dbg_rv,  // start fetching at dbg_rpc
     input vpc_t dbg_rpc,
     output redirect_t rd,  // cycle c+2
+    output vpc_t [RAS_N-1:0] cstk,  // return addresses of the calls that have retired, for rd
     // performance events
     output logic pe_replay,
     output ev_rob_t ev_rob,
@@ -242,10 +243,35 @@ module lv_rob
   logic evr_flush, evr_rply, evr_rvc;
   logic boot;
   logic [RAS_W-1:0] cras, cras_n;
+  logic [DW-1:0][RAS_W-1:0] cpos;  // behind each instruction
   always_comb begin
     cras_n = cras;
-    for (int s = 0; s < DW; s++)
-    cras_n = cras_n + RAS_W'(c_v[s] & (p[s].cf == 2'd2)) - RAS_W'(c_v[s] & (p[s].cf == 2'd3));
+    for (int s = 0; s < DW; s++) begin
+      cras_n  = cras_n + RAS_W'(c_v[s] & (p[s].cf == 2'd2)) - RAS_W'(c_v[s] & (p[s].cf == 2'd3));
+      cpos[s] = cras_n;
+    end
+  end
+  // The stack in lv_bpu is that of the fetch.  Calls behind an instruction that starts the pipeline again have written over it by the
+  // time rd comes, so rd needs the contents as well as the position.
+  if (RAS_COPY) begin : g_stk
+    logic [DW-1:0] w;
+    logic [DW-1:0][RAS_W-1:0] wp;
+    vpc_t [DW-1:0] wa;
+    always_ff @(posedge clk or negedge rst_n)
+      if (!rst_n) begin
+        w <= '0;
+        cstk <= '0;
+      end else begin
+        for (int s = 0; s < DW; s++) w[s] <= c_v[s] & (p[s].cf == 2'd2);
+        for (int s = 0; s < DW; s++) if (w[s]) cstk[wp[s]] <= wa[s];
+      end
+    always_ff @(posedge clk)
+      for (int s = 0; s < DW; s++) begin
+        wp[s] <= cpos[s];
+        wa[s] <= p[s].pc + (p[s].rvc ? 40'd2 : 40'd4);
+      end
+  end else begin : g_nostk
+    assign cstk = '0;
   end
   vpc_t nxt;
   assign kill.all   = ev_v;

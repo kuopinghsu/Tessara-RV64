@@ -33,10 +33,12 @@ memories, made with OpenRAM; it has the same ports without the SRAM and trace po
 | `LV_BTB_N` | 1024, 1024, 2048 | branch targets: 0 (none) or a power of two from 64 to 16384. Changes the shape of the memory `btb` |
 | `LV_NB_N` | 64 | next-block table: a power of two |
 | `LV_TG_N` | 4, 4, 6 | tagged tables of the direction predictor: 4 to 6. Changes the number of the memories `tage` |
-| `LV_GHR_W` | 64, 64, 128 | bits of the global history: 32 to 256; from 97 on the tables use longer parts of it |
+| `LV_GHR_W` | 64, 64, 128 | bits of the global history: 32 to 256; from 97 on the tables use longer parts of it, and below 37, 39 or 43 (with 4, 5 or 6 tables) the last two tables use the same |
 | `LV_TG_AGE` | 4 | 1 to 8: useful entries of these tables are given free after a time, and a wrong prediction gets up to two entries. The number is the weight of a wrong prediction that finds no room: the higher, the sooner. 0: they stay |
 | `LV_BR_LATE` | 1 | 1: a branch that the BTB does not have and the direction tables call taken is followed from the decode stage on |
 | `LV_TRN_ORD` | 1 | 1: branches train the direction tables in program order, after all older ones are resolved. 0: when they are resolved, also behind a mispredicted branch |
+| `LV_TRN_LAST` | 2 | last writes of the direction tables that the training remembers, 0 to 4: a branch goes on from there if its counter has changed since its prediction. 0: from the counter that it read then |
+| `LV_RAS_COPY` | 1 | 1: a second stack holds the return addresses of the calls that have retired, and a trap, a CSR write and everything else that empties the pipeline takes the return stack from it. 0: only its position |
 | `LV_IC_WAYS` | 8 | ways of the I-cache, 4 KiB each: a power of two. Changes the shape of the memory `ic_tag` |
 | `LV_DC_WAYS` | 4, 4, 8 | ways of the D-cache, 4 KiB each: 4, 8 or 16. `lv_top` follows it |
 | `LV_MSHR_N` | 8 | miss registers of the D-cache: lines on their way from the memory. 4, 8 or 16; with 16 the bus has 5 bits for the ID |

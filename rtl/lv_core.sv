@@ -128,9 +128,10 @@ module lv_core
   kill_t kill;
   logic  killing;
   redirect_t be_rd, dc_rd, rob_rd;
-  bpupd_t           bp_upd;
+  vpc_t [RAS_N-1:0] cstk;  // return addresses of the calls that have retired
+  bpupd_t bp_upd;
   bptrn_t [NBR-1:0] bp_trn;
-  logic   [NLP-1:0] cancel;  // the load that entered M1 three cycles ago on this port has no result
+  logic [NLP-1:0] cancel;  // the load that entered M1 three cycles ago on this port has no result
   // Its readers are all over the core.  With 4 issues they are too far apart for one register, so each group has a copy:
   // integer queues, memory queue, FP queue, register state, dispatch, execution, FP execution.
   localparam int unsigned CN_M = NIQ, CN_F = NIQ + 1, CN_T = NIQ + 2, CN_D = NIQ + 3, CN_X = NIQ + 4, CN_FX = NIQ + 5;
@@ -192,6 +193,7 @@ module lv_core
       .rst_n,
       .dram_end,
       .be_rd,
+      .cstk,
       .dc_rd,
       .bp_upd,
       .bp_trn,
@@ -2280,6 +2282,7 @@ module lv_core
       .ev_tgt,
       .ev_take,
       .rd      (rob_rd),
+      .cstk,
       .ev_brk,
       .ev_stp,
       .ev_park,

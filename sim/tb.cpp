@@ -398,7 +398,7 @@ int main(int argc, char** argv) {
     }
     if (cs && !fail && tr_q && t->xtval_v && !cs->xtval(t->mtval, t->stval)) fail = true;     // one cycle after the trap
     tr_q = t->tr_v;
-    if (t->tr_v && !fail) { lastc = cyc; brv = false; if (cl && cyc >= lf && cyc < lt) fprintf(cl, "%" PRIu64 " trap %s %d epc %016" PRIx64 "\n", cyc, t->tr_int ? "int" : "exc", t->tr_cause, t->tr_epc); if (cs && !cs->trap(t->tr_int, t->tr_cause, t->tr_epc)) fail = true; }
+    if (t->tr_v && !fail) { lastc = cyc; if (brv) { br.next = t->tr_epc; fwrite(&br, sizeof br, 1, bt); brv = false; } if (cl && cyc >= lf && cyc < lt) fprintf(cl, "%" PRIu64 " trap %s %d epc %016" PRIx64 "\n", cyc, t->tr_int ? "int" : "exc", t->tr_cause, t->tr_epc); if (cs && !cs->trap(t->tr_int, t->tr_cause, t->tr_epc)) fail = true; }
     if (cs && !fail && dbg_q && !t->dbg && !cs->resume()) fail = true;
     if (cs && !fail && t->dbg_in && !cs->debug(t->tr_epc)) fail = true;
     dbg_q = t->dbg;
