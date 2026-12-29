@@ -34,9 +34,10 @@ memories, made with OpenRAM; it has the same ports without the SRAM and trace po
 | `LV_NB_N` | 64 | next-block table: a power of two |
 | `LV_TG_N` | 4, 4, 6 | tagged tables of the direction predictor: 4 to 6. Changes the number of the memories `tage` |
 | `LV_GHR_W` | 64, 64, 128 | bits of the global history: 32 to 256; from 97 on the tables use longer parts of it |
-| `LV_TG_AGE` | 1 | 1: useful entries of these tables are given free after a time, and a wrong prediction gets up to two entries. 0: they stay |
+| `LV_TG_AGE` | 4 | 1 to 8: useful entries of these tables are given free after a time, and a wrong prediction gets up to two entries. The number is the weight of a wrong prediction that finds no room: the higher, the sooner. 0: they stay |
 | `LV_BR_LATE` | 1 | 1: a branch that the BTB does not have and the direction tables call taken is followed from the decode stage on |
-| `LV_TRN_ORD` | 1 | 1: branches train the direction tables in program order. 0: when they are resolved, also on a wrong path |
+| `LV_TRN_ORD` | 1 | 1: branches train the direction tables in program order, after all older ones are resolved. 0: when they are resolved, also behind a mispredicted branch |
+| `LV_GHR_CLR` | 1 | 1: the history of the branches starts empty after a trap, a return from it and all else that empties the pipeline. 0: it goes on with what was fetched behind |
 | `LV_IC_WAYS` | 8 | ways of the I-cache, 4 KiB each: a power of two. Changes the shape of the memory `ic_tag` |
 | `LV_DC_WAYS` | 4, 4, 8 | ways of the D-cache, 4 KiB each: 4, 8 or 16. `lv_top` follows it |
 | `LV_MSHR_N` | 8 | miss registers of the D-cache: lines on their way from the memory. 4, 8 or 16; with 16 the bus has 5 bits for the ID |
@@ -61,16 +62,16 @@ The core holds no large memory. Every array is a pair of ports on `lv_core`:
 | Port     | Macros | Words x bits | Type | Write mask        | Holds |
 |----------|--------|--------------|------|-------------------|-------|
 | `ic_tag` | 1      | 64 x 224     | 1RW  | per way (28 bits) | I-cache tags, 8 ways side by side |
-| `ic_dat` | 8      | 256 x 128    | 1RW  | none              | I-cache data, `[way]`, address = {set, 16-byte beat} |
+| `ic_dat` | 2 x 8  | 128 x 128    | 1RW  | none              | I-cache data, `[bank][way]`, address = {set, 32-byte beat} |
 | `dc_tag` | 2 x 2  | 64 x 80      | 1RW  | per way (20 bits) | D-cache tags without their lowest 8 bits, `[copy]`, one copy for each load port; a macro has 4 ways |
 | `dc_dat` | 2 x 8  | 256 x 128    | 1RW  | per byte          | D-cache data, `[copy][way]`, address = {set, 16-byte beat} |
 | `stlb`   | 1      | 128 x 280    | 1RW  | per way (70 bits) | second-level TLB, 4 ways |
-| `btb`    | 2      | 512 x 59     | 1R1W | none              | branch targets, `[way]` |
-| `bht`    | 1      | 2048 x 8     | 1R1W | per 2-bit counter | branch direction counters |
-| `tage`   | 4      | 512 x 16     | 1R1W | none              | tagged branch direction tables, `[table]`; 6 with 4 issues |
+| `btb`    | 2 x 2  | 512 x 59     | 1R1W | none              | branch targets, `[bank][way]` |
+| `bht`    | 2      | 2048 x 8     | 1R1W | per 2-bit counter | branch direction counters, `[bank]` |
+| `tage`   | 2 x 6  | 512 x 16     | 1R1W | none              | tagged branch direction tables, `[bank][table]` |
 
-The table is for 4 issues, with 8 ways in the D-cache. With 4 ways each copy has one `dc_tag` and 4 `dc_dat`, with 16 ways 4 and 16. A core with one load port
-(`LV_NLP` = 1) has only one copy.
+The table is for 4 issues: a fetch reads two banks, and the D-cache has 8 ways. With 1 and 2 issues there is one bank: 8 `ic_dat` of 256 x 128, 2 `btb`, one `bht` and
+4 `tage`. The D-cache then has 4 ways: one `dc_tag` and 4 `dc_dat` in each copy (with 16 ways 4 and 16). A core with one load port (`LV_NLP` = 1) has only one copy.
 
 Rules a macro (or its wrapper) has to follow:
 

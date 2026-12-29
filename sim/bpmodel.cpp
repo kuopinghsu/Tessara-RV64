@@ -24,7 +24,7 @@ static map<string, int> P = {
   {"nt", 0}, {"ghr", 0},                            // tagged tables, 4 to 8 (LV_TG_N), and bits of history (LV_GHR_W);  0: as in lv_pkg.sv
   {"l0", 0}, {"l1", 0}, {"l2", 0}, {"l3", 0}, {"l4", 0}, {"l5", 0}, {"l6", 0}, {"l7", 0},     // bits of history of each table;  0: as tg_len in lv_pkg.sv
   {"rows", 9}, {"tag", 0}, {"base", 11}, {"btb", 9},     // 2^n rows of the tagged tables, the 2-bit counters and the BTB (of each bank);  bits of a tag
-  {"age", 1}, {"period", 256}, {"allocn", 0}, {"skip1", 0},   // LV_TG_AGE, length of a period, entries for each allocation, leave out the first table every n-th time
+  {"age", 4}, {"period", 256}, {"allocn", 0}, {"skip1", 0},   // LV_TG_AGE, length of a period, entries for each allocation, leave out the first table every n-th time
   {"late", 1},                                      // LV_BR_LATE
   {"wait", 9}, {"waiti", 24},                       // a branch trains after so many fetches and instructions
   {"rinit", 0},                                     // not 0: random contents at the start
@@ -56,7 +56,7 @@ int main(int argc, char** argv) {
   }
   const int W = P["w"], FSB = W == 4 ? 2 : 1, FSW = FSB - 1, NT = P["nt"] ? P["nt"] : W == 4 ? 6 : 4, GHR = P["ghr"] ? P["ghr"] : W == 4 ? 128 : 64;
   const int R = P["rows"], B = P["base"], BI = P["btb"], TW = P["tag"] ? P["tag"] : P["age"] ? 8 : 9, PERIOD = P["period"];
-  const bool AGE = P["age"], LATE = P["late"];
+  const int AGE = P["age"]; const bool LATE = P["late"];
   const int ALLOCN = P["allocn"] ? P["allocn"] : AGE ? 2 : 1, SKIP1 = P["skip1"] ? P["skip1"] : AGE ? 2 : 4, WAIT = P["wait"], WAITI = P["waiti"];
   if (NT < 1 || NT > MT || GHR > 256) { fprintf(stderr, "at most %d tables and 256 bits of history\n", MT); return 2; }
   static const int S4[] = {8, 18, 36}, L4[] = {8, 20, 48}, S5[] = {6, 12, 22, 38}, L5[] = {8, 16, 30, 60}, S6[] = {6, 10, 16, 26, 42}, L6[] = {8, 14, 26, 46, 80}, L8[] = {6, 10, 16, 26, 42, 66, 106};
@@ -100,7 +100,7 @@ int main(int argc, char** argv) {
     if (!n) { s_fail++; if (!AGE) { if (failc == 3) put(first); failc = (failc + 1) & 3; } }
     if (AGE) {
       int full = 0; while (first + full < NT && u.u[first + full]) full++;
-      tick = max(0, tick + full - (first + full < NT ? 2 : 0));
+      tick = max(0, tick + (first + full < NT ? full - 2 : full * AGE));
       if (tick >= PERIOD) { tick = 0; ep = ep % 3 + 1; s_periods++; }
     }
   };

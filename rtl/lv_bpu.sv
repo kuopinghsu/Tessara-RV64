@@ -37,11 +37,12 @@
 // just before is not lost: the tags are compared with the full history.
 //
 // Training of the direction tables (trn): a conditional branch trains them when all older ones are
-// resolved, so in program order and never on a wrong path (`LV_TRN_ORD = 0: when it is resolved
-// itself).  The entry with the longest history that matched is trained.  If its prediction was
-// wrong, the branch gets one or two entries in tables with a longer history, in places that are not
-// marked as useful.  The mark is the number of a period, 1 to 3: when these searches have met many
-// more useful entries than free ones, the next period starts, and the older marks count no longer.
+// resolved, so in program order and not behind a mispredicted one (`LV_TRN_ORD = 0: when it is
+// resolved itself).  The entry with the longest history that matched is trained.  If its prediction
+// was wrong, the branch gets one or two entries in tables with a longer history, in places that are
+// not marked as useful.  The mark is the number of a period, 1 to 3: when these searches have met
+// many more useful entries than free ones, or found no room several times, the next period starts,
+// and the older marks count no longer.
 // So entries that another program or an earlier phase has left behind go away without a walk
 // through the tables (`LV_TG_AGE = 0: the mark is one bit and stays).
 //
@@ -777,14 +778,15 @@ module lv_bpu
     end
     ua_inc = trn.valid & p_weak & (p_pred != a_pred) & (a_pred == trn.taken);
     ua_dec = trn.valid & p_weak & (p_pred != a_pred) & (a_pred != trn.taken);
-    for (int t = 0; t < TG_N; t++) full[t] = up[t] & ~(|(up & ~trn.tu & ~('1 << (t + 1))));
+    for (int t = 0; t < TG_N; t++) full[t] = up[t] & ~(|((up & ~trn.tu) << (TG_N - 1 - t)));
   end
-  // The period changes when the searches for room have met many more useful entries than free ones.
+  // The period changes when the searches for room have met many more useful entries than free ones.  A search that finds no room at
+  // all counts more (`LV_TG_AGE): the branch goes on to be predicted wrong until the marks are gone.
   logic al_q, al_room;
   logic [2:0] al_full;
   logic [7:0] tick;
   logic [9:0] tick_n;
-  assign tick_n = 10'(tick) + 10'(al_full) - {8'd0, al_room, 1'b0};
+  assign tick_n = 10'(tick) + (al_room ? 10'(al_full) - 10'd2 : 10'(al_full) * 10'(TG_WT));
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
       skipc <= '0;

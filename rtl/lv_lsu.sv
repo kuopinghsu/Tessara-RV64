@@ -693,12 +693,16 @@ module lv_lsu
   end
   always_comb
     for (int p = 0; p < NMP; p++) begin
+      logic mem;
       // Memory that must not be cached is accessed like a device: by the oldest instruction, in the order of the program.  There
-      // are no atomic operations on it, but the ones on the line of a cache, for which another page may have it.
-      m3_ca[p] = pa_cacheable(m3_pa[p], dram_end) & ~m3_un[p];
-      m3_io[p] = pa_io(m3_pa[p]) | (pa_cacheable(m3_pa[p], dram_end) & m3_un[p]);
+      // are no atomic operations on it, but the ones on the line of a cache, for which another page may have it, and cbo.zero.
+      mem = pa_cacheable(m3_pa[p], dram_end);
+      m3_ca[p] = mem & ~m3_un[p];
+      m3_io[p] = pa_io(m3_pa[p]) | (mem & m3_un[p]);
       m3_alive[p] = m3[p].v & ~dead(kill, m3[p]);
-      m3_pmx[p] = (m3[p].k == K_LD || m3[p].k == K_STA) & (m3_deny[p] | (~m3_ca[p] & (~m3_io[p] | m3[p].amo | (m3[p].lr & ~m3[p].cbo))));
+      m3_pmx[p] = (m3[p].k == K_LD || m3[p].k == K_STA) &
+          (m3_deny[p] | (~mem & (~pa_io(m3_pa[p]) | m3[p].amo | (m3[p].lr & ~m3[p].cbo))) |
+           (mem & m3_un[p] & (m3[p].amo | m3[p].lr) & ~m3[p].cbo));
     end
   always_comb
     for (int p = 0; p < NLP; p++) begin
@@ -1316,6 +1320,8 @@ module lv_lsu
   logic           amfull;
   logic           rsv_v;
   logic [PAW-1:3] rsv_a;
+  logic           rsv_out;  // the line of the reservation leaves the cache
+  logic           sc_f;  // the sc has failed
   logic a_go, a_enq, sc_ok;
   assign a_go  = h_v & ~h_cm & h.amo & ~h_z & h.pok & (h.lr | h.dok) & ~h.perf
                & rob_head_v & (h.rob == rob_head) & ~kill.all;
@@ -1377,20 +1383,26 @@ module lv_lsu
       case (ast)
         AM_IDLE: begin
           aold <= '0;  // in every idle cycle: a_go is late
+          sc_f <= ~sc_ok;
           if (a_go)
             ast <= h.cbo ? ((h.unc | cb_done) ? AM_FIN : AM_IDLE) : (h.aop != AMO_SC) ? AM_RD : sc_ok ? AM_WR : AM_SCR;
         end
-        AM_RD:   if (am_gnt) ast <= AM_PIPE;
+        AM_RD:
+        if (am_gnt) begin
+          ast <= AM_PIPE;
+          if (h.lr) begin  // from here on, because the line can leave the cache behind the read
+            rsv_v <= 1'b1;
+            rsv_a <= h_pa[PAW-1:3];
+          end
+        end
         AM_PIPE:
-        if (kill.all) ast <= AM_IDLE;  // after a bus error, by its trap
-        else if (m4[0].v && m4[0].k == K_AMO && !m4_xc[0]) begin
+        if (kill.all) begin  // after a bus error, by its trap
+          ast   <= AM_IDLE;
+          rsv_v <= 1'b0;
+        end else if (m4[0].v && m4[0].k == K_AMO && !m4_xc[0]) begin
           aold <= m4_dw >> {h_pa[2:0], 3'b0};
           if (m4_ok[0]) begin
-            if (h.lr) begin
-              ast   <= AM_FIN;
-              rsv_v <= 1'b1;
-              rsv_a <= h_pa[PAW-1:3];
-            end else ast <= AM_WR;
+            ast <= h.lr ? AM_FIN : AM_WR;
           end else begin
             ast <= AM_WAIT;
             amid <= mq_id;
@@ -1407,18 +1419,30 @@ module lv_lsu
         AM_SCW:  if (m4[0].v && m4[0].k == K_INJ && m4[0].sc) ast <= AM_FIN;  // result is written
         default: ast <= AM_IDLE;  // AM_FIN: mark as performed
       endcase
-      // Behind a cache-block operation the program can see what a device has written, and then an SC has to fail
-      if (cb_req) rsv_v <= 1'b0;
+      // Behind a cache-block operation the program can see what a device has written, and then an SC has to fail.  The same when
+      // the line has left the cache for another reason: it comes back with what is in the memory.
+      if (cb_req | rsv_out) rsv_v <= 1'b0;
     end
   end
 
   // Cache-block operations: the machine above waits in AM_IDLE for the cache, cbo.zero after its commit at the head of the
   // queue.  All older stores have to be in the cache before, and younger ones come behind it, so the write buffer stays empty.
   // Without effect outside of the memory.
+  // cbo.zero in a page that must not be cached (h.unc): the line becomes zero in the cache like any other (zph 0), is written
+  // back and dropped (1), and the next instruction has to wait until the memory has it (2).
+  logic [1:0] zph;
+  logic z_end;
   always_ff @(posedge clk or negedge rst_n)
-    if (!rst_n) cb_req <= 1'b0;
-    else
-      cb_req <= ((a_go & (ast == AM_IDLE) & h.cbo & ~h.unc) | (h_cm & h_z)) & wb_empty & ~cb_done;
+    if (!rst_n) begin
+      cb_req <= 1'b0;
+      zph <= '0;
+      z_end <= 1'b0;
+    end else begin
+      cb_req <= ((a_go & (ast == AM_IDLE) & h.cbo & ~h.unc) | (h_cm & h_z & ~zph[1])) & wb_empty & ~cb_done;
+      if (h_cm & h_z & h.unc & cb_done) zph <= zph + 2'd1;
+      if (z_end) zph <= '0;
+      z_end <= zph[1] & ~cb_busy & ~z_end;
+    end
 
   // ---- uncached accesses
   typedef enum logic [2:0] {
@@ -1477,7 +1501,7 @@ module lv_lsu
       inj_op.sc  = 1'b1;
       inj_op.rdv = h.rdv;
       inj_op.pd  = h.pd;
-      inj_op.inj = {63'd0, ~sc_ok};
+      inj_op.inj = {63'd0, sc_f};
     end else begin
       inj_op.rob = lq_rob[lh];
       inj_op.lq = lh;
@@ -1498,7 +1522,7 @@ module lv_lsu
   assign enq_mask = h.msk;
   assign enq_data = h.amo ? anew_q : h.dat;
   assign h_pop    = (h_st & ~h.unc & enq_rdy) | uc_stdone
-                  | (h_cm & h.amo & (~h_z | cb_done)) | (h_cm & h.fen & wb_empty & uc_idle & ~cb_busy);
+                  | (h_cm & h.amo & (~h_z | (cb_done & ~h.unc) | z_end)) | (h_cm & h.fen & wb_empty & uc_idle & ~cb_busy);
   assign wb_drain_n = drain_req | (h_cm & (h.fen | h.unc)) | (h_v & h.cbo) | enq_blk
                   | (lq_v[lh] & (lq_st[lh] == LS_HEAD) & (lq_rob[lh] == rob_head));
   // registered: the write buffer schedule depends on the array grant
@@ -1631,7 +1655,7 @@ module lv_lsu
         if (m3_tm[SP]) sq_tw[m3[SP].sq[SQ_W-1:0]] <= 1'b1;
         else if (!m3_xc[SP] && !m3_pmx[SP]) begin
           sq_pok[m3[SP].sq[SQ_W-1:0]] <= 1'b1;
-          sq_unc[m3[SP].sq[SQ_W-1:0]] <= m3_io[SP] & ~(m3_un[SP] & m3[SP].cbo);
+          sq_unc[m3[SP].sq[SQ_W-1:0]] <= m3_io[SP] & ~(m3_un[SP] & m3[SP].cbo & m3[SP].lr);
         end
       end
       if (cs_v) sq_rep[cs_ix] <= 1'b1;
@@ -1823,7 +1847,7 @@ module lv_lsu
 
   // also stores that are not cached, when the memory has answered.  Without any byte: the whole line is zero
   logic tr_z;
-  assign tr_z       = cb_done & is_cbz(h.aop);
+  assign tr_z       = cb_done & is_cbz(h.aop) & ~zph[0];
   assign tr_st_v    = (enq_v & enq_rdy) | (uc_stdone & pa_cacheable(h_pa, dram_end)) | tr_z;
   assign tr_st_pa   = {enq_pa, 3'b000};
   assign tr_st_mask = enq_mask & {8{~tr_z}};
@@ -1848,16 +1872,16 @@ module lv_lsu
       .arr_gnt,
       .arr_urgent,
       .arr_urg_n,
-      .m1_rd  (dc_m1_rd),
-      .m1_idx (dc_m1_idx),
-      .m3_v   (dc_m3_v),
-      .m2_pa  (dc_m2_pa),
-      .m3_pa  (dc_m3_pa),
-      .m3_hit (dc_m3_hit),
-      .m3_err (dc_m3_err),
-      .m3_data(dc_m3_data),
+      .m1_rd   (dc_m1_rd),
+      .m1_idx  (dc_m1_idx),
+      .m3_v    (dc_m3_v),
+      .m2_pa   (dc_m2_pa),
+      .m3_pa   (dc_m3_pa),
+      .m3_hit  (dc_m3_hit),
+      .m3_err  (dc_m3_err),
+      .m3_data (dc_m3_data),
       .mq_v,
-      .mq_pa  (mq_pa[PAW-1:4]),
+      .mq_pa   (mq_pa[PAW-1:4]),
       .mq_full,
       .mq_id,
       .ms_v,
@@ -1872,12 +1896,14 @@ module lv_lsu
       .clean_req,
       .clean_done,
       .cb_req,
-      .cb_line(h_pa[PAW-1:6]),
-      .cb_wr  (h.aop[0]),
-      .cb_inv (h.aop[1]),
-      .cb_zero(is_cbz(h.aop)),
+      .cb_line (h_pa[PAW-1:6]),
+      .cb_wr   (h.aop[0] | zph[0]),
+      .cb_inv  (h.aop[1]),
+      .cb_zero (is_cbz(h.aop) & ~zph[0]),
       .cb_done,
       .cb_busy,
+      .rsv_line(rsv_a[PAW-1:6]),
+      .rsv_out,
       .ar_valid,
       .ar_ready,
       .ar_addr,
@@ -1897,12 +1923,12 @@ module lv_lsu
       .w_last,
       .b_valid,
       .b_id,
-      .ev_miss(ev_dcmiss),
+      .ev_miss (ev_dcmiss),
       .ev_dc,
-      .tag_req(dc_tag_req),
-      .tag_rd (dc_tag_rd),
-      .dat_req(dc_dat_req),
-      .dat_rd (dc_dat_rd)
+      .tag_req (dc_tag_req),
+      .tag_rd  (dc_tag_rd),
+      .dat_req (dc_dat_req),
+      .dat_rd  (dc_dat_rd)
   );
 `ifndef SYNTHESIS
   // Pointer masking.  An address passes the check in M2 if it exists after the masking: va_bad and va_fit agree

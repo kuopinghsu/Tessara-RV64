@@ -91,6 +91,8 @@ module lv_dcache
     input  logic                             cb_zero,
     output logic                             cb_done,
     output logic                             cb_busy,     // such a line is on its way to memory
+    input  logic        [  PAW-1:6]          rsv_line,    // line of a reservation (lr)
+    output logic                             rsv_out,     // another line takes its place
     // AXI
     output logic                             ar_valid,
     input  logic                             ar_ready,
@@ -873,6 +875,13 @@ module lv_dcache
     xt = '0;
     for (int w = 0; w < W; w++) xt |= {PTG_W{x[w]}} & rt[w];
     xkey = {xt, (fst == FE_CSCAN) ? fset : pset};
+  end
+  // In the cycle of evict_q the registers still hold the set as it was
+  always_comb begin
+    logic [PTG_W:0] t;
+    t = '0;
+    for (int w = 0; w < W; w++) t |= {(PTG_W + 1) {fway == WW'(w)}} & {rv[w], rt[w]};
+    rsv_out = evict_q & (t == {1'b1, rsv_line[12+:PTG_W]}) & (fset == rsv_line[11:6]);
   end
   always_comb begin
     // FENCE.I looks at one set in each cycle: the registers have the set fset while the next one, pset, is read.  A set with a

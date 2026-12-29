@@ -90,7 +90,7 @@ per cycle, has 1.6 % more logic, and reaches the same clock in the synthesis.
   faster than 2, and Linux boots 13 % faster, both at the same clock. `memcpy`, `mm` and `towers` gain 2 % at most.
 * **Power.** The clock tree and the registers together need 61 to 73 % of the power, the memories only 10 to 11 %. A wider core has more registers, larger queues
   and longer wires. From 2 to 4 issues its power therefore grows faster than its speed: 57 % more power for 41 % more CoreMark at the same clock.
-* **Area.** Memories take about half of each die (45 to 53 %). The caches have the same size at every width, so 1 issue saves less area than you might expect. With 2 issues
+* **Area.** Memories take about half of each die (45 to 53 %). The caches of these layouts have the same size at every width (the default with 4 issues now is a D-cache of 32 instead of 16 KiB), so 1 issue saves less area than you might expect. With 2 issues
   the D-cache has a second copy for the second load per cycle. With 4 issues the I-cache data and the BTB need twice as many macros and the direction predictor nearly three times as many. Only half of
   the words in those I-cache data macros are used, so a macro of the right size would make that die smaller.
 * **Efficiency.** 2 issues lead in both respects. 1 issue draws less power but takes longer, so it needs 28 % more energy for the same work. 4 issues need 12 % more.

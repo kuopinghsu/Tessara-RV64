@@ -163,7 +163,7 @@ Front end and predictions:
 | 38 | `ITLB_WAIT` | cycles in which the fetch waits for a translation |
 | 39 | `PRED_FIX` | fetches whose successor is predicted one cycle late |
 | 40 | `DEC_REDIR` | corrections of the prediction by the decode stage |
-| 41 | `BTB_MISS` | mispredicted because the branch target buffer had no entry |
+| 41 | `BTB_MISS` | mispredicted because the branch target buffer had no entry. With `LV_BR_LATE` a conditional branch only counts here if the direction tables called it not taken, too |
 | 42 | `MISP_DIR` | mispredicted conditional branches |
 | 43 | `MISP_RET` | mispredicted returns |
 | 44 | `MISP_IND` | other mispredicted indirect jumps |
@@ -198,7 +198,7 @@ Loads, stores, translation and D-cache:
 | | Name | Counts |
 |--:|---|---|
 | 64 | `LD_RETRY` | loads that start again from the load queue |
-| 65 | `LD_WAIT_ST` | attempts of loads that have to wait for the data of an older store |
+| 65 | `LD_WAIT_ST` | attempts of loads that have to wait for the data of an older store, or for a `fence`, `lr` or atomic instruction before them |
 | 66 | `LD_WAIT_STA` | attempts of loads that have to wait for the addresses of older stores |
 | 67 | `MISS_WAIT` | attempts of misses that find all miss registers in use |
 | 68 | `DTLB_ST` | stores that retire and had no translation in the first-level TLB |

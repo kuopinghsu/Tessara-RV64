@@ -1,8 +1,8 @@
 # Svpbmt: a page can say that its memory must not be cached (NC) or is a device (IO).  Checks which entries fault, with menvcfg.PBMTE
 # on and off; that stores of every size reach the memory without a cache operation, and that loads see what a DMA device has
 # written there; that the cache operations still find the line of the cache through such a page; large pages of this kind; that
-# a page keeps its type when its entry has to be read again.
-# With OWN (without --cosim: Spike does not look at the type) that atomic operations and cbo.zero have an access fault.
+# a page keeps its type when its entry has to be read again; that cbo.zero clears the memory and leaves nothing in the cache.
+# With OWN (without --cosim: Spike does not look at the type) that atomic operations have an access fault.
   .option norelax
   .option norvc
   .option arch, +zicbom, +zicboz
@@ -309,14 +309,72 @@ again:
   .endr
   addi  gp, gp, 2
 
+  # 9: cbo.zero in both kinds of page: the next load, the next store and a device find the zeros in the memory at once, and
+  # nothing stays in the cache: a load of the cached address sees what the device writes.  First with nothing in the cache,
+  # then with a changed line there; the lines beside it stay
+  .macro clear n, dirty
+  li    a4, VA + (\n << 12) + 0x540
+  li    a6, PA + (\n << 12) + 0x540
+  li    a7, PA + 0x3000
+  li    t0, 0x123
+  .irp  o, -8, 0, 24, 56, 64
+  smode
+  sd    t0, \o(a4)
+  machine
+  .endr
+  .if   \dirty
+  sd    t0, 16(a6)
+  .endif
+  smode
+  cbo.zero 0(a4)
+  ld    t1, 0(a4)
+  ld    t2, 56(a4)
+  or    t1, t1, t2
+  ld    t2, 16(a4)
+  or    t1, t1, t2
+  sd    a4, 24(a4)
+  addi  a5, a4, 37                     # any address of the line
+  .rept 3
+  cbo.zero 0(a5)
+  .endr
+  sd    a4, 8(a4)
+  ld    t2, 24(a4)
+  or    t1, t1, t2
+  ld    t3, 8(a4)
+  ld    t4, -8(a4)
+  ld    s5, 64(a4)
+  machine
+  bnez  t1, fail
+  bne   t3, a4, fail
+  li    t0, 0x123
+  bne   t4, t0, fail
+  bne   s5, t0, fail
+  sd    x0, 8(a7)                      # behind the cache: the memory has what the loads have seen
+  cbo.flush (a7)
+  copy  PA + (\n << 12) + 0x540, PA + 0x3000
+  ld    t1, 8(a7)
+  bne   t1, a4, fail
+  ld    t1, 56(a7)
+  bnez  t1, fail
+  sd    a7, 0(a7)
+  cbo.flush (a7)
+  copy  PA + 0x3000, PA + (\n << 12) + 0x540
+  ld    t1, 0(a6)
+  bne   t1, a7, fail
+  cbo.flush (a6)
+  addi  gp, gp, 2
+  .endm
+  clear 0, 0
+  clear 1, 0
+  clear 0, 1
+  clear 1, 1
+
 #ifdef OWN
   li    a4, VA + 0x500
   li    t2, 5
   try   7, VA + 0x500, amoadd.d x5, t2, (a4)
   try   5, VA + 0x500, lr.w x5, (a4)
   try   7, VA + 0x500, sc.d x5, t2, (a4)
-  li    a4, VA + 0x523
-  try   7, VA + 0x523, cbo.zero 0(a4)
   li    a4, VA + 0x1500
   try   7, VA + 0x1500, amoswap.w x5, t2, (a4)
   # an invalidate through such a page drops the line of the cache

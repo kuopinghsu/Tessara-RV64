@@ -118,8 +118,8 @@ _start:
   bnez  t2, fail
   next
   # 6: a device writes the bytes, and the program has seen it: sc fails.  The cache does not know of the device, so cbo.inval comes before
-  # the load.  One lr of all 8 bytes, one of the 4 bytes at the end
-  .macro dma  l, s, d
+  # the load, or cbo.flush, as the line is not dirty.  One lr of all 8 bytes, one of the 4 bytes at the end
+  .macro dma  l, s, d, op
   li    t1, 0x1111111122222222
   sd    t1, 0(a0)
   li    t1, 0x3333333344444444
@@ -135,14 +135,61 @@ _start:
   \l    t0, (a2)
   sd    t1, 16(s0)                     # copies the line at a1 to a0
   fence
-  cbo.inval (a0)
+  \op   (a0)
   same  0(a0), 0x3333333344444444
   \s    t2, x0, (a2)
   beqz  t2, fail
   same  0(a0), 0x3333333344444444
   .endm
-  dma   lr.d, sc.d, 0
-  dma   lr.w, sc.w, 4
+  dma   lr.d, sc.d, 0, cbo.inval
+  dma   lr.w, sc.w, 4, cbo.inval
+  dma   lr.d, sc.d, 0, cbo.flush
+  dma   lr.w, sc.w, 4, cbo.flush
+  next
+  # ... the same without a cache-block operation: the line has to leave the cache, because 40 others of its set come in.  A single
+  # one of them does not take the reservation away
+  .macro gone l, s, d
+  li    t1, 0x1111111122222222
+  sd    t1, 0(a0)
+  li    t1, 0x3333333344444444
+  sd    t1, 0(a1)
+  cbo.clean (a0)
+  cbo.clean (a1)
+  li    s0, DMA
+  li    t1, 64
+  addi  a2, a0, \d
+  sd    a1, 0(s0)
+  sd    a0, 8(s0)
+  slli  t3, a0, 52
+  srli  t3, t3, 52
+  li    t4, 0x80400000
+  add   t3, t3, t4                     # the same set
+  li    t4, 4096
+  fence
+  \l    t0, (a2)
+  lb    x0, 0(t3)
+  fence
+  \s    t2, t0, (a2)
+  bnez  t2, fail
+  cbo.clean (a0)
+  li    t5, 40
+  fence
+  \l    t0, (a2)
+  sd    t1, 16(s0)                     # copies the line at a1 to a0
+  fence
+1:
+  add   t3, t3, t4
+  lb    x0, 0(t3)
+  addi  t5, t5, -1
+  bnez  t5, 1b
+  fence
+  same  0(a0), 0x3333333344444444
+  \s    t2, x0, (a2)
+  beqz  t2, fail
+  same  0(a0), 0x3333333344444444
+  .endm
+  gone  lr.d, sc.d, 0
+  gone  lr.w, sc.w, 4
   next
   # 7: loops with an interrupt every 100 to 300 cycles; the handler does something else to the line each time
   sd    x0, 0(a0)

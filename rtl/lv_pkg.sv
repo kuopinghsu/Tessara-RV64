@@ -188,8 +188,8 @@ package lv_pkg;
   localparam int unsigned IBM_N = 8;                              // fetches tracked in IB
   localparam int unsigned IBM_W = $clog2(IBM_N);
   // BTB entries of all ways and banks together, power of two, 64 .. 16384.
-  // 0: no BTB and none of its memories.  Then no taken branch is predicted at the fetch, whatever the direction tables say:
-  // decode finds direct jumps, the execution everything else.
+  // 0: no BTB and none of its memories.  Then nothing is predicted as taken at the fetch.  Decode finds direct jumps, returns, and
+  // branches that the direction tables call taken (LV_BR_LATE), the execution everything else.
 `ifndef LV_BTB_N
   `define LV_BTB_N by_w(1024, 1024, 2048)
 `endif
@@ -210,21 +210,29 @@ package lv_pkg;
 `endif
   localparam int unsigned TG_N  = `LV_TG_N;
   localparam int unsigned TG_IW = 9;         // 512 entries each
-  // 1: entries of the tagged tables that have been useful lose this mark after a time, all together, and a wrong prediction gets
-  // two entries if there is room.  0: the mark stays, and every fourth prediction that finds no room takes an entry by force.
+  // Not 0: entries of the tagged tables that have been useful lose this mark after a time, all together, and a wrong prediction
+  // gets two entries if there is room.  The number, 1 to 8, is the weight of a wrong prediction that finds no room: with more of it
+  // the tables forget sooner.  0: the mark stays, and every fourth prediction that finds no room takes an entry by force.
 `ifndef LV_TG_AGE
-  `define LV_TG_AGE 1
+  `define LV_TG_AGE 4
 `endif
-  localparam bit          TG_AGE = (`LV_TG_AGE) != 0;
+  localparam int unsigned TG_WT  = `LV_TG_AGE;
+  localparam bit          TG_AGE = TG_WT != 0;
   localparam int unsigned TG_UW  = TG_AGE ? 2 : 1;
-  localparam int unsigned TG_TW  = 10 - TG_UW;         // partial tag: an entry has 16 bits
+  localparam int unsigned TG_TW  = 10 - TG_UW;      // partial tag: an entry has 16 bits
   // 1: a branch that the BTB does not know is followed from the decode stage on if the direction tables call it taken.
 `ifndef LV_BR_LATE
   `define LV_BR_LATE 1
 `endif
   localparam bit BR_LATE = (`LV_BR_LATE) != 0;
-  // 1: branches train the direction tables in program order, when all older ones are resolved, and none on a wrong path does.
-  // 0: each when it is resolved.
+  // 1: a trap, a return from it and everything else that empties the pipeline begin with an empty history.  0: the history of the
+  // branches stays that were fetched behind the instruction and never executed: another one each time.
+`ifndef LV_GHR_CLR
+  `define LV_GHR_CLR 1
+`endif
+  localparam bit GHR_CLR = (`LV_GHR_CLR) != 0;
+  // 1: branches train the direction tables in program order, when all older branches are resolved.  Then none does behind a
+  // mispredicted one, but one behind an instruction that traps can.  0: each when it is resolved.
 `ifndef LV_TRN_ORD
   `define LV_TRN_ORD 1
 `endif
@@ -1001,17 +1009,17 @@ package lv_pkg;
   //
   //   port       macros  words x bits            type  write mask
   //   ic_tag       1       64 x  8*TAG_W (224)   1RW   per way
-  //   ic_dat       8      256 x 128              1RW   none     [way]
+  //   ic_dat      2x8     128 x 128              1RW   none     [bank][way]
   //   dc_tag      2x2      64 x  4*DTG_W (80)    1RW   per way  [copy], one for each load port
   //   dc_dat      2x8     256 x 128              1RW   per byte [copy][way]
   //   stlb         1      128 x  4*STLB_EW (280) 1RW   per way
-  //   btb          2      BTB_SETS (512) x BTB_EW (59)  1R1W  none  [way]
-  //   bht          1     2048 x   8              1R1W  per 2-bit counter
-  //   tage         4      512 x  16              1R1W  none     [table]
+  //   btb         2x2     BTB_SETS (512) x BTB_EW (59)  1R1W  none  [bank][way]
+  //   bht          2     2048 x   8              1R1W  per 2-bit counter  [bank]
+  //   tage        2x6     512 x  16              1R1W  none     [bank][table]
   //
-  // This is for a fetch of 16 bytes.  With 32 (`LV_ISSUE = 4) ic_dat has two banks of 128 words, and
-  // btb, bht and tage have two banks of the size above.  With one load port there is one copy of dc_*.
-  // With 4 ways in the D-cache a copy has one dc_tag and 4 dc_dat, with 16 ways 4 and 16.
+  // This is for `LV_ISSUE = 4, which fetches 32 bytes from two banks.  With a fetch of 16 bytes ic_dat has one bank of 256 words,
+  // btb and bht have one bank of the size above, and tage has one bank with 4 tables.  With one load port there is one copy of dc_*.
+  // With 4 ways in the D-cache (1 and 2 issues) a copy has one dc_tag and 4 dc_dat, with 16 ways 4 and 16.
   // --------------------------------------------------------------------------
   typedef struct packed {
     logic              v;       // cleared by the core itself after reset

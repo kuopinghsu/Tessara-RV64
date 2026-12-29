@@ -25,7 +25,7 @@
 //   * free lists are circular FIFOs, so recovering from a misprediction only needs the read pointer
 //     of the checkpoint
 //   * one checkpoint per conditional branch / JALR, up to NSN per cycle, released in order; one that
-//     is released can train the branch prediction (ck_rel)
+//     is released can train the branch prediction (ck_rel), and the second one of a cycle does not
 //   * a second pair of map tables follows the committed instructions; a flush of the whole pipeline
 //     goes back to it
 //
@@ -84,7 +84,7 @@ module lv_rename
   logic [31:0][PRW-1:0] sfmap[0:NSNAP-1];
   logic [FLIW:0] sihd[0:NSNAP-1];
   logic [FLFW:0] sfhd[0:NSNAP-1];
-  logic [NSNAP-1:0] sdone;
+  logic [NSNAP-1:0] sdone, smis;  // its branch is resolved, was mispredicted
   logic [SNW:0] sh, st, sn;
 
   logic ifree, ffree;
@@ -270,13 +270,18 @@ module lv_rename
   end
 
   // Checkpoints given free, oldest first.  Only one in a cycle if its branch trains the direction tables then: their
-  // records have the numbers of the checkpoints, so none is overwritten before.
+  // records have the numbers of the checkpoints, so none is overwritten before.  When most of them are in use, a second one
+  // goes with it and its branch trains nothing, or a loop with two branches in a group would have to wait for checkpoints.  Not
+  // the one of a mispredicted branch, which has something to say to the tables.
+  logic sfew;
+  always_ff @(posedge clk) sfew <= sn >= (SNW + 1)'(NSNAP - NSNAP / 4);
   logic [NSN-1:0] rel;
   always_comb begin
     logic all;
     all = 1'b1;
     for (int n = 0; n < NSN; n++) begin
-      rel[n] = all & (sn > (SNW + 1)'(n)) & sdone[SNW'(sh[SNW-1:0]+SNW'(n))] & (n == 0 || !TRN_ORD);
+      rel[n] = all & (sn > (SNW + 1)'(n)) & sdone[SNW'(sh[SNW-1:0]+SNW'(n))] &
+          (n == 0 || !TRN_ORD || (sfew & ~smis[SNW'(sh[SNW-1:0]+SNW'(n))]));
       all = rel[n];
     end
   end
@@ -302,6 +307,7 @@ module lv_rename
       sh <= '0;
       st <= '0;
       sdone <= '0;
+      smis <= '0;
     end else begin
       // speculative state
       if (flush) begin
@@ -316,16 +322,21 @@ module lv_rename
         if (rec_v) begin
           imap <= simap[rec_snap];
           fmap <= sfmap[rec_snap];
-          ihd  <= sihd[rec_snap];
-          fhd  <= sfhd[rec_snap];
-          st   <= sh + {1'b0, SNW'(rec_snap - sh[SNW-1:0])} + 1'b1;
+          ihd <= sihd[rec_snap];
+          fhd <= sfhd[rec_snap];
+          st <= sh + {1'b0, SNW'(rec_snap - sh[SNW-1:0])} + 1'b1;
+          smis[rec_snap] <= 1'b1;
         end else begin
           imap <= imap_n;
           fmap <= fmap_n;
           ihd  <= ihd_n;
           fhd  <= fhd_n;
           st   <= st + (SNW + 1)'(nsn);
-          for (int n = 0; n < NSN; n++) if (nsn > CW'(n)) sdone[SNW'(st[SNW-1:0]+SNW'(n))] <= 1'b0;
+          for (int n = 0; n < NSN; n++)
+          if (nsn > CW'(n)) begin
+            sdone[SNW'(st[SNW-1:0]+SNW'(n))] <= 1'b0;
+            smis[SNW'(st[SNW-1:0]+SNW'(n))]  <= 1'b0;
+          end
         end
         for (int b = 0; b < NBR; b++) if (res_v[b]) sdone[res_snap[b]] <= 1'b1;
         for (int n = 0; n < NSN; n++) if (rel[n]) sdone[SNW'(sh[SNW-1:0]+SNW'(n))] <= 1'b0;

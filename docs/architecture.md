@@ -105,13 +105,13 @@ Names that end in `.S` are programs in `sw/tests` (`make directed`). "ISA" stand
 | Ziccrse | `lr` and `sc` work in all of the cached memory, and a loop of them ends, whatever the interrupts in between do | `lv_lsu` | `lrsc.S` |
 | Ziccamoa | all of Zaamo works in the cached memory. Memory that is not cached and devices give an access fault | `lv_lsu` | ISA, ACT, `svpbmt.S` |
 | Zicclsm | **needs firmware:** a misaligned load or store traps, and M mode has to emulate it, as OpenSBI does, but not for `flh` and `fsh`: see [Limits](#limits) | `lv_lsu` | the trap: ISA, ACT; with OpenSBI: `make linux-test` |
-| Za64rs | a reservation covers 8 aligned bytes. An `sc` ends it, and so does a cache-block operation | `lv_lsu` | `lrsc.S` |
+| Za64rs | a reservation covers 8 aligned bytes. An `sc` ends it, and so does a cache-block operation. It also ends when its line leaves the cache | `lv_lsu` | `lrsc.S` |
 | Zic64b | blocks of 64 bytes, the lines of both caches | `lv_pkg` | `cbo.S`, `cboz.S` |
 | Zicbom | complete | `lv_lsu`, `lv_dcache` | ACT, `cbo.S`, `cbo_err.S`, `cbo_evict.S`, random with a DMA device |
 | Zicboz | complete | `lv_lsu`, `lv_dcache` | ACT, `cboz.S`, random |
 | Zicbop | the prefetches have no effect. They never trap, whatever the address is | `lv_decode` | ACT, `hints.S` |
 | Zihintntl | the hints have no effect | `lv_decode` | ACT, `hints.S` |
-| Zihintpause | `pause` works like a `fence`: a loop that waits for a change in memory takes 13 to 15 cycles for each pass with it, and 2 to 5 without | `lv_decode` | ACT, `hints.S` |
+| Zihintpause | `pause` works like a `fence`: a loop that waits for a change in memory takes 12 to 13 cycles for each pass with it, and 1 to 2 without | `lv_decode` | ACT, `hints.S` |
 | Zawrs | `wrs.nto` and `wrs.sto` end at once, as if the wait had been cut short | `lv_decode` | `svinval.S`, random |
 | Zkt | the instructions of its list take the same time for all values | `lv_exu` | `zkt.S` measures it |
 | Zicond | complete | `lv_exu` | ACT, random |
@@ -138,7 +138,7 @@ Names that end in `.S` are programs in `sw/tests` (`make directed`). "ISA" stand
 | Sscofpmf | overflow interrupts, filters by mode and `scountovf`. Beyond the profile: Smcntrpmf | `lv_csr` | `hpm.S`, Linux |
 | Ssu64xl | `sstatus.UXL` is always 2 | `lv_csr` | `smode.S` |
 
-**What firmware has to do.** OpenSBI does all of this when the device tree lists the extensions, except for two instructions in the first point:
+**What firmware has to do.** OpenSBI does all of this, except for two instructions in the first point. It learns from the device tree and from its own checks which extensions there are.
 
 * emulate misaligned loads and stores (Zicclsm). Each of them costs a trap into M mode, so programs should avoid them. OpenSBI cannot do it for `flh` and `fsh`,
   and that is dangerous: see [Limits](#limits)
@@ -151,7 +151,7 @@ Names that end in `.S` are programs in `sw/tests` (`make directed`). "ISA" stand
 | Option | RVA23 | In this core | Files | Checked by |
 |---|---|---|---|---|
 | Zfhmin | yes | loads, stores, moves and conversions of half-precision numbers, see "Half precision" below | `lv_decode`, `lv_fp_misc`, `lv_lsu` | ACT, `zfhmin.S`, random, decode, `make fpu` |
-| Ssnpm, Sspm, Supm | Ssnpm, Supm | pointer masking with 0, 7 or 16 bits, see "Pointer masking" below. Beyond the profile: Smnpm, Smmpm | `lv_lsu`, `lv_csr` | `ptrmask.S`, random, `make csr`, Linux |
+| Ssnpm, Sspm, Supm | Ssnpm, Supm | pointer masking with 0, 7 or 16 bits, see "Pointer masking" below. Beyond the profile: Smnpm, Smmpm | `lv_lsu`, `lv_csr` | `ptrmask.S`, random, `make csr` |
 | Ssstrict | no | every encoding and every CSR address without a function raises an illegal instruction exception, in every mode. The core has no instructions and no registers of its own | `lv_decode`, `lv_rvc`, `lv_csr` | decode, `make csr` |
 
 **Options that the core does not have.** The costs are estimates from reading the RTL, nothing of it has been built or measured. The second column says whether
@@ -159,7 +159,7 @@ the profile RVA23 demands the option.
 
 | Option | RVA23 | Cost in the RTL | Worth adding? |
 |---|---|---|---|
-| Svvptc | no | small: a page fault that was found on a wrong path has to be forgotten when the path ends, in `lv_lsu` and `lv_frontend` | yes: Linux 6.12 then leaves out the fence behind each page that it adds, and here every fence empties all TLBs. See below |
+| Svvptc | no | small: a page fault that was found on a wrong path has to be forgotten when the path ends, in `lv_lsu` and `lv_frontend` | yes: Linux 6.12 then leaves out the fence behind each page that it maps for a program, and here every fence empties all TLBs. See below |
 | Zbc | no | small: one more unit beside the multiplier | yes: CRC-32 in Linux, checksums and GCM in libraries |
 | Zkn, Zks | no | small to medium: AES, SHA-2, SM3, SM4 and permutations | yes for encryption, as long as there are no vectors |
 | Zkr | no | small, but it needs a physical source of noise | only in a chip that has one |
@@ -250,14 +250,23 @@ history predicts; without a match the plain counter does. A new entry is ignored
   newest branch is therefore missing from the row, but the tag comparison in F2 includes it. The record of a branch has
   the full history and seven bits that lead back to the one before (`hback_t`), from which the training makes the row again.
 * A branch trains the direction tables when its rename checkpoint is given free (`LV_TRN_ORD`). It and all older branches are
-  resolved then: the tables learn in program order, and never from a wrong path. The values read at the
-  prediction are kept beside the checkpoint, not in the reorder buffer. Table writes wait in two-entry buffers for a free
-  cycle; each buffer writes at most every second cycle.
+  resolved then: the tables learn in program order, and not from the instructions behind a mispredicted branch. Two cases are left out, because
+  the reorder buffer has not been asked: branches that were executed behind an instruction that traps are learned, too, and those that still
+  wait for their turn when a trap empties the pipeline are lost. The values read at the prediction are kept beside the checkpoint, not in
+  the reorder buffer. Table writes wait in two-entry buffers for a free cycle; each buffer writes at most every second cycle.
+* One branch trains in a cycle, so one checkpoint is given free in a cycle. With 4 issues that is not enough for a loop with two branches in
+  four instructions, which takes two checkpoints in every cycle. When only a quarter of the checkpoints is left, a second one is given
+  free if its branch was predicted right, and this branch trains nothing.
 * A wrong prediction gives the branch an entry in the first table with a longer history that has room, and a second one at least
   two tables further on. So a branch that needs a long history gets there soon.
 * An entry that was right where the next shorter history was wrong is useful, and nobody takes its place. This mark has the number of
-  a period, 1 to 3 (`LV_TG_AGE`). When the searches for room have met 256 more useful entries than free ones, the next period starts, and the
-  marks of older periods count no longer. Marks without an end would fill the tables with what earlier parts of a program have left behind.
+  a period, 1 to 3. A counter goes up by one for each useful entry that a search for room meets before a free one, and down
+  by two for each search that finds one. A search that finds no room counts four times (`LV_TG_AGE`), because its branch goes on to be
+  predicted wrong. At 256 the next period starts, and the marks of older periods count no longer. Marks without an end
+  would fill the tables with what earlier parts of a program have left behind.
+* After a trap, a return from it, a write to a CSR and everything else that empties the pipeline the history starts empty (`LV_GHR_CLR`). It
+  could go on with the branches that were fetched behind this instruction and never executed. But these are other ones each time, so the
+  tables would not find again what they have learned.
 * The BTB has two entries for a block of 16 bytes, but the direction tables know every branch. The rename stage follows a conditional branch
   that they call taken and that the BTB does not have, as it does with a direct jump (`LV_BR_LATE`). That costs about half as much as a
   mispredicted branch, and the BTB gets the branch at the same time.
@@ -274,13 +283,15 @@ It reads branch traces recorded with the simulator option `--btrace`:
 
 ```bash
 c++ -O3 -std=c++17 sim/bpmodel.cpp -o build/bpmodel
-build/obj/Vtb_top --mem 16 --btrace build/cm.bt build/coremark/coremark_o3_10.elf
-build/bpmodel build/cm.bt tage=1 nthist=0 slot3=1 skipweak=1 ufail=4 rinit=1 l0=8 l1=18 l2=36 l3=64
+build/obj/Vtb_top --mem 16 --btrace build/cm.bt build/coremark/coremark_o2_10.elf
+build/bpmodel build/cm.bt                            # the predictor of the RTL with 4 issues; w=1 or w=2: with 1 or 2
+build/bpmodel build/cm.bt nt=4 ghr=64 age=0 late=0   # 4 tables, 64 bits of history, LV_TG_AGE=0, LV_BR_LATE=0
+build/bpmodel build/cm.bt rinit=1                    # tables with random contents at the start
 ```
 
-These settings describe the predictor in the RTL. The model leaves out wrong-path fetches and the
-exact timing of updates, and counts fewer mispredictions than the RTL (CoreMark: 2.7 instead of 3.3
-per 1000 instructions). Use it to compare designs, not for absolute numbers.
+The model has the tables, the BTB and the hashes of the RTL and goes from fetch to fetch. It leaves out fetches on a wrong path and
+counts fewer mispredictions than the RTL (CoreMark `-O2`: 1.5 instead of 1.8 per 1000 instructions). Use it to compare designs, not for
+absolute numbers.
 
 **Memory ordering.** Loads run ahead of older stores. A store that finds a younger load
 which has already read stale data marks it for replay, and a small predictor makes that
@@ -337,6 +348,7 @@ How they work:
   Devices allow the operations, which have no effect there.
 * The I-cache is not affected. Code that came by DMA needs `cbo.inval` and then `fence.i`.
 * An operation ends the reservation of an earlier `lr`. Behind it a program can see what a device has written, and then the `sc` has to fail.
+  For the same reason the reservation ends when its line leaves the cache for another one.
 * The prefetch instructions are hints and do nothing.
 
 `cbo.zero` fills a line with zeros and does not read it from memory:
@@ -346,14 +358,14 @@ How they work:
 * After its commit the cache drops the old line, and in the same cycle a line of zeros appears in a miss register, as if the memory had just
   answered. The fill engine installs it later. So nobody finds the old data in between.
 * The tags are probed between two beats of the line before. A loop therefore needs 11 cycles for each line.
-* `CBZE` in `menvcfg` and `senvcfg` allows it below M mode. On a device or a page that is not cached it raises an access fault.
+* `CBZE` in `menvcfg` and `senvcfg` allows it below M mode. On a device it raises an access fault.
 
-Cycles to clear a page of 4 KiB, by the memory latency in cycles, with 4 issues:
+Cycles to clear a page of 4 KiB, by the memory latency in cycles, with 4 issues. The lines that have to leave the cache are dirty, and a `fence` ends the measurement:
 
 | | 10 | 30 | 60 | page already in the cache |
 |---|--:|--:|--:|--:|
-| `cbo.zero` | 704 | 704 | 704 | 650 |
-| loop of `sd` | 1243 | 1638 | 2289 | 530 |
+| `cbo.zero` | 712 | 712 | 712 | 651 |
+| loop of `sd` | 995 | 1110 | 1197 | 530 |
 
 **Address translation.** Page tables are walked by hardware through the data cache.
 A and D bits are not set by hardware (Svade): a clear bit raises a page fault. A first-level
@@ -367,7 +379,8 @@ by a walk.
 
 * Both types work in the same way: loads and stores go around the cache like accesses to a device, one after the other and in the order of the
   program. This is stricter than NC asks for, and slower.
-* `lr`, `sc`, atomics and `cbo.zero` raise an access fault on such a page.
+* `lr`, `sc` and atomics raise an access fault on such a page. `cbo.zero` works if the page lies in the main memory: the line of zeros appears in the cache, and
+  is written back and removed at once.
 * `cbo.clean`, `cbo.flush` and `cbo.inval` work on the line in the cache, because another page may have brought it there. Before memory gets
   one of these types, software has to flush it from the cache.
 * Instructions are always fetched through the I-cache, whatever the type of their page is.

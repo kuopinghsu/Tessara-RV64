@@ -3,6 +3,8 @@
 #   1  three taken branches in one block of 16 bytes: the BTB has two ways, so one of them is always missing in it
 #   2  the end of a loop that only the branches before the loop tell: the history has to reach over all rounds of it
 #   3  a series of branches that comes again and again, after other code has filled the tables with entries that were useful for it
+#   4  two branches in each group of four instructions: with 4 issues a round of the loop takes one cycle, so the checkpoints have
+#      to be given free as fast as they are taken, although the tables learn from one branch in a cycle
   .option norelax
   .globl _start
   .equ  N3, 768                        # branches in the series of part 3
@@ -109,6 +111,21 @@ _start:
   call  walk2
   below 500
 
+  # 4: without rounds of the first part, in which the tables still learn
+  li    s1, 4
+  li    t0, 4
+  bne   s2, t0, 1f
+  li    a0, 1
+  li    a1, 500
+  call  two
+  csrr  s4, mcycle
+  li    a1, 4000
+  call  two
+  csrr  s3, mcycle
+  sub   s3, s3, s4
+  li    t0, 5000
+  bgeu  s3, t0, fail
+1:
   li    a0, 1
   j     out
 trap:
@@ -152,6 +169,14 @@ loops:
   bnez  t0, 1b
   addi  a1, a1, -1
   bnez  a1, loops
+  ret
+
+  .balign 64
+two:
+  addi  a2, a2, 1
+  beqz  a0, two
+  addi  a1, a1, -1
+  bnez  a1, two
   ret
 
   .balign 64

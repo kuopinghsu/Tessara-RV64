@@ -2,7 +2,8 @@
 """page table entries change all the time, with walks in flight (wrong paths, other pages) when sfence.vma runs.  usage: gen_pte.py SEED
 
 Some pages are not cached (Svpbmt): their physical pages are never mapped in another way, so that a load has only one right value.
-16 pages are now and then one page of 64 KiB (Svnapot).  cbo.zero clears a line of the table: 8 entries at once."""
+16 pages are now and then one page of 64 KiB (Svnapot).  cbo.zero clears a line of the table: 8 entries at once, and lines of the pages
+that are not cached."""
 import random, sys
 R = random.Random(int(sys.argv[1])); out = []; n = [0]
 def E(s): out.append("  " + s)
@@ -47,6 +48,7 @@ cur = [i for i in range(NP)]; lvl = [0] * NP
 def va(i): return "%d(x%d)" % ((i % 1) * 8 + R.randrange(0, 8) * 8, 0)
 def access(i, ld=True):
     E("li x30, %d" % (0x40000000 + i * 4096 + R.randrange(0, 4) * 64 + 0))
+    if not ld and i in NCV and R.random() < .3: E("cbo.zero (x30)"); return
     if ld: E("%s %s, %d(x30)" % (R.choice(["ld", "lw", "lbu"]), x(), R.randrange(0, 4) * 8))
     else: E("%s %s, %d(x30)" % (R.choice(["sd", "sw", "sb"]), x(), R.randrange(0, 4) * 8))
 def wrong(i):                 # accesses behind a branch that is resolved late

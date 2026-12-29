@@ -303,7 +303,8 @@ module lv_rob
         evr_flush <= p[0].flush;
       end
       cras <= cras_n;
-      rd   <= '0;
+      rd <= '0;
+      rd.ghr_v <= GHR_CLR;  // with zeros: the hashes of an empty history are zero, too
       if (boot) begin
         boot <= 1'b0;
         rd.valid <= 1'b1;

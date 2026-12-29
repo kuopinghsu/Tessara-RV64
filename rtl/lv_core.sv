@@ -1419,7 +1419,7 @@ module lv_core
     end
   end
   // Training of the direction tables.  In program order: when the checkpoint of a branch is given free, it and all older ones are
-  // resolved, so it has not been executed on a wrong path.  Its record still lies in bitab, only the outcome is kept beside it.
+  // resolved, so it was not behind a mispredicted one.  Its record still lies in bitab, only the outcome is kept beside it.
   if (TRN_ORD) begin : g_tro
     typedef struct packed {
       logic cond, taken;
@@ -2554,8 +2554,8 @@ module lv_core
   if (NPI < 48 || NPI > 128 || NPI % 16 != 0 || NPF < 48 || NPF > 128 || NPF % 16 != 0) begin : g_e7
     $error("LV_NPI and LV_NPF have to be multiples of 16 from 48 to 128");
   end
-  if (TG_N < 4 || TG_N > 6 || GHR_W < 32 || GHR_W > 256) begin : g_e18
-    $error("LV_TG_N has to be 4 to 6, LV_GHR_W 32 to 256");
+  if (TG_N < 4 || TG_N > 6 || TG_WT > 8 || GHR_W < 32 || GHR_W > 256) begin : g_e18
+    $error("LV_TG_N has to be 4 to 6, LV_TG_AGE 0 to 8, LV_GHR_W 32 to 256");
   end
   if (NSNAP < 4 || NSNAP != 2 ** SNW) begin : g_e8
     $error("LV_NSNAP has to be a power of two, at least 4");
@@ -2575,7 +2575,7 @@ module lv_core
   if (IC_WAYS != 2 ** $clog2(IC_WAYS)) begin : g_e11
     $error("LV_IC_WAYS has to be a power of two");
   end
-  if (DC_WAYS != 4 && DC_WAYS != 8 && DC_WAYS != 16) begin : g_e18
+  if (DC_WAYS != 4 && DC_WAYS != 8 && DC_WAYS != 16) begin : g_e19
     $error("LV_DC_WAYS has to be 4, 8 or 16");
   end
   if (NMSHR != 4 && NMSHR != 8 && NMSHR != 16) begin : g_e13

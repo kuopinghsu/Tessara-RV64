@@ -41,9 +41,9 @@
 .Li\@:
   beqz  s3, fail
   .endm
-  .macro settle                        # until everything before has been counted and an interrupt has come: 60 passes
-  fence
-  li    a7, 60                         # the handler leaves a7 alone
+  .macro settle n=60                   # until everything before has been counted and an interrupt has come: 60 passes, at least as
+  fence                                # many cycles
+  li    a7, \n                         # the handler leaves a7 alone
 .Ls\@:
   addi  a7, a7, -1
   bnez  a7, .Ls\@
@@ -362,7 +362,7 @@ again:
   neg   t0, s5
   csrw  mhpmcounter5, t0
   csrw  mhpmevent5, t3
-  settle
+  settle 120                           # the counter needs up to 99 cycles
   csrr  t0, mhpmevent5
   srli  t0, t0, 63
   csrr  t4, mip
@@ -387,7 +387,7 @@ again:
   neg   t0, s5
   csrw  mhpmcounter5, t0
   csrs  mhpmevent5, t4
-  settle
+  settle 120
   want  mhpmevent5, OF | UINH | 1
   csrr  t0, mip
   and   t0, t0, t1
