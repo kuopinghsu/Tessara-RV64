@@ -169,6 +169,30 @@ package lv_pkg;
 `endif
   localparam int unsigned SQ_N = `LV_SQ_N;
   localparam int unsigned SQ_W = $clog2(SQ_N);
+  // Loads that need the data or the address of a store shortly before them, see "Store-to-load forwarding" in docs/architecture.md.
+  // 1: such a load leaves the load queue as soon as the register with the data is announced, or the address is on its way, and meets
+  // them in the pipeline.  The data of a store are read from the registers one cycle earlier, a load can take them while they are
+  // written into the store queue, and the oldest store that is complete is reported first.
+  // 0: the load starts when data and address are in the store queue, which takes six cycles more.
+`ifndef LV_FWD_EARLY
+  `define LV_FWD_EARLY 1
+`endif
+  localparam bit FWD_EARLY = (`LV_FWD_EARLY) != 0;
+  // Loads that have read too early, before the address of an older store was known: entries of a table with the distance to these
+  // stores, a power of two, 8 to 512.  Such a load waits only for stores at these distances.
+  // 0: one bit for each of 512 places; such a load waits for the addresses of all older stores.
+`ifndef LV_DEP_N
+  `define LV_DEP_N by_w(64, 64, 64)
+`endif
+  localparam bit          DEP_ON = (`LV_DEP_N) != 0;
+  localparam int unsigned DEP_N  = DEP_ON ? `LV_DEP_N : 8;
+  localparam int unsigned DEP_W  = $clog2(DEP_N);
+  // A load whose address looks like that of an older store in the lower 12 bits, but which goes to another page, starts again at once
+  // and passes this store.  0: it waits until the store has left the store queue.
+`ifndef LV_FWD_SKIP
+  `define LV_FWD_SKIP 1
+`endif
+  localparam bit FWD_SKIP = (`LV_FWD_SKIP) != 0;
   // Store buffer (write buffer in lv_dcache): committed stores on their way into the D-cache, 16 bytes each, stores to the
   // same 16 bytes share an entry.  Power of two, 2 to 64.
   // 0: no store buffer.  Only the register is left through which a store goes to the cache; the next store leaves the store
@@ -402,8 +426,8 @@ package lv_pkg;
   EV_FDIV_BUSY = 63,  // ... the FP divider
   // memory
   EV_LD_RETRY = 64,  // loads that start again from the load queue
-  EV_LD_WAIT_ST  = 65,  // a load has to wait for the data of an older store, or for FENCE or FU_AMO; again at every attempt
-  EV_LD_WAIT_STA = 66,  // ... for the addresses of the older stores
+  EV_LD_WAIT_ST  = 65,  // a load cannot take the data of an older store, or waits for FENCE or FU_AMO; again at every attempt
+  EV_LD_WAIT_STA = 66,  // ... waits for the addresses of older stores
   EV_MISS_WAIT = 67,  // a miss finds all miss registers in use; again at every attempt
   EV_DTLB_ST = 68,  // stores that retire and had no translation in the first-level TLB
   EV_STLB_I = 69,  // translations from the second-level TLB for fetches
@@ -1376,6 +1400,8 @@ package lv_pkg;
     lqt_t           lq;
     sqt_t           sq;
     logic           dep;    // predicted to depend on an older store
+
+    logic [SQ_W-1:0] dlo, dhi;  // ... at these distances, minus one: from, to (DEP_ON)
   } memp_t;
 
   typedef struct packed {

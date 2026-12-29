@@ -1,11 +1,11 @@
 # Bare-metal benchmarks: kernels from riscv-tests plus a memory micro-benchmark
 BENCHES := dhrystone median multiply qsort rsort towers vvadd memcpy mm spmv
 BSRC    := $(TESTS)/benchmarks
-OWN     := latency membw capacity
+OWN     := latency membw capacity stlf
 BOUT    := $(BUILD)/bench
 BENCH_CF := -march=rv64gc_zba_zbb_zbs_zicond_zicsr_zifencei -mabi=lp64d -mcmodel=medany -O2 -fno-common -std=gnu99 \
             -fno-builtin-printf -fno-tree-loop-distribute-patterns -ffast-math -static -nostdlib -nostartfiles -DPREALLOCATE=1 -fpermissive -w \
-            -Wl,--no-warn-rwx-segments -I$(TESTS)/env -I$(BSRC)/common
+            -Wl,--no-warn-rwx-segments -I$(TESTS)/env -I$(BSRC)/common -Isw/include
 bench_src = $(if $(filter $(OWN),$(1)),sw/bench/$(1).c,$(wildcard $(BSRC)/$(1)/*.c))
 define bench_rule
 $(BOUT)/$(1).elf: $(call bench_src,$(1)) sw/bench/crt.S sw/bench/rt.c sw/bench.mk

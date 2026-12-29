@@ -897,4 +897,5 @@ data:""".replace("data:", "    .section .window, \"aw\", @progbits\ndata:" if W1
         print("%s: .fill 512, 8, 0" % t)
 
 
-main()
+if __name__ == "__main__":
+    main()

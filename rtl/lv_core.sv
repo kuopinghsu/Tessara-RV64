@@ -658,6 +658,7 @@ module lv_core
   lqt_t [DW-1:0] dp_lq;
   sqt_t [DW-1:0] dp_sq;
   logic [DW-1:0] dp_dep;
+  logic [DW-1:0][SQ_W-1:0] dp_dlo, dp_dhi;
   // Which integer queue: every instruction of a group gets another one if possible, those that can go anywhere the emptiest.
   if (NIQ == 1) begin : g_st1
     assign stq = '0;
@@ -849,7 +850,9 @@ module lv_core
           pd: ds[s].pd,
           lq: dp_lq[s],
           sq: dp_sq[s],
-          dep: dp_dep[s]
+          dep: dp_dep[s],
+          dlo: dp_dlo[s],
+          dhi: dp_dhi[s]
       };
       // destination x0: ds.pd is a register that a later instruction will get; 0 is never written
       pf[s] = '{
@@ -1957,6 +1960,8 @@ module lv_core
   fu_e [DW-1:0] lfu;
   logic [DW-1:0][5:0] lop;
   logic [DW-1:0] lw, lrdv, lrdfp, ldwr;
+  logic [DW-1:0] ldan;
+  logic [DW-1:0][LDVW-1:0] ldal;
   logic [DW-1:0][PRW-1:0] lpd;
   logic [DW-1:0][8:0] lhash;
   ptag_t [NWR-1:0] wrt;
@@ -1974,6 +1979,15 @@ module lv_core
       for (int k = 0; k < NWI; k++) if (wbi[k].v && td[s] == {1'b0, wbi[k].p}) ldwr[s] = 1'b1;
       for (int k = 0; k < NWF; k++) if (wbf[k].v && td[s] == {1'b1, wbf[k].p}) ldwr[s] = 1'b1;
       if (td[s] == '0) ldwr[s] = 1'b1;
+      {ldan[s], ldal[s]} = tag_state(
+        td[s],
+        td[s][PRW] ? frdy[td[s][FPW-1:0]] : irdy[td[s][IPW-1:0]],
+        td[s][PRW] ? fldv[td[s][FPW-1:0]] : ildv[td[s][IPW-1:0]],
+        '0,
+        wkq,
+        cnq[CN_D],
+        '0
+      );
     end
     for (int k = 0; k < NWI; k++) begin
       wrt[k] = {1'b0, wbi[k].p};
@@ -2000,6 +2014,8 @@ module lv_core
       .dp_lq,
       .dp_sq,
       .dp_dep,
+      .dp_dlo,
+      .dp_dhi,
       .dp_lqv    (dp_go & isld),
       .dp_sqv    (dp_go & isst),
       .dp_ld     (ds_v & isld),
@@ -2014,6 +2030,8 @@ module lv_core
       .dp_pd     (lpd),
       .dp_dtag   (td),
       .dp_dwr    (ldwr),
+      .dp_dan    (ldan),
+      .dp_dal    (ldal),
       .dp_hash   (lhash),
       .iq_stall,
       .iq_ldblock,
@@ -2023,10 +2041,13 @@ module lv_core
       .ag_rob    (ag_r),
       .ag_base,
       .ag_ldv    (ag_l),
+      .rr_sta    (rm_v[SP] & (rm_p[SP].fu != FU_LD)),
+      .rr_sq     (rm_p[SP].sq[SQ_W-1:0]),
       .std_tag,
       .std_data  (std_tag[PRW] ? frd[3] : ird[RI_S]),
       .wr_tag    (wrt),
       .wr_v      (wrv),
+      .wkq,
       .wk        (lwk),
       .cancel,
       .cancel_n,
@@ -2541,6 +2562,9 @@ module lv_core
   end
   if (SQ_N < 4 || SQ_N < 2 * DW || SQ_N != 2 ** SQ_W) begin : g_e2
     $error("LV_SQ_N has to be a power of two, at least 4 and twice LV_ISSUE");
+  end
+  if (DEP_N < 8 || DEP_N > 512 || DEP_N != 2 ** DEP_W) begin : g_e19
+    $error("LV_DEP_N has to be 0 or a power of two from 8 to 512");
   end
   if (ROB_N < 4 || ROB_N < 2 * DW || ROB_N > 256 || ROB_N != 2 ** ROB_W) begin : g_e6
     $error("LV_ROB_N has to be a power of two from 4 to 256, at least twice LV_ISSUE");

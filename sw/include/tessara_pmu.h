@@ -73,7 +73,7 @@
   X( 62, DIV_BUSY,    c, "cycles in which the integer divider works") \
   X( 63, FDIV_BUSY,   c, "cycles in which the FP divider works") \
   X( 64, LD_RETRY,    n, "loads that start again from the load queue") \
-  X( 65, LD_WAIT_ST,  n, "attempts of loads that have to wait for the data of an older store, or for a fence, lr, sc, atomic or cache-block instruction before them") \
+  X( 65, LD_WAIT_ST,  n, "attempts of loads that cannot take the data of an older store (not there yet, not all bytes, or another page), or that wait for a fence, lr, sc, atomic or cache-block instruction before them") \
   X( 66, LD_WAIT_STA, n, "attempts of loads that have to wait for the addresses of older stores") \
   X( 67, MISS_WAIT,   n, "attempts of misses that find all miss registers in use") \
   X( 68, DTLB_ST,     n, "stores that retire and had no translation in the first-level TLB") \

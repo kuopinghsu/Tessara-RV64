@@ -31,13 +31,16 @@
 // there is only port 0.
 //
 // Loads execute speculatively ahead of older stores.  A store that finds a younger load that
-// already consumed stale data marks it for replay, and a one-bit predictor makes that load wait for
-// older store addresses next time.
+// already consumed stale data marks it for replay, and a predictor makes that load wait for this
+// store next time: it knows the distance between the two, counted in stores (DEP_N).
 //
 // A load that cannot finish in the pipeline waits in the load queue, for a translation, a cache
 // line, a free miss entry, or the address or the data of an older store, and is started again from
-// there.  The address and the data of a store come independently of each other; the store leaves
-// the store queue after the commit, for the write buffer of the D-cache.
+// there.  The address and the data of a store come independently of each other.  A load that waits
+// for them is started shortly before they are there and meets them in the pipeline (FWD_EARLY); the
+// last chance is M3, one cycle before the data are in the store queue.  A load that looks like it
+// matches a store, but goes to another page, passes this store (FWD_SKIP).  The store leaves the
+// store queue after the commit, for the write buffer of the D-cache.
 //
 // Atomics, cbo.clean, cbo.flush, cbo.inval and loads from devices wait until they are the oldest
 // instruction.  Stores to devices, fences and cbo.zero take effect after their commit, at the head
@@ -64,6 +67,8 @@ module lv_lsu
     output lqt_t [DW-1:0] dp_lq,
     output sqt_t [DW-1:0] dp_sq,
     output logic [DW-1:0] dp_dep,
+    output logic [DW-1:0][SQ_W-1:0] dp_dlo,
+    dp_dhi,
     input logic [DW-1:0] dp_lqv,
     dp_sqv,  // allocate
     input logic [DW-1:0] dp_ld,
@@ -78,6 +83,8 @@ module lv_lsu
     input logic [DW-1:0][PRW-1:0] dp_pd,
     input ptag_t [DW-1:0] dp_dtag,  // store data source
     input logic [DW-1:0] dp_dwr,  // ... already in the register file
+    input logic [DW-1:0] dp_dan,  // ... announced before this cycle
+    input logic [DW-1:0][LDVW-1:0] dp_dal,  // unconfirmed loads behind this announcement
     input logic [DW-1:0][8:0] dp_hash,
     // ---- issue slot arbitration
     output logic [NMP-1:0] iq_stall,  // slot of port 0, or of the port of the stores, used internally
@@ -89,11 +96,14 @@ module lv_lsu
     input rob_t [NMP-1:0] ag_rob,
     input logic [NMP-1:0][63:0] ag_base,
     input logic [NMP-1:0][LDVW-1:0] ag_ldv,
+    input logic rr_sta,  // an address of a store enters M1 in the next cycle, if nothing stops it
+    input logic [SQ_W-1:0] rr_sq,
     // ---- store data read port
     output ptag_t std_tag,
     input logic [63:0] std_data,
     input ptag_t [NWR-1:0] wr_tag,  // registers being written
     input logic [NWR-1:0] wr_v,
+    input wake_t [NWK-1:0] wkq,  // registers announced in the last cycle
     // ---- results
     output wake_t [NLP-1:0] wk,
     output logic [NLP-1:0] cancel,
@@ -241,6 +251,10 @@ module lv_lsu
     logic            rdv,    rdfp;
     logic [PRW-1:0]  pd;
     logic            dep;
+    logic            wa;            // has waited for the address of a store
+    logic [SQ_W-1:0] dlo,    dhi;
+    logic            sk;            // passes the store skt, which goes to another page
+    logic [SQ_W-1:0] skt;
     logic [63:0]     va;
     logic [63:0]     inj;
     logic            injerr;
@@ -269,19 +283,20 @@ module lv_lsu
     LS_HEAD,
     LS_UC
   } ls_e;
-  logic [LQ_N-1:0] lq_v, lq_exec, lq_fwv, lq_cov, lq_rdv, lq_fp, lq_dep;
+  logic [LQ_N-1:0] lq_v, lq_exec, lq_fwv, lq_cov, lq_rdv, lq_fp, lq_dep, lq_wa, lq_sk;
   ls_e            lq_st  [0:LQ_N-1];
   rob_t           lq_rob [0:LQ_N-1];
   logic [    2:0] lq_op  [0:LQ_N-1];
   logic [PRW-1:0] lq_pd  [0:LQ_N-1];
   sqt_t           lq_sq  [0:LQ_N-1];
-  sqt_t           lq_wsq [0:LQ_N-1];  // store waited for
+  sqt_t           lq_wsq [0:LQ_N-1];  // store waited for; with lq_sk the store that is passed
   sqt_t           lq_fwt [0:LQ_N-1];  // store forwarded from
   logic [    8:0] lq_hash[0:LQ_N-1];
   logic [   63:0] lq_va  [0:LQ_N-1];  // all bits: a replay must see an invalid address again
   logic [PAW-1:0] lq_pa  [0:LQ_N-1];
   logic [MSW-1:0] lq_id  [0:LQ_N-1];
   lqt_t lhd, ltl;
+  logic [LQ_N-1:0][SQ_W-1:0] lq_dlo, lq_dhi;  // distances for the predictor, as in memp_t
 
   // ============================================================= store queue
   logic [SQ_N-1:0]
@@ -413,12 +428,14 @@ module lv_lsu
   logic arr_used;
   // The winner is chosen in the cycle before its slot and registered, so the
   // issue queue sees a stall and a load block that come from flip-flops.
-  logic [NMP-1:0] is_v, q_slot;
+  logic [NMP-1:0] is_v, is_s, q_slot;
   logic q_arr;
+  logic q_rv;  // FWD_EARLY: a replay has the slot; its operation is read in the cycle after the grant
+  mop_t [NMP-1:0] q_opx;
   // The late arr_urg_n only decides whether the first in line may go, not who is first.
   // After 15 replays in a row the issue queue gets a slot: a store that the replayed
   // loads wait for may still be in it.
-  logic s_am, s_pt, s_inj, s_sr, s_rpl;
+  logic s_am, s_pt, s_inj, s_sr, s_rpl, rpl_ok;  // rpl_ok: a replay gets the slot if there is one
   logic [3:0] rpl_n;
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) rpl_n <= '0;
@@ -432,7 +449,8 @@ module lv_lsu
   assign pt_gnt  = s_pt  & ~arr_urg_n;
   assign inj_gnt = s_inj;
   assign sr_gnt  = s_sr;
-  assign rpl_gnt = s_rpl & ~arr_urg_n & ~(&rpl_n);
+  assign rpl_ok  = ~am_req & ~pt_go & ~inj_req & ((NSP != 0) | ~sr_v) & ~arr_urg_n & ~(&rpl_n);
+  assign rpl_gnt = rpl_v & rpl_ok;
   assign iq_stall   = q_slot;
   assign iq_ldblock = arr_urgent;
   assign arr_used   = q_arr | iq_ld;
@@ -441,11 +459,15 @@ module lv_lsu
     is_op = '0;
     is_v = '0;
     is_op[0] = ({$bits(mop_t) {s_am}} & am_op) | ({$bits(mop_t) {s_pt}} & pt_op) |
-        ({$bits(mop_t) {s_inj}} & inj_op) | ({$bits(mop_t) {s_rpl}} & rpl_op);
+        ({$bits(mop_t) {s_inj}} & inj_op) | ({$bits(mop_t) {s_rpl & ~FWD_EARLY}} & rpl_op);
     is_op[SP] |= {$bits(mop_t) {s_sr}} & sr_op;
-    is_v[0] = am_gnt | pt_gnt | inj_gnt | rpl_gnt;
+    is_v[0] = am_gnt | pt_gnt | inj_gnt | (rpl_gnt & ~FWD_EARLY);
     is_v[SP] |= sr_gnt;
     for (int p = 0; p < NMP; p++) is_op[p].v = is_v[p] & ~dead(kill, is_op[p]);
+    is_s = is_v;
+    is_s[0] |= rpl_gnt;
+    q_opx = q_op;
+    if (FWD_EARLY) q_opx[0] |= {$bits(mop_t) {q_rv}} & rpl_op;  // q_op[0] is empty then
   end
 
   always_ff @(posedge clk or negedge rst_n)
@@ -457,12 +479,12 @@ module lv_lsu
       m1b <= '0;
     end else begin
       q_op <= is_op;
-      q_slot <= is_v;
+      q_slot <= is_s;
       q_arr <= am_gnt | pt_gnt | rpl_gnt;
-      p0 <= q_op;
+      p0 <= q_opx;
       m1b <= p0;
       for (int p = 0; p < NMP; p++) begin
-        if (dead(kill, q_op[p])) p0[p].v <= 1'b0;
+        if (dead(kill, q_opx[p])) p0[p].v <= 1'b0;
         if (dead(kill, p0[p])) m1b[p].v <= 1'b0;
       end
     end
@@ -486,6 +508,8 @@ module lv_lsu
         m1[p].rdfp = ag[p].rd_fp;
         m1[p].pd   = ag[p].pd;
         m1[p].dep  = ag[p].dep;
+        m1[p].dlo  = ag[p].dlo;
+        m1[p].dhi  = ag[p].dhi;
         m1[p].va   = ag_base[p] + {{52{ag[p].imm[11]}}, ag[p].imm};
         if (p == SP && (NSP != 0 || ag[p].fu != FU_LD)) m1[p].k = K_STA;
         if (p == SP && ag[p].fu == FU_AMO) begin
@@ -581,9 +605,39 @@ module lv_lsu
   logic [SQ_N-1:0] sq_cbz;  // cbo.zero: goes on like a store, complete with its address and done after its commit
   assign sq_cbz = sq_cbo & ~sq_lr;
   always_ff @(posedge clk) for (int p = 0; p < NLP; p++) m2_tt[p] <= thm(m1[p].sq[SQ_W-1:0]);
+  // The data of a store on their way into the queue (see "store data capture"): their register is read now (se), they are written now
+  // (sd).  FWD_EARLY: a load that is in M3 while they are written takes them from there; everything it needs to select them is found in M2.
+  logic se_v, sd_v;
+  logic [SQ_W-1:0] se_x, sd_ix;
+  logic [63:0] sd_d;  // copied to all places of their size, as in the queue
+  logic [SQ_N-1:0] se_oh, sd_oh;
+  always_comb for (int i = 0; i < SQ_N; i++) se_oh[i] = FWD_EARLY & se_v & (se_x == SQ_W'(i));
+  always_ff @(posedge clk) sd_oh <= se_oh;
+  logic [NLP-1:0][SQ_N-1:0] m3_sfq;  // as m3_sfo, without the store whose data are not in the queue yet
+  logic [NLP-1:0] m3_sfs;  // it is this one
+  // Stores whose address the predictor wants to know: older than the first and not older than the last of these two tags, which
+  // are prepared in M1.  All of them are older than the load as well, so the load never waits for a younger store.
+  logic [NLP-1:0][SQ_N-1:0] m2_ta, m2_tb;
+  logic [NLP-1:0] m2_wa, m2_wb;
+  logic [NLP-1:0][SQ_N-1:0] sf_uo;  // the youngest one without address, one-hot
+  always_ff @(posedge clk)
+    for (int p = 0; p < NLP; p++) begin
+      sqt_t a, b;
+      a = m1[p].sq - {1'b0, m1[p].dlo};
+      b = m1[p].sq - {1'b0, m1[p].dhi} - 1'b1;
+      m2_ta[p] <= thm(a[SQ_W-1:0]);
+      m2_wa[p] <= a[SQ_W];
+      m2_tb[p] <= thm(b[SQ_W-1:0]);
+      m2_wb[p] <= b[SQ_W];
+    end
+  // The store that a load passes: its page has been compared with that of the load, which is done again in M3.  Only port 0 has replays.
+  logic [SQ_N-1:0] m2_sk;
+  always_ff @(posedge clk)
+    for (int i = 0; i < SQ_N; i++)
+      m2_sk[i] <= FWD_SKIP & m1[0].sk & (m1[0].skt == SQ_W'(i));
   always_comb
     for (int p = 0; p < NLP; p++) begin
-      logic [SQ_N-1:0] tt, c_old, c_hit, c_blk, c_unk, c_any, c_lo, c_cov, o_lo, o_hi;
+      logic [SQ_N-1:0] tt, c_old, c_hit, c_blk, c_unk, c_any, c_lo, c_cov, o_lo, o_hi, u_lo, u_hi;
       logic [7:0] msk;
       msk = bmask(m2[p].op[1:0], m2[p].va[2:0]);
       tt  = m2_tt[p];
@@ -593,8 +647,10 @@ module lv_lsu
       for (int i = 0; i < SQ_N; i++) begin
         c_blk[i] = sq_v[i] & c_old[i] & (((sq_amo[i] | sq_fen[i]) & (m2[p].k == K_LD)) | (sq_cbz[i] & (m2[p].k == K_PTW)));
         c_hit[i] = sq_v[i] & c_old[i] & ~sq_amo[i] & ~sq_fen[i] & sq_lo[i] &
-                   (sq_va[i][11:3] == m2[p].va[11:3]) & (|(sq_msk[i] & msk));
+                   (sq_va[i][11:3] == m2[p].va[11:3]) & (|(sq_msk[i] & msk)) & ~(m2_sk[i] & (p == 0));
         c_unk[i] = sq_v[i] & c_old[i] & ~sq_amo[i] & ~sq_fen[i] & ~sq_lo[i];
+        if (DEP_ON)
+          c_unk[i] &= (m2_ta[p][i] ^ sq_wr[i] ^ m2_wa[p]) & ~(m2_tb[p][i] ^ sq_wr[i] ^ m2_wb[p]);
       end
       c_any   = c_blk | c_hit;
       c_lo    = c_any & tt;  // younger part of a wrapped window
@@ -603,11 +659,16 @@ module lv_lsu
         c_cov[i] = ((msk & ~sq_msk[i]) == 8'd0);
         o_lo[i]  = c_lo[i];
         o_hi[i]  = c_any[i];
+        u_lo[i]  = c_unk[i] & tt[i];
+        u_hi[i]  = c_unk[i];
         for (int j = i + 1; j < SQ_N; j++) begin
           o_lo[i] &= ~c_lo[j];
           o_hi[i] &= ~c_any[j];
+          u_lo[i] &= ~(c_unk[j] & tt[j]);
+          u_hi[i] &= ~c_unk[j];
         end
       end
+      sf_uo[p] = (|(c_unk & tt)) ? u_lo : u_hi;
       sf_oh[p] = (|c_lo) ? o_lo : o_hi;
       sf_ix[p] = '0;
       for (int i = 0; i < SQ_N; i++) sf_ix[p] |= {SQ_W{sf_oh[p][i]}} & SQ_W'(i);
@@ -623,7 +684,17 @@ module lv_lsu
   logic [NMP-1:0][PAW-1:0] m2_pa, m3_pa;
   logic [NLP-1:0][SQ_N-1:0] m3_sfo;
   logic [NLP-1:0]           m3_sfd;  // load data come from the store queue
-  sqt_t [NLP-1:0]           m3_sft;
+  sqt_t [NLP-1:0]           m3_sft;  // the store that matches
+  // the store whose address the predictor wants to know
+  logic [NLP-1:0][SQ_N-1:0] m3_uo;
+  sqt_t [NLP-1:0]           m3_ut;
+  // page of the store that the load of port 0 passes
+  logic [PAW-1:12] m2_spa, m3_spa;
+  always_comb begin
+    m2_spa = '0;
+    for (int i = 0; i < SQ_N; i++) m2_spa |= {(PAW - 12) {m2_sk[i]}} & sq_pa[i];
+  end
+  always_ff @(posedge clk) m3_spa <= m2_spa;
   always_comb
     for (int p = 0; p < NMP; p++)
       m2_pa[p] = m2_xl[p] ? {dt_ppn[p], m2[p].va[11:0]} : m2[p].va[PAW-1:0];
@@ -637,10 +708,13 @@ module lv_lsu
       m3_sfb <= '0;
       m3_sfc <= '0;
       m3_unk <= '0;
+      m3_uo <= '0;
       m3_cause <= '0;
       m3_pa <= '0;
       m3_un <= '0;
       m3_sfo <= '0;
+      m3_sfq <= '0;
+      m3_sfs <= '0;
       m3_sfd <= '0;
       m3_sft <= '0;
     end else begin
@@ -651,7 +725,12 @@ module lv_lsu
       m3_sfb <= sf_blk;
       m3_sfc <= sf_cov;
       m3_sfo <= sf_oh;
+      for (int p = 0; p < NLP; p++) begin
+        m3_sfq[p] <= sf_oh[p] & ~se_oh;
+        m3_sfs[p] <= |(sf_oh[p] & se_oh);
+      end
       m3_unk <= sf_unk;
+      m3_uo  <= sf_uo;
       for (int p = 0; p < NMP; p++) begin
         m2[p].v <= m1_alive[p];
         m3[p].v <= m2[p].v & ~dead(kill, m2[p]);
@@ -673,6 +752,7 @@ module lv_lsu
 
   // ======================================================================= M3
   logic [NLP-1:0] m3_pgm;  // the matching store is known to go to another page
+  logic [NLP-1:0] m3_skx;  // the store that the load has passed is on the same page
   logic [NMP-1:0] m3_ca, m3_io, m3_pmx, m3_alive;
   logic [NLP-1:0] m3_fwd, m3_cfl, m3_dep;
   logic [NLP-1:0][63:0] m3_dw, m3_res;
@@ -712,15 +792,17 @@ module lv_lsu
       fw_d  = '0;
       for (int i = 0; i < SQ_N; i++) begin
         fw_pa |= {(PAW - 12) {m3_sfo[p][i]}} & sq_pa[i];
-        fw_d |= {64{m3_sfo[p][i]}} & sq_dat[i];
+        fw_d |= {64{m3_sfq[p][i]}} & sq_dat[i];
       end
-      m3_fwd[p] = m3_sfd[p] & ~m3_sfb[p] & m3_sfc[p] & (|(m3_sfo[p] & sq_dok & sq_pok & ~sq_unc)) & (fw_pa == m3_pa[p][PAW-1:12]);
+      fw_d |= {64{m3_sfs[p]}} & sd_d;
+      m3_fwd[p] = m3_sfd[p] & ~m3_sfb[p] & m3_sfc[p] & (|(m3_sfo[p] & (sq_dok | sd_oh) & sq_pok & ~sq_unc)) & (fw_pa == m3_pa[p][PAW-1:12]);
       m3_pgm[p] = (|(m3_sfo[p] & sq_pok)) & (fw_pa != m3_pa[p][PAW-1:12]);
       m3_cfl[p] = m3_sfv[p] & ~m3_fwd[p];
       m3_dep[p] = m3[p].dep & m3_unk[p];
+      m3_skx[p] = (p == 0) & FWD_SKIP & m3[p].sk & (m3_spa == m3_pa[p][PAW-1:12]);
       case (m3[p].k)
         K_LD:
-        m3_ok[p] = ~m3_xc[p] & ~m3_tm[p] & m3_ca[p] & ~m3_deny[p] & ~m3_cfl[p] & ~m3_dep[p] & (m3_fwd[p] | (dc_m3_hit[p] & ~dc_m3_err[p]));
+        m3_ok[p] = ~m3_xc[p] & ~m3_tm[p] & m3_ca[p] & ~m3_deny[p] & ~m3_cfl[p] & ~m3_dep[p] & ~m3_skx[p] & (m3_fwd[p] | (dc_m3_hit[p] & ~dc_m3_err[p]));
         K_AMO: m3_ok[p] = dc_m3_hit[p] & ~dc_m3_err[p];
         K_PTW:
         m3_ok[p] = (dc_m3_hit[p] & ~m3_sfv[p]) | m3_deny[p];  // answered with an error (m4_err)
@@ -745,21 +827,28 @@ module lv_lsu
     end
 
   assign r3_ok = m3_alive[NLP-1:0] & m3_ok;
+  always_comb
+    for (int p = 0; p < NLP; p++) begin
+      m3_ut[p] = {|(m3_uo[p] & sq_wr), SQ_W'(0)};
+      for (int i = 0; i < SQ_N; i++) m3_ut[p][SQ_W-1:0] |= {SQ_W{m3_uo[p][i]}} & SQ_W'(i);
+    end
 
   // ======================================================================= M4
   logic [NMP-1:0] m4_xc, m4_tm, m4_alive;
-  logic [NLP-1:0] m4_ok, m4_io, m4_cfl, m4_dep, m4_miss, m4_fwd, m4_cov;
+  logic [NLP-1:0] m4_ok, m4_io, m4_cfl, m4_dep, m4_miss, m4_fwd, m4_cov, m4_pgm, m4_skx;
   logic [NMP-1:0][    4:0] m4_cause;  // only ports 0 and SP
   logic [NMP-1:0][PAW-1:0] m4_pa;
   sqt_t [NLP-1:0]          m4_sft;
+  sqt_t [NLP-1:0]          m4_ut;
   logic [   63:0]          m4_dw;  // port 0
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       m4 <= '0;
-      {m4_ok, m4_xc, m4_tm, m4_io, m4_cfl, m4_dep, m4_miss, m4_fwd, m4_cov} <= '0;
+      {m4_ok, m4_xc, m4_tm, m4_io, m4_cfl, m4_dep, m4_miss, m4_fwd, m4_cov, m4_pgm, m4_skx} <= '0;
       m4_cause <= '0;
       m4_pa <= '0;
       m4_sft <= '0;
+      m4_ut <= '0;
       m4_dw <= '0;
       cancel <= '0;
     end else begin
@@ -768,13 +857,16 @@ module lv_lsu
       m4_pa <= m3_pa;
       m4_dw <= m3_dw[0];
       m4_sft <= m3_sft;
+      m4_ut <= m3_ut;
       m4_fwd <= m3_fwd;
       m4_cov <= m3_sfc & ~m3_sfb & ~m3_pgm;  // worth another try as soon as the store has its data
+      m4_pgm <= ~m3_sfb & m3_pgm;
       m4_xc <= '0;
       m4_tm <= '0;
       m4_io <= '0;
       m4_cfl <= '0;
       m4_dep <= '0;
+      m4_skx <= '0;
       m4_miss <= '0;
       for (int p = 0; p < NMP; p++) begin
         m4[p].v  <= m3_alive[p];
@@ -795,6 +887,7 @@ module lv_lsu
           else if (m3[p].k == K_LD && m3_io[p]) m4_io[p] <= 1'b1;
           else if ((m3[p].k == K_LD || m3[p].k == K_PTW) && m3_cfl[p]) m4_cfl[p] <= 1'b1;
           else if (m3[p].k == K_LD && m3_dep[p]) m4_dep[p] <= 1'b1;
+          else if (m3[p].k == K_LD && m3_skx[p]) m4_skx[p] <= 1'b1;
           else if (((m3[p].k == K_LD && !m3_fwd[p]) || m3[p].k == K_AMO) && dc_m3_hit[p] && dc_m3_err[p])
             m4_xc[p] <= 1'b1;  // bus error
           else if (m3[p].k != K_STA && !m3_ok[p]) m4_miss[p] <= 1'b1;
@@ -839,6 +932,7 @@ module lv_lsu
   logic [7:0] m4_msk;
   logic [8:0] v_hash;
   rob_t       v_rob;
+  sqt_t       v_sq;
   sqt_t       fw_d   [0:LQ_N-1];
   // Age is compared in M3.  An entry that is allocated meanwhile has not executed in M4.
   always_ff @(posedge clk)
@@ -867,47 +961,191 @@ module lv_lsu
     voh    = (|viol) ? vil_o : vio_o;
     v_rob  = '0;
     v_hash = '0;
+    v_sq   = '0;
     for (int i = 0; i < LQ_N; i++) begin
+      v_sq |= {(SQ_W + 1) {voh[i]}} & lq_sq[i];
       v_rob |= {(ROB_W + 1) {voh[i]}} & lq_rob[i];
       v_hash |= {9{voh[i]}} & lq_hash[i];
     end
   end
-  logic [511:0] dtab;
-  logic [ 16:0] dclr;
-  logic [  8:0] rp_hash;
+  // ---- loads that have read too early.  Everything is forgotten from time to time, so that no load waits for ever without need.
+  logic [16:0] dclr;
+  logic [ 8:0] rp_hash;
+  sqt_t rp_lsq, rp_ssq;
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
       rp_v <= 1'b0;
       rp_rob <= '0;
       rp_hash <= '0;
-      dtab <= '0;
+      rp_lsq <= '0;
+      rp_ssq <= '0;
       dclr <= '0;
     end else begin
       rp_v <= vv;
       rp_rob <= v_rob;
       rp_hash <= v_hash;
+      rp_lsq <= v_sq;
+      rp_ssq <= m4[SP].sq;
       dclr <= dclr + 1'b1;
-      if (dclr == '0) dtab <= '0;
-      if (rp_v) dtab[rp_hash] <= 1'b1;
     end
-  always_comb for (int s = 0; s < DW; s++) dp_dep[s] = dtab[dp_hash[s]];
+  if (DEP_ON) begin : g_dep
+    // An entry has the distances from the load to the nearest and to the farthest store, counted in stores.  It is given up after
+    // DEP_C loads in a row that have waited and then did not take their data from a store: all these waits together cost about as
+    // much as one restart after a wrong load.
+    // Two loads with the same place in the table share the entry: from then on it counts for all loads of this place and has the
+    // distances of both.  If one threw the other out, both would read too early in every round of a loop.
+    localparam int unsigned TW = (DEP_W < 9) ? 9 - DEP_W : 1;
+    localparam logic [2:0] DEP_C = 3'd7;
+    typedef struct packed {
+      logic            mix;      // shared: the tag does not count
+      logic [TW-1:0]   tag;
+      logic [SQ_W-1:0] lo,  hi;
+    } dep_t;
+    logic [DEP_N-1:0][2:0] dc;  // 0: no entry
+    dep_t dt[0:DEP_N-1];
+    dep_t up, uo;  // entry to be written, and what it had
+    logic up_v, uo_t, uo_v;  // uo_t: the place was taken, uo_v: by an entry for this load
+    logic [2:0] uo_c;
+    logic [DEP_W-1:0] up_ix;
+    logic [SQ_W-1:0] rp_d;
+    logic vn_v, vn_g, vu_v, vu_g;  // a load has waited, it was worth it
+    // one update at a time: a load that has read too early goes first, then one that has waited (a replay, so on port 0)
+    logic [8:0] vn_h, ur_h;
+    logic [DEP_W-1:0] ur_ix;
+    assign ur_h  = rp_v ? rp_hash : vn_h;
+    assign ur_ix = ur_h[DEP_W-1:0];
+    assign rp_d  = SQ_W'(rp_lsq - rp_ssq - 1'b1);
+    function automatic logic [TW-1:0] tg(input logic [8:0] hs);
+      return (DEP_W < 9) ? hs[8-:TW] : '0;
+    endfunction
+    always_ff @(posedge clk or negedge rst_n)
+      if (!rst_n) begin
+        dc   <= '0;
+        up_v <= 1'b0;
+        uo_t <= 1'b0;
+        uo_v <= 1'b0;
+        uo_c <= '0;
+        vn_v <= 1'b0;
+        vn_g <= 1'b0;
+        vu_v <= 1'b0;
+        vu_g <= 1'b0;
+      end else begin
+        vn_v <= m4[0].v & (m4[0].k == K_LD) & m4[0].wa & (m4_ok[0] | (m4_cfl[0] & ~m4_pgm[0]));
+        vn_g <= m4_fwd[0] | m4_cfl[0];
+        up_v <= rp_v;
+        vu_v <= vn_v & ~rp_v;
+        vu_g <= vn_g;
+        uo_t <= dc[ur_ix] != 3'd0;
+        uo_v <= (dc[ur_ix] != 3'd0) & (dt[ur_ix].mix | (dt[ur_ix].tag == tg(ur_h)));
+        uo_c <= dc[ur_ix];
+        if (up_v) dc[up_ix] <= DEP_C;
+        else if (vu_v & uo_v) dc[up_ix] <= vu_g ? DEP_C : uo_c - 3'd1;
+        if (dclr == '0) dc <= '0;
+      end
+    always_ff @(posedge clk) begin
+      vn_h  <= lq_hash[m4[0].lq];
+      up_ix <= ur_ix;
+      up    <= '{mix: 1'b0, tag: tg(rp_hash), lo: rp_d, hi: rp_d};
+      uo    <= dt[ur_ix];
+      if (up_v) begin
+        dt[up_ix].mix <= uo_t & (uo.mix | (uo.tag != up.tag));
+        dt[up_ix].tag <= up.tag;
+        dt[up_ix].lo  <= (uo_t && uo.lo < up.lo) ? uo.lo : up.lo;
+        dt[up_ix].hi  <= (uo_t && uo.hi > up.hi) ? uo.hi : up.hi;
+      end
+    end
+    always_comb
+      for (int s = 0; s < DW; s++) begin
+        dep_t e;
+        e = dt[dp_hash[s][DEP_W-1:0]];
+        dp_dep[s] = (dc[dp_hash[s][DEP_W-1:0]] != 3'd0) & (e.mix | (e.tag == tg(dp_hash[s])));
+        dp_dlo[s] = e.lo;
+        dp_dhi[s] = e.hi;
+      end
+  end else begin : g_dtab
+    logic [511:0] dtab;
+    always_ff @(posedge clk or negedge rst_n)
+      if (!rst_n) dtab <= '0;
+      else begin
+        if (dclr == '0) dtab <= '0;
+        if (rp_v) dtab[rp_hash] <= 1'b1;
+      end
+    always_comb for (int s = 0; s < DW; s++) dp_dep[s] = dtab[dp_hash[s]];
+    assign dp_dlo = '0;
+    assign dp_dhi = '0;
+  end
 
   // ================================================== load queue state machine
-  // Oldest store whose address is still unknown.  It is one cycle old, which is safe:
-  // a store that is known stays known, and new stores are younger than waiting loads.
+  // Stores whose address is known (sq_lkq), and without DEP_ON the oldest one with an unknown address (uk).  Both are one cycle
+  // old, which is safe: a store that is known stays known, and new stores are younger than waiting loads.
+  // FWD_EARLY: an address counts from the cycle on in which its operation reads the register; the load is in M2 five cycles later.
+  // If that operation has to start again, the load finds no address and waits again.
   logic uk_v;
   sqt_t uk_t;
+  logic [SQ_N-1:0] sq_lk, sq_lkq;
+  always_comb begin
+    sq_lk = sq_lo;
+    if (FWD_EARLY) begin
+      if (rr_sta) sq_lk[rr_sq] = 1'b1;
+      if (ag_v[SP] & (ag[SP].fu != FU_LD)) sq_lk[ag[SP].sq[SQ_W-1:0]] = 1'b1;
+    end
+  end
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) sq_lkq <= '0;
+    else sq_lkq <= sq_lk;
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
       uk_v <= 1'b0;
       uk_t <= '0;
     end else begin
       logic [SQ_N-1:0] u, uo;
-      u  = sq_v & ~sq_lo & ~sq_amo & ~sq_fen;
+      u  = DEP_ON ? '0 : sq_v & ~sq_lk & ~sq_amo & ~sq_fen;
       uo = u & ~thm(sh);
       uk_v <= |u;
       for (int i = SQ_N - 1; i >= 0; i--) if ((|uo) ? uo[i] : u[i]) uk_t <= {sq_wr[i], SQ_W'(i)};
     end
+
+  // Data of the stores that are there, or that will be when a load that starts in this cycle is in M3.
+  //   cycle   0  the register with the data is announced     3  it is written; the store is picked (sq_aq)
+  //           1  the wakeup is registered, match             4  the register is read for the store
+  //           2  sq_an: the load starts                      5  the data are written into the queue; a load in M3 finds them
+  //                                                          7  M3 of the load that has been started
+  // Too early is no harm: the load finds no data and waits again.  The announcement counts until a load that it depends on
+  // has no hit, as in an issue queue.
+  logic [SQ_N-1:0] sq_an, sq_ann, sq_aq, sq_soon;
+  logic [SQ_N-1:0][LDVW-1:0] sq_al, sq_aln;
+  always_comb
+    for (int i = 0; i < SQ_N; i++) begin
+      logic            h;
+      logic [LDVW-1:0] l;
+      h = 1'b0;
+      l = '0;
+      for (int k = 0; k < NWK; k++)
+      if (wkq[k].v && wkq[k].tag == sq_dtag[i]) begin
+        h = 1'b1;
+        l |= wkq[k].ldv;
+      end
+      if (!h) l = sq_al[i];
+      sq_ann[i] = (h | sq_an[i]) & ~ldv_hit(l, cancel);
+      sq_aln[i] = ldv_age(l);
+    end
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) begin
+      sq_an <= '0;
+      sq_aq <= '0;
+      sq_al <= '0;
+    end else if (FWD_EARLY) begin
+      sq_an <= sq_ann;
+      sq_al <= sq_aln;
+      for (int i = 0; i < SQ_N; i++) sq_aq[i] <= sq_an[i] & ~ldv_hit(sq_al[i], cancel);
+      for (int s = 0; s < DW; s++)
+      if (dp_sw[s]) begin
+        sq_an[dp_sq[s][SQ_W-1:0]] <= dp_dan[s];
+        sq_al[dp_sq[s][SQ_W-1:0]] <= dp_dal[s];
+        sq_aq[dp_sq[s][SQ_W-1:0]] <= 1'b0;
+      end
+    end
+  assign sq_soon = FWD_EARLY ? sq_dwr | sq_an : sq_dok;
 
   logic [LQ_N-1:0]
       le, leo, le1, leo1, lpo;  // may start; the first of them; the one that starts, one-hot
@@ -923,8 +1161,9 @@ module lv_lsu
         LS_RDY: le[i] = 1'b1;
         LS_MSHR: le[i] = ~ms_v[lq_id[i]] | ms_beat[lq_id[i]][lq_pa[i][5:4]];
         LS_SQ:
-        le[i] = ~sq_v[ws] | (sq_wr[ws] ^ lq_wsq[i][SQ_W]) | (lq_cov[i] & sq_dok[ws] & sq_pok[ws] & ~sq_unc[ws]);
-        LS_STA: le[i] = ~uk_v | ~ud[SQ_W];
+        le[i] = ~sq_v[ws] | (sq_wr[ws] ^ lq_wsq[i][SQ_W]) | (lq_cov[i] & sq_soon[ws] & sq_pok[ws] & ~sq_unc[ws]) | lq_sk[i];
+        LS_STA:
+        le[i] = DEP_ON ? ~sq_v[ws] | (sq_wr[ws] ^ lq_wsq[i][SQ_W]) | sq_lkq[ws] : ~uk_v | ~ud[SQ_W];
         LS_MFULL: le[i] = ~(&ms_v);
         default: le[i] = 1'b0;
       endcase
@@ -946,26 +1185,34 @@ module lv_lsu
   end
   // replay buffer: two loads, so that picking the next one does not wait for the grant.
   // A load that is killed in the cycle of its grant wastes the slot (see is_op).
-  logic rq_v, rs_v, rq_go, rs_ok;
-  logic [LQ_W-1:0] rq_ix, rs_ix;
+  // FWD_EARLY: with an empty buffer the load that is chosen asks for the slot at once.
+  logic rq_v, rs_v, rq_go, rs_ok, rq_kl;
+  logic [LQ_W-1:0] rq_ix, rs_ix, q_ix, rpl_ix;
   logic lp_take;
   assign lp_take = lp_v & ~rs_v;
-  assign rpl_v   = rq_v;
-  assign rq_go   = rpl_gnt | is_killed(kill, lq_rob[rq_ix]);
+  assign rpl_v   = rq_v | (FWD_EARLY & lp_v);
+  assign rq_kl   = is_killed(kill, lq_rob[rq_ix]);
+  assign rq_go   = rpl_ok | rq_kl;  // only with rq_v; lp_v is late and stays out of it
   assign rs_ok   = rs_v & ~is_killed(kill, lq_rob[rs_ix]);
+  assign rpl_ix  = FWD_EARLY ? q_ix : rq_ix;
   always_comb begin
     rpl_op      = '0;
     rpl_op.v    = 1'b1;
     rpl_op.k    = K_LD;
-    rpl_op.rob  = lq_rob[rq_ix];
-    rpl_op.lq   = rq_ix;
-    rpl_op.sq   = lq_sq[rq_ix];
-    rpl_op.op   = lq_op[rq_ix];
-    rpl_op.rdv  = lq_rdv[rq_ix];
-    rpl_op.rdfp = lq_fp[rq_ix];
-    rpl_op.pd   = lq_pd[rq_ix];
-    rpl_op.dep  = lq_dep[rq_ix];
-    rpl_op.va   = lq_va[rq_ix];
+    rpl_op.rob  = lq_rob[rpl_ix];
+    rpl_op.lq   = rpl_ix;
+    rpl_op.sq   = lq_sq[rpl_ix];
+    rpl_op.op   = lq_op[rpl_ix];
+    rpl_op.rdv  = lq_rdv[rpl_ix];
+    rpl_op.rdfp = lq_fp[rpl_ix];
+    rpl_op.pd   = lq_pd[rpl_ix];
+    rpl_op.dep  = lq_dep[rpl_ix];
+    rpl_op.wa   = lq_wa[rpl_ix];
+    rpl_op.dlo  = lq_dlo[rpl_ix];
+    rpl_op.dhi  = lq_dhi[rpl_ix];
+    rpl_op.sk   = lq_sk[rpl_ix];
+    rpl_op.skt  = lq_wsq[rpl_ix][SQ_W-1:0];
+    rpl_op.va   = lq_va[rpl_ix];
   end
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
@@ -973,16 +1220,110 @@ module lv_lsu
       rs_v  <= 1'b0;
       rq_ix <= '0;
       rs_ix <= '0;
+      q_rv  <= 1'b0;
+      q_ix  <= '0;
     end else begin
+      q_rv <= FWD_EARLY & rpl_gnt & ~(rq_v & rq_kl);
+      q_ix <= rq_v ? rq_ix : lp_ix;
       if (rq_v & ~rq_go) begin
         rs_v <= rs_ok | lp_take;
         if (lp_take) rs_ix <= lp_ix;
       end else begin
-        rq_v  <= rs_ok | lp_take;
+        rq_v  <= rs_ok | (lp_take & ~(FWD_EARLY & ~rq_v & rpl_ok));
         rq_ix <= rs_v ? rs_ix : lp_ix;
         rs_v  <= 1'b0;
       end
     end
+
+`ifndef SYNTHESIS
+  // Loads that are somewhere between the choice and M4, and those that are there twice.
+  logic [LQ_N-1:0] pip, pip2;
+  always_comb begin
+    pip  = '0;
+    pip2 = '0;
+    if (q_rv) pip[q_ix] = 1'b1;
+    for (int p = 0; p < NLP; p++)
+    for (int k = 0; k < 6; k++) begin
+      mop_t x;
+      case (k)
+        0:       x = (p == 0) ? q_op[0] : '0;
+        1:       x = (p == 0) ? p0[0] : '0;
+        2:       x = m1[p];
+        3:       x = m2[p];
+        4:       x = m3[p];
+        default: x = m4[p];
+      endcase
+      if (x.v && x.k == K_LD) begin
+        pip2[x.lq] |= pip[x.lq];
+        pip[x.lq] = 1'b1;
+      end
+    end
+  end
+  a_once :  // a load goes through the pipeline once at a time; only then the state in M4 is its own
+  assert property (@(posedge clk) disable iff (!rst_n) (pip2 & lq_v) == '0)
+  else $error("a load is twice in the pipeline: %h", pip2 & lq_v);
+  a_rpl :  // the load that is chosen is nowhere else
+  assert property (@(posedge clk) disable iff (!rst_n) lp_take |-> !pip[lp_ix] && !(rq_v && rq_ix == lp_ix))
+  else $error("load %0d is started while it runs", lp_ix);
+  a_rs :  // the second place of the replay buffer is only used behind the first
+  assert property (@(posedge clk) disable iff (!rst_n) rs_v |-> rq_v)
+  else $error("replay buffer: hole");
+  a_qrv :  // a replay is alone in its slot
+  assert property (@(posedge clk) disable iff (!rst_n) q_rv |-> FWD_EARLY && q_slot[0] && q_op[0] == '0 && (!lq_v[q_ix] || lq_st[q_ix] == LS_PIPE))
+  else $error("the slot of a replay is not its own");
+  for (genvar i = 0; i < SQ_N; i++) begin : g_an
+    // A register is written at most three cycles after its announcement, unless that is taken back.  So a load that starts too early
+    // does so only a few times.
+    a_an :
+    assert property (@(posedge clk) disable iff (!rst_n) (sq_v[i] && sq_an[i] && !sq_dwr[i]) [* 2] |=> !sq_v[i] || !sq_an[i] || sq_dwr[i])
+    else $error("store %0d: its data have been announced and do not come", i);
+  end
+  // A load that has its data in M3 has taken them from the youngest older store that writes one of its bytes, or there is none.  Stores
+  // without address do not count here: they look for the load later.
+  logic [NLP-1:0][SQ_N-1:0] x3_c;  // stores with an address and the same lower bits, seen in M2
+  logic [NLP-1:0] x3_bad;
+  always_ff @(posedge clk)
+    for (int p = 0; p < NLP; p++)
+      for (int i = 0; i < SQ_N; i++) begin
+        sqt_t d;
+        d = m2[p].sq - {sq_wr[i], SQ_W'(i)};
+        x3_c[p][i] <= sq_v[i] && d != '0 && 32'(d) <= SQ_N && !sq_amo[i] && !sq_fen[i] && sq_lo[i] && sq_va[i][11:3] == m2[p].va[11:3] &&
+            (sq_msk[i] & bmask(
+            m2[p].op[1:0], m2[p].va[2:0]
+        )) != '0;
+      end
+  always_comb
+    for (int p = 0; p < NLP; p++) begin
+      sqt_t d, n;
+      logic [SQ_N-1:0] e;
+      n = '1;
+      e = '0;
+      for (int i = 0; i < SQ_N; i++) begin
+        d = m3[p].sq - {sq_wr[i], SQ_W'(i)};
+        if (x3_c[p][i] && d < n && !(sq_pok[i] && sq_pa[i] != m3_pa[p][PAW-1:12])) begin
+          n = d;
+          e = SQ_N'(1) << i;
+        end
+      end
+      x3_bad[p] = m3_alive[p] & (m3[p].k == K_LD) & m3_ok[p] & ((e != '0) ? ~m3_fwd[p] | (m3_sfo[p] != e) : m3_fwd[p]);
+    end
+  a_fwd :
+  assert property (@(posedge clk) disable iff (!rst_n) x3_bad == '0)
+  else $error("a load takes its data from the wrong place: port %b", x3_bad);
+  for (genvar p = 0; p < NLP; p++) begin : g_pr
+    logic [63:0] x_d;
+    always_ff @(posedge clk) x_d <= m3_dw[p];
+    a_dat :  // the data are those that the queue has or gets
+    assert property (@(posedge clk) disable iff (!rst_n) m3_alive[p] && m3_ok[p] && m3_fwd[p] |=> !sq_v[m4_sft[p][SQ_W-1:0]] || (
+        sq_dok[m4_sft[p][SQ_W-1:0]] && sq_dat[m4_sft[p][SQ_W-1:0]] == x_d))
+    else $error("load on port %0d: other data than those of the store", p);
+  end
+  for (genvar p = 0; p < NLP; p++) begin : g_ut
+    a_ut :  // the store that a load waits for is one that is older and has no address
+    assert property (@(posedge clk) disable iff (!rst_n) m3[p].v && m3_unk[p] |-> $onehot(m3_uo[p]))
+    else $error("load on port %0d: no single store without address", p);
+  end
+`endif
 
   logic [LQ_N-1:0] lkl;
   logic [LQ_N-1:0] lcm;
@@ -1029,6 +1370,8 @@ module lv_lsu
       lq_v <= '0;
       lq_exec <= '0;
       lq_fwv <= '0;
+      lq_wa <= '0;
+      lq_sk <= '0;
       lhd <= '0;
       ltl <= '0;
       for (int i = 0; i < LQ_N; i++) lq_st[i] <= LS_IDLE;
@@ -1053,8 +1396,18 @@ module lv_lsu
             lq_st[m4[p].lq]  <= LS_SQ;
             lq_wsq[m4[p].lq] <= m4_sft[p];
             lq_cov[m4[p].lq] <= m4_cov[p];
-          end else if (m4_dep[p]) lq_st[m4[p].lq] <= LS_STA;
-          else if (mq_full) lq_st[m4[p].lq] <= LS_MFULL;
+            // one store is passed at a time; the load waits until a second one has left the queue
+            lq_sk[m4[p].lq]  <= FWD_SKIP & m4_pgm[p] & ~m4[p].sk;
+            if (!m4_pgm[p]) lq_wa[m4[p].lq] <= 1'b0;  // the predictor has heard of it
+          end else if (m4_dep[p]) begin
+            lq_st[m4[p].lq] <= LS_STA;
+            lq_wa[m4[p].lq] <= 1'b1;
+            if (DEP_ON) lq_wsq[m4[p].lq] <= m4_ut[p];
+            lq_sk[m4[p].lq] <= 1'b0;
+          end else if (m4_skx[p]) begin
+            lq_st[m4[p].lq] <= LS_RDY;
+            lq_sk[m4[p].lq] <= 1'b0;
+          end else if (mq_full) lq_st[m4[p].lq] <= LS_MFULL;
           else begin
             lq_st[m4[p].lq] <= LS_MSHR;
             lq_id[m4[p].lq] <= mq_id;
@@ -1077,6 +1430,8 @@ module lv_lsu
       if (dp_lw[s]) begin
         lq_exec[dp_lq[s][LQ_W-1:0]] <= 1'b0;
         lq_fwv[dp_lq[s][LQ_W-1:0]]  <= 1'b0;
+        lq_wa[dp_lq[s][LQ_W-1:0]]   <= 1'b0;
+        lq_sk[dp_lq[s][LQ_W-1:0]]   <= 1'b0;
         lq_st[dp_lq[s][LQ_W-1:0]]   <= LS_IDLE;
       end
     end
@@ -1092,6 +1447,8 @@ module lv_lsu
         lq_fp[dp_lq[s][LQ_W-1:0]]   <= dp_rdfp[s];
         lq_sq[dp_lq[s][LQ_W-1:0]]   <= dp_sq[s];
         lq_dep[dp_lq[s][LQ_W-1:0]]  <= dp_dep[s];
+        lq_dlo[dp_lq[s][LQ_W-1:0]]  <= dp_dlo[s];
+        lq_dhi[dp_lq[s][LQ_W-1:0]]  <= dp_dhi[s];
         lq_hash[dp_lq[s][LQ_W-1:0]] <= dp_hash[s];
       end
 
@@ -1121,19 +1478,23 @@ module lv_lsu
 
   // ---- store data capture
   // pick an entry and its register | read the register file | write the queue
-  logic se_v, sd_v, sd_p;
-  logic [SQ_W-1:0] se_x, sd_ix, sd_px;
-  logic [SQ_N-1:0] sdc, sdo, sdh;
+  // FWD_EARLY: the register is picked while it is written.  The announcement of its data can be taken back at this moment.  That is
+  // late, so it does not take part in the choice: the register is just not read then.
+  logic sd_p;
+  logic [SQ_W-1:0] sd_px;
+  logic [SQ_N-1:0] sdc, sdo, sdh, sdn;
   ptag_t se_tag, sd_tag;
-  logic [63:0] sd_d;
   always_comb begin
-    for (int i = 0; i < SQ_N; i++)
-    sdc[i] = sq_v[i] & sq_dwr[i] & ~sq_dok[i] & ~sq_fen[i] & ~sq_lr[i] & ~(se_v && se_x == SQ_W'(i)) & ~(sd_v && sd_ix == SQ_W'(i));
+    for (int i = 0; i < SQ_N; i++) begin
+      sdc[i] = sq_v[i] & (sq_dwr[i] | (FWD_EARLY & sq_aq[i])) & ~sq_dok[i] & ~sq_fen[i] & ~sq_lr[i] & ~(se_v && se_x == SQ_W'(i)) &
+          ~(sd_v && sd_ix == SQ_W'(i));
+      sdn[i] = FWD_EARLY & ~sq_dwr[i] & ldv_hit(sq_al[i], cancel);
+    end
     sdo   = sdc & ~thm(sh);
-    sd_p  = |sdc;
     sd_px = '0;
     for (int i = SQ_N - 1; i >= 0; i--) if ((|sdo) ? sdo[i] : sdc[i]) sd_px = SQ_W'(i);
     for (int i = 0; i < SQ_N; i++) sdh[i] = sd_px == SQ_W'(i);
+    sd_p = (|sdc) & ~(|(sdh & sdn));
   end
   logic [SQ_N-1:0][$bits(ptag_t)-1:0] dtg;
   always_comb for (int i = 0; i < SQ_N; i++) dtg[i] = sq_dtag[i];
@@ -1148,9 +1509,17 @@ module lv_lsu
   assign std_tag = se_tag;
   always_ff @(posedge clk) begin
     se_tag <= sd_tag;
-    sd_d   <= std_data;
+    case (sq_sz[se_x])
+      2'd0:    sd_d <= {8{std_data[7:0]}};
+      2'd1:    sd_d <= {4{std_data[15:0]}};
+      2'd2:    sd_d <= {2{std_data[31:0]}};
+      default: sd_d <= std_data;
+    endcase
   end
 `ifndef SYNTHESIS
+  a_se :  // the register has been written before it is read
+  assert property (@(posedge clk) disable iff (!rst_n) se_v |-> sq_dwr[se_x] || !sq_v[se_x])
+  else $error("store %0d: its register is read before it is written", se_x);
   for (genvar p = 0; p < NMP; p++) begin : g_awr
     a_wr :
     assert property (@(posedge clk) disable iff (!rst_n) (!m2[p].v || m2_wr[p] == ((m2[p].k == K_STA) & ~m2[p].lr)) && dt_wr[p] == m2_wr[p]);
@@ -1196,26 +1565,24 @@ module lv_lsu
           assert (!(se_v && se_x == dp_sq[s][SQ_W-1:0]) && !(sd_v && sd_ix == dp_sq[s][SQ_W-1:0]))
           else $error("store data for an entry that is allocated");
 `endif
-  logic [63:0] sd_rep;
-  always_comb
-    case (sq_sz[sd_ix])
-      2'd0:    sd_rep = {8{sd_d[7:0]}};
-      2'd1:    sd_rep = {4{sd_d[15:0]}};
-      2'd2:    sd_rep = {2{sd_d[31:0]}};
-      default: sd_rep = sd_d;
-    endcase
 
-  // ---- completion towards the ROB
+  // ---- completion towards the ROB, one store per cycle.  FWD_EARLY: the oldest goes first, because the commit waits for it.  Without
+  // that it is the one with the lowest index, which is not the oldest when the queue has wrapped around.  The kill is late: it does
+  // not take part in the choice, a store that dies in this cycle is just not reported.
   logic            cs_v;
   logic [SQ_W-1:0] cs_ix;
-  logic [SQ_N-1:0] csc;
+  logic [SQ_N-1:0] csc, cso, cs_kl;
   always_comb begin
-    for (int i = 0; i < SQ_N; i++)
-    csc[i] = sq_v[i] & ~sq_rep[i] & ~sq_fen[i] & ((sq_amo[i] & ~sq_cbz[i]) ? sq_perf[i] : (sq_pok[i] & sq_dok[i]))
-             & ~is_killed(kill, sq_rob[i]);
+    for (int i = 0; i < SQ_N; i++) begin
+      cs_kl[i] = is_killed(kill, sq_rob[i]);
+      csc[i] = sq_v[i] & ~sq_rep[i] & ~sq_fen[i] & ((sq_amo[i] & ~sq_cbz[i]) ? sq_perf[i] : (sq_pok[i] & sq_dok[i]))
+             & (FWD_EARLY | ~cs_kl[i]);
+    end
+    // from the head to the end of the queue: these are older than those from its beginning on
+    cso   = csc & ~thm(sh) & {SQ_N{FWD_EARLY}};
     cs_v  = |csc;
     cs_ix = '0;
-    for (int i = SQ_N - 1; i >= 0; i--) if (csc[i]) cs_ix = SQ_W'(i);
+    for (int i = SQ_N - 1; i >= 0; i--) if ((|cso) ? cso[i] : csc[i]) cs_ix = SQ_W'(i);
   end
   logic cpq_v;
   rob_t cpq_rob;
@@ -1224,7 +1591,7 @@ module lv_lsu
       cpq_v   <= 1'b0;
       cpq_rob <= '0;
     end else begin
-      cpq_v   <= cs_v;
+      cpq_v   <= cs_v & ~(FWD_EARLY & cs_kl[cs_ix]);
       cpq_rob <= sq_rob[cs_ix];
     end
   assign cp_st_v   = cpq_v & ~is_killed(kill, cpq_rob);
@@ -1705,7 +2072,7 @@ module lv_lsu
     end
   end
   always_ff @(posedge clk) begin
-    if (sd_v) sq_dat[sd_ix] <= sd_rep;
+    if (sd_v) sq_dat[sd_ix] <= sd_d;
     if (m1_alive[SP] && is_sta(SP, m1[SP])) begin
       sq_va[m1[SP].sq[SQ_W-1:0]]  <= m1[SP].va[VAW-1:0];
       sq_msk[m1[SP].sq[SQ_W-1:0]] <= bmask(m1[SP].op[1:0], m1[SP].va[2:0]);

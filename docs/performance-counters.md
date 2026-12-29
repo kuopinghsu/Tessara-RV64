@@ -198,7 +198,7 @@ Loads, stores, translation and D-cache:
 | | Name | Counts |
 |--:|---|---|
 | 64 | `LD_RETRY` | loads that start again from the load queue |
-| 65 | `LD_WAIT_ST` | attempts of loads that have to wait for the data of an older store, or for a fence, lr, sc, atomic or cache-block instruction before them |
+| 65 | `LD_WAIT_ST` | attempts of loads that cannot take the data of an older store (not there yet, not all bytes, or another page), or that wait for a fence, lr, sc, atomic or cache-block instruction before them |
 | 66 | `LD_WAIT_STA` | attempts of loads that have to wait for the addresses of older stores |
 | 67 | `MISS_WAIT` | attempts of misses that find all miss registers in use |
 | 68 | `DTLB_ST` | stores that retire and had no translation in the first-level TLB |
