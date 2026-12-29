@@ -69,7 +69,7 @@ def t_registers():
     d.mem(s.sym["go_flag"], 1); wfi(s); end(s)
 
 def t_memory():
-    """program buffer: loads, stores, exceptions, autoexec; MPRV"""
+    """program buffer: loads, stores, exceptions, autoexec; MPRV; pointer masking"""
     s = Sim(SIM, JTAG, COSIM); d = s.d; S = s.sym; d.attach(); d.t.idle(6000); d.halt(); pc = d.reg(DPC)
     eq(d.mem(S["data"]), 0x1122334455667788, "load"); eq(d.mem(S["data"] + 9, size=1), 0xff, "byte") ; eq(d.mem(S["data"] + 2, size=2), 0x5566, "half")
     for k, (z, v) in enumerate(((8, 0x0123456789abcdef), (4, 0x89abcdef), (2, 0xbeef), (1, 0x5a))):
@@ -85,7 +85,17 @@ def t_memory():
     # MPRV with MPP = U: only counts with dcsr.mprven; U mode cannot read if the PMP is closed
     m = d.reg(0x300); q = d.reg(0x3a0); d.reg(0x3a0, 0); d.reg(0x300, m & ~0x1800 | 1 << 17); eq(d.mem(S["data"]), 0x1122334455667788, "MPRV is ignored")
     x = d.x(8); d.x(8, S["data"]); d.reg(DCSR, d.reg(DCSR) | 1 << 4); d.program(0x00043483); eq(d.execute(), 3, "MPRV with mprven")
-    d.reg(DCSR, d.reg(DCSR) & ~(1 << 4)); d.x(8, x); d.x(9, 0x1234567890abcdef); d.reg(0x300, m); d.reg(0x3a0, q)
+    # pointer masking: the setting of M mode, with mprven that of the mode in MPP
+    def tagged(tag):
+        d.x(8, S["data"] ^ tag << 48); d.x(9, 0); e = d.execute(); return "error %d" % e if e else d.x(9)
+    d.reg(0x3a0, q)
+    for mm, um, dbg, usr in (0, 0, 0, 0), (2, 0, 0xfe00, 0), (3, 2, 0xffff, 0xfe00), (0, 3, 0, 0xffff):
+        d.reg(0x747, mm << 32); d.reg(0x10a, um << 32); eq(d.reg(0x747), mm << 32, "mseccfg"); eq(d.reg(0x10a), um << 32, "senvcfg")
+        for prven, may in (0, dbg), (1 << 4, usr):
+            d.reg(DCSR, d.reg(DCSR) & ~(1 << 4) | prven)
+            for t in 0, 0x8000, 0x0200, 0x00ff, 0xa5a5: eq(tagged(t), "error 3" if t & ~may else 0x1122334455667788, "load with the tag %#x" % t)
+    d.reg(0x747, 0); d.reg(0x10a, 0)
+    d.reg(DCSR, d.reg(DCSR) & ~(1 << 4)); d.x(8, x); d.x(9, 0x1234567890abcdef); d.reg(0x300, m)
     d.mem(S["go_flag"], 1); wfi(s); end(s)
 
 def t_steps():
