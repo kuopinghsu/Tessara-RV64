@@ -119,8 +119,9 @@ module lv_dcache
     output dc_dat_req_t [  NLP-1:0]          dat_req,
     input  dc_dat_rd_t  [  NLP-1:0]          dat_rd
 );
-  localparam int unsigned W  = DC_WAYS;
+  localparam int unsigned W = DC_WAYS;
   localparam int unsigned WW = $clog2(W);
+  localparam int unsigned UTG_W = TAG_W - PTG_W;  // tag without its low bits
 
   // way, binary and one-hot
   function automatic logic [W-1:0] oh(input logic [WW-1:0] x);
@@ -203,7 +204,7 @@ module lv_dcache
   logic [NEV-1:0] ev_v, ev_aw, ev_cb;
   logic [NEV-1:0][3:0] ev_got;
   logic [NEV-1:0][KEY_W-1:0] ev_key;  // known at once, the rest of the address only with the first beat
-  logic [NEV-1:0][DTG_W-1:0] ev_tag;
+  logic [NEV-1:0][UTG_W-1:0] ev_tag;
   logic [NEV-1:0] ev_st;  // cbo.clean: the line stays in the cache, in this way
   logic [NEV-1:0][WW-1:0] ev_wy;
   logic [3:0][127:0] ev_dat[0:NEV-1];
@@ -366,15 +367,16 @@ module lv_dcache
   logic [PAW-1:6] fa_0;
   logic [PAW-1:12] fa_1;  // address of the line that is filled
   logic [WB_N-1:0][SET_W-1:0] wset;
-  assign wa_p = wadr[i1.p_e];
-  assign wa_w = wadr[i1.w_e];
-  assign wa_0 = wadr[i0.w_e];
-  assign fa_0 = mline[i0.m];
+  assign wa_p  = wadr[i1.p_e];
+  assign wa_w  = wadr[i1.w_e];
+  assign wa_0  = wadr[i0.w_e];
+  assign fa_0  = mline[i0.m];
   assign i0_wo = oh(i0.w_v ? wway[i0.w_e] : i0.way);
   always_ff @(posedge clk) begin
     i1_wo <= i0_wo;
     fa_1  <= fa_0[PAW-1:12];
-    for (int k = 0; k < NMSHR; k++) for (int b = 0; b < 4; b++) i1_fs[k][b] <= i0.fill & (i0.m == MSW'(k)) & (i0.beat == 2'(b));
+    for (int k = 0; k < NMSHR; k++)
+    for (int b = 0; b < 4; b++) i1_fs[k][b] <= i0.fill & (i0.m == MSW'(k)) & (i0.beat == 2'(b));
     for (int e = 0; e < WB_N; e++) i1_ws[e] <= i0.w_v & (i0.w_e == WB_W'(e));
   end
   always_comb
@@ -391,7 +393,7 @@ module lv_dcache
       tag_req[c].we    = t_we;
       tag_req[c].wmask = i1_wo;
       tag_req[c].addr  = t_set[c];
-      tag_req[c].wdata = {W{fa_1[PAW-1:12+PTG_W]}};
+      tag_req[c].wdata = {W{fa_1[PAW-1-:DTG_W]}};
     end
 
   logic       [  W-1:0] d_we;
@@ -402,7 +404,8 @@ module lv_dcache
     d_we = {W{i1.fill | i1.w_v}} & i1_wo;
     d_ms = {16{i1.fill}};
     d_wd = '0;
-    for (int k = 0; k < NMSHR; k++) for (int b = 0; b < 4; b++) d_wd |= {128{i1_fs[k][b]}} & mdat[k][b];
+    for (int k = 0; k < NMSHR; k++)
+    for (int b = 0; b < 4; b++) d_wd |= {128{i1_fs[k][b]}} & mdat[k][b];
     for (int e = 0; e < WB_N; e++) begin
       d_ms |= {16{i1_ws[e]}} & wmsk[e];
       d_wd |= {128{i1_ws[e]}} & wdat[e];
@@ -513,11 +516,13 @@ module lv_dcache
       hwh <= '0;
     end else begin
       hw <= hw_n;
-      for (int c = 0; c < NLP; c++) for (int w = 0; w < W; w++) hwh[c][w] <= {hw_n[c][w] & m2_hi[c], hw_n[c][w] & ~m2_hi[c]};
+      for (int c = 0; c < NLP; c++)
+      for (int w = 0; w < W; w++) hwh[c][w] <= {hw_n[c][w] & m2_hi[c], hw_n[c][w] & ~m2_hi[c]};
     end
   always_comb
     for (int c = 0; c < NLP; c++)
-      for (int w = 0; w < W; w++) ht[c][w] = hw[c][w] & (tq[c][w] == cpa[c][PAW-1:12+PTG_W]);
+      for (int w = 0; w < W; w++)
+        ht[c][w] = hw[c][w] & (tq[c][w][DTG_W-1-:UTG_W] == cpa[c][PAW-1-:UTG_W]);
 `ifndef SYNTHESIS
   logic [1:0] cbz_q;
   always_ff @(posedge clk or negedge rst_n)
@@ -577,7 +582,7 @@ module lv_dcache
   logic evict_now, evict_go;
   logic evict_q;  // one cycle later: fset and fway have the line, val has it for the last time
   logic [SET_W-1:0] pset;  // set of the line in MSHR fm
-  logic [    W-1:0] vic;  // the way that this line takes, one-hot
+  logic [W-1:0] vic;  // the way that this line takes, one-hot
   always_comb begin
     logic [W-1:0] v;
     for (int w = 0; w < W; w++) v[w] = val[w][cpa[0][11:6]];
@@ -795,7 +800,8 @@ module lv_dcache
     for (int w = 0; w < W; w++) begin
       logic [PTG_W+1:0] q;
       q = '0;
-      for (int s = 0; s < SETS; s++) q |= {(PTG_W + 2) {r[s]}} & {val[w][s], dirty[w][s], ptg[w][s]};
+      for (int s = 0; s < SETS; s++)
+      q |= {(PTG_W + 2) {r[s]}} & {val[w][s], dirty[w][s], ptg[w][s]};
       {ar_v[w], ar_d[w], ar_t[w]} = q;
     end
     rp_n = ar_p;
@@ -809,7 +815,8 @@ module lv_dcache
       // the ways of these lines are known, so nobody has to look for their tags
       for (int e = 0; e < WB_N; e++) t[e] = wown[e] & (wset[e] == pset) & (wway[e] == WW'(w));
       pown[w] <= |t;
-      for (int k = 0; k < NEV; k++) u[k] = ev_v[k] & ev_st[k] & (ev_key[k][SET_W-1:0] == pset) & (ev_wy[k] == WW'(w));
+      for (int k = 0; k < NEV; k++)
+      u[k] = ev_v[k] & ev_st[k] & (ev_key[k][SET_W-1:0] == pset) & (ev_wy[k] == WW'(w));
       pev[w] <= |u;
     end
     if (!rhold) begin
@@ -869,10 +876,10 @@ module lv_dcache
     // dirty line stays there until the line is read, and is read once more behind it: it can have others.
     rhold = (fst == FE_CSCAN) ? i0.w_v | cany : (fst == FE_CEV) & (fcnt == 2'd3);
     case (fst)
-      FE_IDLE: pset_n = fr_v ? fa_r[11:6] : '0;
+      FE_IDLE:  pset_n = fr_v ? fa_r[11:6] : '0;
       FE_CSCAN: pset_n = (i0.w_v | cany) ? fset : pset + 1'b1;
-      FE_CEV: pset_n = (fcnt == 2'd3) ? fset + 1'b1 : fset;
-      default: pset_n = pset;
+      FE_CEV:   pset_n = (fcnt == 2'd3) ? fset + 1'b1 : fset;
+      default:  pset_n = pset;
     endcase
   end
 
@@ -967,7 +974,7 @@ module lv_dcache
   always_ff @(posedge clk)
     if (rst_n && fst == FE_PICK) begin
       logic [WW-1:0] x;
-      logic [WW:0] n;
+      logic [  WW:0] n;
       n = 1;
       for (int l = 0; l < WW; l++) n = {n[WW-1:0], plru[pset][n[WW-1:0]]};
       x = n[WW-1:0];
@@ -1079,17 +1086,17 @@ module lv_dcache
     un = '0;
     ud = '0;
     for (int c = 0; c < NLP; c++)
-      for (int n = 0; n < WW; n++)
-        for (int w = 0; w < W; w++) begin
-          un[c][(1<<n)|(w>>(WW-n))] |= uo[c][w];
-          ud[c][(1<<n)|(w>>(WW-n))] |= uo[c][w] & ~1'(w >> (WW - 1 - n));
-        end
+    for (int n = 0; n < WW; n++)
+    for (int w = 0; w < W; w++) begin
+      un[c][(1<<n)|(w>>(WW-n))] |= uo[c][w];
+      ud[c][(1<<n)|(w>>(WW-n))] |= uo[c][w] & ~1'(w >> (WW - 1 - n));
+    end
   end
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      val <= '0;
+      val   <= '0;
       dirty <= '0;
-      ptg <= '0;
+      for (int w = 0; w < W; w++) ptg[w] <= '0;
       plru <= '0;
       scan_q <= 1'b0;
       cb_q <= 1'b0;
@@ -1278,8 +1285,7 @@ module lv_dcache
       end
       if (i2.w_v) begin
         if (!wjb) wst[i2.w_e] <= W_IDLE;
-        else if (wjl || (evict_now && wlv[i2.w_e]))
-          wst[i2.w_e] <= W_VALID;
+        else if (wjl || (evict_now && wlv[i2.w_e])) wst[i2.w_e] <= W_VALID;
         else wst[i2.w_e] <= W_HIT;
         wmsk[i2.w_e] <= wjm;  // and the bytes of this cycle, see below
       end
@@ -1300,12 +1306,14 @@ module lv_dcache
 `ifndef SYNTHESIS
   logic [WB_N-1:0] wbad;  // after a bus error: the entry has waited for a line that has not come, and wown is wrong until it is probed again
   always_ff @(posedge clk) begin
+    logic [PTG_W-1:0] t;  // of the line that leaves
+    t = ptg[enc(vic)][pset];
     for (int e = 0; e < WB_N; e++)
     if (wst[e] == W_WAITM && !ms_v[wmid[e]]) wbad[e] <= merr[wmid[e]];
     if (rst_n && evict_now)
       for (int e = 0; e < WB_N; e++)
       a_own :
-      assert (!(wown[e] && !wbad[e] && wset[e] == pset && wadr[e][12+:PTG_W] == ptg[enc(vic)][pset]))
+      assert (!(wown[e] && !wbad[e] && wset[e] == pset && wadr[e][12+:PTG_W] == t))
       else $error("a line leaves the cache before the store that has waited for it");
   end
 `endif
@@ -1356,7 +1364,7 @@ module lv_dcache
       end
       if (i3.ev) begin
         ev_got[i3.eb][i3.beat] <= 1'b1;
-        if (i3.first) ev_tag[i3.eb] <= tq[0][i3.way];
+        if (i3.first) ev_tag[i3.eb] <= tq[0][i3.way][DTG_W-1-:UTG_W];
       end
       if (aw_valid && aw_ready) begin
         ev_aw[eva] <= 1'b1;

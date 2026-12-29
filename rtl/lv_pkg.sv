@@ -224,15 +224,17 @@ package lv_pkg;
 `ifndef LV_DC_WAYS
   `define LV_DC_WAYS 4
 `endif
-  localparam int unsigned IC_WAYS = `LV_IC_WAYS;    // power of two; 4 KiB each
-  localparam int unsigned DC_WAYS = `LV_DC_WAYS;    // 4, 8 or 16
-  localparam int unsigned SETS    = 64;
-  localparam int unsigned SET_W   = 6;
-  localparam int unsigned TAG_W   = PAW - 12;
+  localparam int unsigned IC_WAYS = `LV_IC_WAYS;  // power of two; 4 KiB each
+  localparam int unsigned DC_WAYS = `LV_DC_WAYS;  // 4, 8 or 16
+  localparam int unsigned SETS = 64;
+  localparam int unsigned SET_W = 6;
+  localparam int unsigned TAG_W = PAW - 12;
   // The lowest bits of the D-cache tags are flip-flops: they choose the way before the SRAM has delivered
   // the rest of the tag.  No two lines of a set have the same ones (see the fill engine in lv_dcache).
-  localparam int unsigned PTG_W   = 8;
-  localparam int unsigned DTG_W   = TAG_W - PTG_W;  // D-cache tag in the SRAM
+  // With pages at random places, one of 40 full sets of 4 ways would have two such lines.  Twice the
+  // ways need two more bits for the same share.
+  localparam int unsigned PTG_W = 2 * $clog2(DC_WAYS) + 4;  // 8, 10, 12
+  localparam int unsigned DTG_W = TAG_W - 8;  // D-cache tag in the SRAM: without the lowest 8 bits
   // Miss registers of the D-cache: lines on their way from the memory, demand misses and prefetches.  4, 8 or 16
 `ifndef LV_MSHR_N
   `define LV_MSHR_N 8
