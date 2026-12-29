@@ -1,7 +1,8 @@
 # The ways of the D-cache.  Every set has to hold as many lines as the cache has ways, whichever port loads them, and when one more comes, the line that was
 # used first has to go.  Nothing of this changes a value, so it is counted: event 6, lines requested by the data cache.  The program finds the number of
 # ways in one set, 4, 8 or 16, and expects it in all the others; with WAYS it has to be this one.  It goes from the last set to the first one, because the
-# prefetcher follows rising addresses only.
+# prefetcher follows rising addresses only.  A load can run ahead of an instruction that reads or clears the counter.  So the address of every load that
+# follows needs the value that this instruction has read (t2, always 0 after the "and").
   .option norelax
   .option norvc
   .globl _start
@@ -15,7 +16,7 @@
   max   a3, a1, s9                      # behind the last line comes a wrong path: only this line again, and no other one
   sub   a3, s2, a3
   slli  a3, a3, 12
-  add   a3, a3, s0
+  add   a3, a3, t2
   .if \serial
   add   a3, a3, t1
   .endif
@@ -94,13 +95,17 @@ fail:
   j     1b
 
 use:
+  and   t2, a7, x0                      # not before the last value has been read
+  add   t2, t2, s0
   lines 1
   fence
   ret
 
 count:                                  # a7: lines requested by two passes over s2 lines
   fence
-  csrw  mhpmcounter3, x0
+  csrrw t2, mhpmcounter3, x0
+  and   t2, t2, x0
+  add   t2, t2, s0
   lines 0
   lines 0
   fence
