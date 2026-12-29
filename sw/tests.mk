@@ -2,7 +2,7 @@
 DIR_PADS := 0 1 2 3 4 5 6
 PMP_SEEDS ?= 1 2 3 4 5 6 7 8
 # the numbers of events and the cycles that they expect are for the default sizes
-PMU_BIN  := $(if $(strip $(BTB)$(SQ)$(SB)$(ROB)$(OOO)$(DEFS)),,$(BUILD)/tests/pmu.elf $(BUILD)/tests/bpred.elf $(BUILD)/tests/fwd_time.elf)
+PMU_BIN  := $(if $(strip $(BTB)$(SQ)$(SB)$(ROB)$(OOO)$(DEFS)),,$(BUILD)/tests/pmu.elf $(BUILD)/tests/bpred.elf $(BUILD)/tests/fwd_time.elf $(BUILD)/tests/fwd_cnt.elf)
 DIR_BIN  := $(foreach p,$(DIR_PADS),$(BUILD)/tests/bogus_fault_$(p).elf) $(BUILD)/tests/late_store.elf $(BUILD)/tests/page_alias.elf $(BUILD)/tests/fwd.elf $(BUILD)/tests/dc_ways$(if $(strip $(DC))$(if $(strip $(DEFS)),,1),_$(DC_KIB)).elf \
             $(BUILD)/tests/cbo_err.elf $(BUILD)/tests/pmp.elf $(BUILD)/tests/fs_off.elf $(BUILD)/tests/fp_x0.elf $(BUILD)/tests/zfhmin.elf $(BUILD)/tests/fence_csr.elf $(BUILD)/tests/svinval.elf $(BUILD)/tests/cboz.elf $(BUILD)/tests/svnapot.elf $(BUILD)/tests/mem3.elf $(BUILD)/tests/eight.elf $(BUILD)/tests/svpbmt.elf $(BUILD)/tests/zkt.elf $(BUILD)/tests/hpm.elf $(PMU_BIN) $(BUILD)/tests/instret.elf $(BUILD)/tests/bad_addr.elf $(BUILD)/tests/ptrmask.elf $(foreach s,$(PMP_SEEDS),$(BUILD)/tests/pmp_rand_$(s).elf)
 $(BUILD)/tests/bogus_fault_%.elf: sw/tests/bogus_fault.S sw/stress/link.ld
@@ -31,12 +31,15 @@ SAME_BIN := $(BUILD)/tests/same_way.elf $(BUILD)/tests/store_join.elf $(BUILD)/t
 # a line that is written back again while its first write is open, and accesses past the cache to a line that is being written back: slow answers, a bus that swaps writes, a bus that
 # takes few addresses
 EVICT_OPT := --wlat_150 --mix_--wlat_150 --lat_5_--mix_--wlat_60 --rand_--mix_--wlat_40_--awhold_60
+# error answers to writes, of lines and past the cache: the core goes on as if nothing had happened
+WERR_BIN  := $(BUILD)/tests/cbo_evict.elf $(BUILD)/tests/svpbmt.elf $(BUILD)/tests/cbo_err.elf
 directed: $(SIM) $(DIR_BIN) $(DIR_OWN) $(BUILD)/tests/bus_retry.elf $(SAME_BIN) $(BUILD)/tests/cbo_evict.elf
 	@python3 sim/run_tests.py $(SIM) $(BUILD)/tests/results "--cosim" $(DIR_BIN)
 	@for l in $(SAME_LAT); do python3 sim/run_tests.py $(SIM) $(BUILD)/tests/results_lat$$l "--cosim --lat $$l" $(SAME_BIN) || exit 1; done
 	@$(foreach o,$(EVICT_OPT),python3 sim/run_tests.py $(SIM) $(BUILD)/tests/results$(o) "--cosim $(subst _, ,$(o))" $(BUILD)/tests/cbo_evict.elf $(BUILD)/tests/svpbmt.elf &&) true
 	@python3 sim/run_tests.py $(SIM) $(BUILD)/tests/results "--errline 0x80100000" $(DIR_OWN)
 	@python3 sim/run_tests.py $(SIM) $(BUILD)/tests/results "--errline 0x80100000 --errn 5" $(BUILD)/tests/bus_retry.elf
+	@python3 sim/run_tests.py $(SIM) $(BUILD)/tests/results_werr "--cosim --werr --mix" $(WERR_BIN)
 .PHONY: directed
 
 # every CSR address in M, S and U mode, with counters, floating point and traps of satp on and off: read, write patterns, read back

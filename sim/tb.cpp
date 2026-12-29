@@ -155,7 +155,7 @@ struct Jtag {
 static void usage() {
   printf("tb_top [options] [file.elf]\n"
     "  --bin file@addr      load a raw image (repeatable)\n  --boot addr          first pc (default: ELF entry or 0x80000000)\n  --mem MB             memory size (256)\n"
-    "  --lat N              cycles from read request to first beat (60)\n  --ddr5 LIST          DDR5 memory instead of the fixed latency, such as 5600B,clk=600,ch=1; \"on\" for the defaults (see below)\n  --rand               random AXI back pressure\n  --wlat N             cycles from the last beat of a write to its answer (4)\n  --mix                writes with different ids are carried out and answered in any order, each within twice that time, as AXI allows\n  --awhold N           after the address of a write the bus takes no other one for up to N cycles\n  --errline addr       reads of this cache line are answered with an error\n  --errn N             ... only the first N of them\n  --max N              stop after N cycles\n"
+    "  --lat N              cycles from read request to first beat (60)\n  --ddr5 LIST          DDR5 memory instead of the fixed latency, such as 5600B,clk=600,ch=1; \"on\" for the defaults (see below)\n  --rand               random AXI back pressure\n  --wlat N             cycles from the last beat of a write to its answer (4)\n  --mix                writes with different ids are carried out and answered in any order, each within twice that time, and the beats of reads with different ids come mixed, as AXI allows\n  --awhold N           after the address of a write the bus takes no other one for up to N cycles\n  --errline addr       reads of this cache line are answered with an error\n  --errn N             ... only the first N of them\n  --werr               about half of the writes are answered with an error, although they are carried out: the core ignores it\n  --max N              stop after N cycles\n"
     "  --cosim              compare every instruction with Spike\n  --tdiv N             core cycles per mtime tick (100)\n  --no-ff              do not fast-forward time during WFI\n  --ff N               mtime ticks per cycle during WFI (1)\n"
     "  --uart-log file      copy of the console output\n  --stdin              connect the terminal to the UART\n  --send text          type text (\\n allowed) after --expect was printed\n  --expect text        see --send; without --send: stop there\n"
     "  --btrace file        committed branches and jumps, for sim/bpmodel.cpp (window: --log-from/--log-to)\n"
@@ -236,7 +236,7 @@ struct Own {
 
 int main(int argc, char** argv) {
   std::string elf, uartlog, wave, clog, btr, send, ddrs = getenv("LV_DDR5") ? getenv("LV_DDR5") : ""; std::vector<std::pair<std::string,uint64_t>> bins; uint64_t boot = 0, maxc = ~0ull, tdiv = 100, lat = 60, lf = 0, lt = ~0ull, wf = 0, wt = ~0ull, statn = 0;
-  uint64_t ffn = 1, errline = 0, errn = ~0ull, wlat = 4, awhold = 0, aw_at = 0; bool mix = false; int jport = -1; bool gate = false; int off = 0; uint64_t ngate = 0;
+  uint64_t ffn = 1, errline = 0, errn = ~0ull, wlat = 4, awhold = 0, aw_at = 0; bool mix = false, werr = false; int jport = -1; bool gate = false; int off = 0; uint64_t ngate = 0;
   bool cosim = false, randbp = false, ff = true, use_stdin = false, stats = false, quiet = false, events = false; Own own; int seed = 1;
   for (int i = 1; i < argc; i++) { std::string a = argv[i]; auto nx = [&] { if (++i >= argc) { usage(); exit(2); } return std::string(argv[i]); }; auto nn = [&] { return strtoull(nx().c_str(), 0, 0); };
     if (a == "--bin") { auto s = nx(); auto k = s.rfind('@'); bins.push_back({s.substr(0, k), strtoull(s.c_str() + k + 1, 0, 0)}); }
@@ -245,7 +245,7 @@ int main(int argc, char** argv) {
     else if (a == "--send") { auto s = nx(); for (size_t k = 0; k < s.size(); k++) if (s[k] == '\\' && k + 1 < s.size() && s[k+1] == 'n') { send += '\n'; k++; } else send += s[k]; }
     else if (a == "--expect") uart.expect = nx(); else if (a == "--log") clog = nx(); else if (a == "--btrace") btr = nx(); else if (a == "--log-from") lf = nn(); else if (a == "--log-to") lt = nn();
     else if (a == "--wave") wave = nx(); else if (a == "--wave-from") wf = nn(); else if (a == "--wave-to") wt = nn(); else if (a == "--seed") seed = nn(); else if (a == "--stats") stats = true; else if (a == "--events") events = true; else if (a == "--stat-every") statn = nn(); else if (a == "--quiet") quiet = true;
-    else if (a == "--errline") errline = nn(); else if (a == "--errn") errn = nn(); else if (a == "--jtag") jport = nn(); else if (a == "--jtag-wait") jtag.wait = true; else if (a == "--gate") gate = true;
+    else if (a == "--errline") errline = nn(); else if (a == "--errn") errn = nn(); else if (a == "--werr") werr = true; else if (a == "--jtag") jport = nn(); else if (a == "--jtag-wait") jtag.wait = true; else if (a == "--gate") gate = true;
     else if (a[0] == '+') continue; else if (a[0] == '-') { usage(); return 2; } else elf = a; }
   if (gate && (use_stdin || !send.empty())) { fprintf(stderr, "--gate does not work with --stdin and --send\n"); return 2; }
   rng += seed * 0x9E3779B97F4A7C15ull;
@@ -309,7 +309,7 @@ int main(int argc, char** argv) {
     bool stallr = randbp && (rnd() & 3) == 0, stalla = randbp && (rnd() & 3) == 0, stallw = randbp && (rnd() & 3) == 0;
     if (ddr) { ddr->tick(cyc); for (auto& d : ddr->done) for (auto& r : rq) if (r.seq == d.first) r.due = d.second; ddr->done.clear(); }      // a read forgotten by a reset is not found
     t->arready = rq.size() < 32 && !stalla && (!ddr || ddr->rd_room()); t->awready = wq.size() < 8 && cyc >= aw_at && !(randbp && (rnd() & 3) == 0) && (!ddr || ddr->wr_room(wq.size())); t->wready = !wq.empty() && !stallw;
-    if (cur < 0 && !stallr) { for (size_t i = 0; i < rq.size(); i++) if (rq[i].due <= cyc) { bool older = false; for (size_t k = 0; k < i; k++) if (rq[k].id == rq[i].id) older = true; if (older) continue; cur = i; if (!randbp || (rnd() & 1)) break; } }
+    if (cur < 0 && !stallr) { for (size_t i = 0; i < rq.size(); i++) if (rq[i].due <= cyc) { bool older = false; for (size_t k = 0; k < i; k++) if (rq[k].id == rq[i].id) older = true; if (older) continue; cur = i; if (!(randbp || mix) || (rnd() & 1)) break; } }
     static bool rhold = false;
     t->rvalid = cur >= 0 && (rhold || !stallr);
     if (t->rvalid) {
@@ -325,14 +325,14 @@ int main(int argc, char** argv) {
       bool older = false; for (size_t k = 0; k < i; k++) if (bdue[k].second == bdue[i].second) older = true;
       if (older) continue;
       bcur = i; if (!mix || (rnd() & 1)) break; }
-    t->bvalid = bcur >= 0; if (t->bvalid) { t->bid = bdue[bcur].second; t->bresp = 0; }
+    t->bvalid = bcur >= 0; if (t->bvalid) { t->bid = bdue[bcur].second; t->bresp = werr && !((bdue[bcur].first + t->bid) & 1) ? 2 + (bdue[bcur].first >> 1 & 1) : 0; }      // the same as long as it waits
     // ---------------------------------------------------------- interrupts
     plic.level(10, uart.irq());
     t->mtime = mt; t->irq_msip = msip & 1; t->irq_mtip = mt >= mtimecmp; t->irq_meip = plic.best(0) != 0; t->irq_seip = plic.best(1) != 0;
     t->eval();
     // ----------------------------------------------------- sample handshakes
     rhold = t->rvalid && !t->rready;
-    if (t->rvalid && t->rready) { auto& r = rq[cur]; if (r.beat == r.len) { if (!r.io && (r.addr & ~63ull) == errline && errn) errn--; rq.erase(rq.begin() + cur); cur = -1; } else r.beat++; }
+    if (t->rvalid && t->rready) { auto& r = rq[cur]; if (r.beat == r.len) { if (!r.io && (r.addr & ~63ull) == errline && errn) errn--; rq.erase(rq.begin() + cur); cur = -1; } else { r.beat++; if (mix) cur = -1; } }      // with --mix the next beat can belong to another read
     if (t->bvalid && t->bready) {
       auto& w = bdat[bcur]; for (size_t k = 0; k < w.d.size(); k++) if (w.m[k] && w.addr + k < BASE + memsz) mem[w.addr + k - BASE] = w.d[k];
       un.erase(bdue[bcur].second); bdat.erase(bdat.begin() + bcur); bdue.erase(bdue.begin() + bcur); bcur = -1;

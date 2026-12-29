@@ -1413,7 +1413,7 @@ module lv_lsu
             lq_id[m4[p].lq] <= mq_id;
           end
           lq_exec[m4[p].lq] <= m4_ok[p];
-          lq_fwv[m4[p].lq]  <= m4_fwd[p];
+          lq_fwv[m4[p].lq]  <= m4_fwd[p] & m4_ok[p];  // not for a load that reads the bus later
           lq_fwt[m4[p].lq]  <= m4_sft[p];
         end
       end

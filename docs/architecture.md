@@ -257,7 +257,8 @@ history predicts; without a match the plain counter does. A new entry is ignored
 * In a short loop many branches are in flight that have all read the same counter before the first of them trains it. If each went on from
   what it had read, all of them together would count as one, and a counter that has just turned would turn back. So the last two writes of
   the tagged tables and of the plain counters are remembered, and a branch goes on from there if its counter is among them
-  (`LV_TRN_LAST`). Without this, CoreMark `-O2` had a third more mispredictions with 2 issues.
+  (`LV_TRN_LAST`). Without this, CoreMark `-O2` has 3.8 instead of 2.1 mispredictions
+  per 1000 instructions with 2 issues.
 * One branch trains in a cycle, so one checkpoint is given free in a cycle. With 4 issues that is not enough for a loop with two branches in
   four instructions, which takes two checkpoints in every cycle. When only a quarter of the checkpoints is left, a second one is given
   free if its branch was predicted right, and this branch trains nothing.

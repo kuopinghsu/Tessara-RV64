@@ -1,5 +1,5 @@
 # Loads that need the bytes of a store shortly before them.  Such a load waits in the load queue, starts before the data are in the
-# store queue, or passes a store that goes to another page (see "Memory ordering" in docs/architecture.md).  Each case runs with
+# store queue, or passes a store that goes to another page (see "Store-to-load forwarding" in docs/architecture.md).  Each case runs with
 # many distances between its instructions, so that each stage of the pipelines meets the others:
 #   1  the data of the store come from a load that misses the cache: their announcement is taken back
 #   2  store and load are on the wrong path of a branch, and the right path uses the same places of the queues
@@ -10,6 +10,7 @@
 #   7  addresses of stores that come late, at distances from the load that change
 #   8  more stores than the store queue has places, while a load waits
 #   9  floating point: a value of 32 bits has ones above it in the register
+#   10 a store that ends with an access fault, with the offset of the load, alone and behind a store that matches
 # All loads are compared with values that do not come from there, and in lockstep with Spike.
   .option norelax
   .option norvc
@@ -61,7 +62,8 @@
 
 _start:
   li    gp, 3
-  la    t0, fail
+  li    tp, 0
+  la    t0, trap
   csrw  mtvec, t0
   li    t0, -1
   csrw  pmpaddr0, t0
@@ -69,9 +71,11 @@ _start:
   csrw  pmpcfg0, t0
   li    t0, 0x80                       # cbo.zero in S mode
   csrs  menvcfg, t0
-  la    t1, root                       # pages of 1 GiB: devices, memory, and the memory once more
+  la    t1, root                       # pages of 1 GiB: devices, addresses behind the memory, memory, and the memory once more
   li    t0, 0xc7
   sd    t0, 0(t1)
+  li    t0, 0x300000c7
+  sd    t0, 8(t1)
   li    t0, 0x200000cf
   sd    t0, 16(t1)
   li    t0, 0x200000c7
@@ -504,10 +508,52 @@ _start:
   .endr
   addi  s4, s4, -1
   bnez  s4, 1b
+  next
+
+  # ---- 10: a division keeps the stores from their traps; a2 is what 0(s0) has
+  li    a0, 0x70000000                 # physical address 0xf0000000, neither memory nor device
+  mv    a2, s5
+  sd    a2, 0(s0)
+  li    s4, 3
+1:
+  .irp  n, 0, 1, 2, 5
+  li    tp, 2
+  div   a3, s5, s8
+  mv    t1, s5
+  late  t1, \n
+  sd    t1, 0(a0)
+  ld    t3, 0(s0)
+  bne   t3, a2, fail
+  bne   a3, s5, fail
+  rnd
+  div   a3, s5, s8
+  mv    a2, s5
+  not   t2, s5
+  late  a2, \n
+  sd    a2, 0(s0)
+  sd    t2, 0(a0)
+  ld    t3, 0(s0)
+  bne   t3, s5, fail
+  bne   a3, s5, fail
+  bnez  tp, fail
+  rnd
+  .endr
+  addi  s4, s4, -1
+  bnez  s4, 1b
 
   li    gp, 1
   j     done
   .balign 4
+trap:                                  # tp: refused stores that are still to come
+  beqz  tp, fail
+  addi  tp, tp, -1
+  csrr  t6, mcause
+  addi  t6, t6, -7
+  bnez  t6, fail
+  csrr  t6, mepc
+  addi  t6, t6, 4
+  csrw  mepc, t6
+  mret
 fail:
   nop
 done:

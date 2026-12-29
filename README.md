@@ -192,7 +192,7 @@ The table is for the default core with 4 issues. With 2 issues everything but Ze
 68 random programs each.
 
 These results are from a complete run with 8 miss registers and the larger performance monitoring unit. Zephyr and Linux ran with 4 issues only; with 2 issues they passed with the
-version before. Zfhmin, pointer masking, the D-cache of 32 KiB, the faster way from stores to loads with random programs of its own, and 14 more directed tests, most of them for the
+version before. Zfhmin, pointer masking, the D-cache of 32 KiB, the faster way from stores to loads with random programs of its own, and 15 more directed tests, most of them for the
 profile RVB23, came later: the complete run with them has not ended yet.
 
 All of these except `make fpu` run in lockstep with Spike: every committed instruction is

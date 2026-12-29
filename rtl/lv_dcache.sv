@@ -307,7 +307,7 @@ module lv_dcache
     end
   end
   assign wb_empty = ~(|wv);
-  // Work left after the operations of this cycle, which are certain to go.
+  // Work left after the operations of this cycle.  A probe that waits for a prefetch counts one cycle later.
   logic wmore;
   assign wmore = (|(wcanw & (wcanw - 1'b1))) | (|(wcanp & (wcanp - 1'b1)));
   // Decided one cycle ahead.  While it is set nobody else uses the arrays, so a
@@ -335,9 +335,11 @@ module lv_dcache
       end else begin
         is_op.w_v = |wcanw;
         is_op.w_e = wsel_w;
-        is_op.p_v = |wcanp;
+        // A prefetch goes first, there is at most one in six cycles.  A row of stores would keep it away from the lines that they
+        // need next.
+        is_op.p_v = (|wcanp) & ~pf_want;
         is_op.p_e = wsel_p;
-        is_op.f_v = (pf_want & ~(|wcanp)) | (cst == CB_PRB);
+        is_op.f_v = pf_want | (cst == CB_PRB);
       end
     end
   end
