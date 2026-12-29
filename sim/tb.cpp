@@ -385,11 +385,12 @@ int main(int argc, char** argv) {
       ninst++; lastc = cyc; ncm[k]++; if (!t->dbg) own.commit(c.inst);
       if (bt && cyc >= lf && cyc < lt) {      // one record for every control transfer
         if (brv) { br.next = c.pc; fwrite(&br, sizeof br, 1, bt); }
-        // info: 0 conditional, 1 jump, 2 call, 3 return; +4 indirect; +8 compressed
+        // info: 0 conditional, 1 jump, 2 call, 3 return; +4 indirect; +8 compressed; +16 the core predicted it wrong; +32 always,
+        // traces of other simulators do not know that
         // (c.inst is the expanded form of a compressed instruction)
         unsigned x = c.inst, rd = x >> 7 & 31, rs = x >> 15 & 31; int ty = -1; auto lk = [](unsigned r) { return r == 1 || r == 5; };
         switch (x & 0x7f) { case 0x63: ty = 0; break; case 0x6f: ty = lk(rd) ? 2 : 1; break; case 0x67: ty = 4 + (lk(rd) ? 2 : lk(rs) ? 3 : 1); }
-        if (ty >= 0 && c.rvc) ty += 8;
+        if (ty >= 0) ty += (c.rvc ? 8 : 0) + (b(t->c_misp) && ((ty & 7) == 0 || (ty & 4)) ? 16 : 0) + 32;
         brv = ty >= 0; br.pc = c.pc; br.info = ty; br.seq = ninst;
       }
       if (cl && cyc >= lf && cyc < lt) { fprintf(cl, "%" PRIu64 " %d %016" PRIx64 " %08x", cyc, t->prv, c.pc, c.inst); if (c.rdv) fprintf(cl, " %c%d %016" PRIx64, c.fp ? 'f' : 'x', c.rd, c.wd); fputc('\n', cl); }

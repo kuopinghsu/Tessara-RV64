@@ -36,6 +36,7 @@ module tb_top import lv_pkg::*; (
   input  logic          bvalid, output logic bready, input logic [AXI_IDW-1:0] bid, input logic [1:0] bresp,
   // commit
   output logic [3:0]    c_v, c_rdv, c_fp, c_rvc,       // [DW-1:0] are used
+  output logic [3:0]    c_misp,       // branch that was predicted wrong, see --btrace
   output logic [4:0]    c_rd   [0:3],
   output logic [63:0]   c_pc   [0:3],
   output logic [63:0]   c_wd   [0:3],
@@ -144,6 +145,7 @@ module tb_top import lv_pkg::*; (
     .trace_st_v(st_v), .trace_st_pa(st_pa), .trace_st_mask(st_mask), .trace_st_data(st_data), .perf);
 `ifdef LV_GATES
   assign prv = 2'd3;                    // the synthesised core has no names inside
+  assign c_misp = '0;
   assign nstart = '0;
   assign {xtval_v, mtval, stval} = '0;
   always_comb for (int k = 0; k < EVT_N; k++) evs[k] = '0;
@@ -187,6 +189,14 @@ module tb_top import lv_pkg::*; (
       a_slot: assert (6'(ev_a[EV_SLOTS]) == 6'(ev_a[EV_SLOTS_DISP]) + 6'(ev_a[EV_SLOTS_FE]) + 6'(ev_a[EV_SLOTS_BE]) + 6'(ev_a[EV_SLOTS_REC])
                       && ev_a[EV_SLOTS_MEM] <= ev_a[EV_SLOTS_BE]) else $error("slots of dispatch do not add up");
     end
+  // branches that were predicted wrong, by their place in the reorder buffer
+  logic [ROB_N-1:0] mis;
+  always_ff @(posedge clk)
+    for (int n = 0; n < NBR; n++) if (dut.br_v[n]) mis[dut.br_robn[n][ROB_W-1:0]] <= dut.br_misp[n];
+  always_comb begin
+    c_misp = '0;
+    for (int k = 0; k < DW; k++) c_misp[k] = mis[dut.u_rob.h[k]];
+  end
   assign prv = dut.prv;
   assign nstart = 4'($countones({dut.s_v, dut.sm_v, dut.sf_v}));
   assign {xtval_v, mtval, stval} = {1'b1, dut.u_csr.mtval, dut.u_csr.stval};

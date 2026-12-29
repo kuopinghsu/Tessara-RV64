@@ -35,6 +35,7 @@ module tb_top import lv_pkg::*; (
   input  logic          bvalid, output logic bready, input logic [AXI_IDW-1:0] bid, input logic [1:0] bresp,
   // commit
   output logic [3:0]    c_v, c_rdv, c_fp, c_rvc,       // [DW-1:0] are used
+  output logic [3:0]    c_misp,       // branch that was predicted wrong, see --btrace
   output logic [4:0]    c_rd   [0:3],
   output logic [63:0]   c_pc   [0:3],
   output logic [63:0]   c_wd   [0:3],
@@ -86,6 +87,13 @@ module tb_top import lv_pkg::*; (
     end
   assign {tr_v, tr_int, tr_cause, tr_epc} = {u_top.u_core.trace_trap, u_top.u_core.trace_int, u_top.u_core.trace_cause, u_top.u_core.trace_epc};
   assign {st_v, st_pa, st_mask, st_data}  = {u_top.u_core.trace_st_v, u_top.u_core.trace_st_pa, u_top.u_core.trace_st_mask, u_top.u_core.trace_st_data};
+  logic [ROB_N-1:0] mis;  // branches that were predicted wrong, by their place in the reorder buffer
+  always_ff @(posedge clk)
+    for (int n = 0; n < NBR; n++) if (u_top.u_core.br_v[n]) mis[u_top.u_core.br_robn[n][ROB_W-1:0]] <= u_top.u_core.br_misp[n];
+  always_comb begin
+    c_misp = '0;
+    for (int k = 0; k < DW; k++) c_misp[k] = mis[u_top.u_core.u_rob.h[k]];
+  end
   assign prv  = u_top.u_core.prv;
   assign {xtval_v, mtval, stval} = {1'b1, u_top.u_core.u_csr.mtval, u_top.u_core.u_csr.stval};
   assign perf = u_top.u_core.perf;
