@@ -121,7 +121,8 @@ module lv_dcache
   // ==================================================================== state
   logic [W-1:0][SETS-1:0] val, dirty;
   logic [   W-1:0][SETS-1:0][PTG_W-1:0] ptg;  // lowest tag bits
-  logic [SETS-1:0][     2:0]            plru;
+  // tree PLRU in heap order: node 1 is the root, a set bit points to the upper half; bit 0 is not used
+  logic [SETS-1:0][W-1:0] plru;
 
   // MSHRs.  mz: a line of zeros from cbo.zero, newer than the memory
   typedef enum logic [2:0] {
@@ -736,6 +737,8 @@ module lv_dcache
       pown[w] <= |t;
     end
   logic [NLP-1:0] uv;
+  logic [W-1:0] pl;
+  logic [WW:0] pn;  // node of the tree; unsigned: a signed index of WW bits would leave the vector
   always_comb begin
     fr_v = 1'b0;
     fr_m = '0;
@@ -744,7 +747,10 @@ module lv_dcache
       fr_v = 1'b1;
       fr_m = MSW'(k);
     end
-    pway = plru[pset][0] ? {1'b1, plru[pset][2]} : {1'b0, plru[pset][1]};
+    pl = plru[pset];
+    pn = 1;
+    for (int l = 0; l < WW; l++) pn = {pn[WW-1:0], pl[pn[WW-1:0]]};
+    pway = pn[WW-1:0];
     for (int w = W - 1; w >= 0; w--) if (!val[w][pset]) pway = WW'(w);
     for (int w = 0; w < W; w++)
     if (psm[w]) pway = WW'(w);  // two lines with the same low tag bits cannot stay together
@@ -976,9 +982,12 @@ module lv_dcache
       end
       for (int c = 0; c < NLP; c++)
       if (uv[c]) begin
-        plru[us[c]][0] <= ~uw[c][1];
-        if (uw[c][1]) plru[us[c]][2] <= ~uw[c][0];
-        else plru[us[c]][1] <= ~uw[c][0];
+        logic [WW:0] n;
+        n = 1;
+        for (int l = 0; l < WW; l++) begin
+          plru[us[c]][n[WW-1:0]] <= ~uw[c][WW-1-l];
+          n = {n[WW-1:0], uw[c][WW-1-l]};
+        end
       end
     end
   end

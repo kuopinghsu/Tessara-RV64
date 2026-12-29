@@ -69,7 +69,12 @@ SPIKE_CF  := -std=c++2a -O2 -I$(RV)/include -I$(ROOT)/sim
 SPIKE_LF  := -L$(RV)/lib -lriscv -lsoftfloat -Wl,-rpath,$(RV)/lib
 VFLAGS    := --cc --exe --build -j $(JOBS) -O3 $(if $(FAST),--no-assert --x-assign fast --x-initial fast --threads $(THREADS),--assert --x-assign unique --x-initial unique) -Wall $(LINT_OFF) --top-module tb_top \
              -CFLAGS "$(SPIKE_CF) $(if $(TRACE),-DTRACE)" -LDFLAGS "$(SPIKE_LF)" -MAKEFLAGS "OPT_FAST='-O3 $(if $(FAST),$(NATIVE))' OPT_SLOW=-O1"
-WDEF      := $(if $(ISSUE),+define+LV_ISSUE=$(ISSUE)) $(if $(BTB),+define+LV_BTB_N=$(BTB)) $(if $(SQ),+define+LV_SQ_N=$(SQ)) $(if $(SB),+define+LV_SB_N=$(SB)) $(if $(ROB),+define+LV_ROB_N=$(ROB)) $(if $(OOO),+define+LV_OOO=$(OOO))
+# a way has 4 KiB
+DC_W_16   := 4
+DC_W_32   := 8
+DC_W_64   := 16
+DC_W       = $(or $(DC_W_$(strip $(DC))),$(error DC= is the size of the data cache in KiB: 16, 32 or 64))
+WDEF      := $(if $(ISSUE),+define+LV_ISSUE=$(ISSUE)) $(if $(BTB),+define+LV_BTB_N=$(BTB)) $(if $(SQ),+define+LV_SQ_N=$(SQ)) $(if $(SB),+define+LV_SB_N=$(SB)) $(if $(ROB),+define+LV_ROB_N=$(ROB)) $(if $(OOO),+define+LV_OOO=$(OOO)) $(if $(DC),+define+LV_DC_WAYS=$(DC_W))
 # RAMULATOR=1: the simulator also contains the DDR5 controller of Ramulator 2, for DDR5=4800B,model=ramulator, which sets it by itself
 ifneq ($(findstring model=ramulator,$(DDR5)),)
   RAMULATOR := 1
@@ -79,7 +84,7 @@ RAM       := $(BUILD)/ramulator
 # DEFS="+define+X=1 ..." TAG=_name: build a variant in its own directory
 # TOP=1: simulate lv_top, the core with models of its OpenRAM macros
 TB        := $(addprefix $(ROOT)/,$(if $(TOP),$(RTLD)/lv_top.sv $(SIMD)/lvram_model.sv $(SIMD)/tb_lv_top.sv,$(SIMD)/sram_model.sv $(SIMD)/tb_top.sv))
-OBJ       := $(BUILD)/$(if $(TRACE),obj_trace,$(if $(FAST),obj_fast,obj))$(if $(TOP),_top)$(if $(ISSUE),_i$(ISSUE))$(if $(BTB),_b$(BTB))$(if $(SQ),_q$(SQ))$(if $(SB),_s$(SB))$(if $(ROB),_r$(ROB))$(if $(OOO),_o$(OOO))$(if $(RAMULATOR),_ram)$(if $(filter-out rtl,$(RTLD)),_$(subst /,-,$(RTLD)))$(if $(filter-out sim,$(SIMD)),_$(subst /,-,$(SIMD)))$(TAG)
+OBJ       := $(BUILD)/$(if $(TRACE),obj_trace,$(if $(FAST),obj_fast,obj))$(if $(TOP),_top)$(if $(ISSUE),_i$(ISSUE))$(if $(BTB),_b$(BTB))$(if $(SQ),_q$(SQ))$(if $(SB),_s$(SB))$(if $(ROB),_r$(ROB))$(if $(OOO),_o$(OOO))$(if $(DC),_d$(DC))$(if $(RAMULATOR),_ram)$(if $(filter-out rtl,$(RTLD)),_$(subst /,-,$(RTLD)))$(if $(filter-out sim,$(SIMD)),_$(subst /,-,$(SIMD)))$(TAG)
 # DDR5=4800B: every program runs with a DDR5 memory behind the AXI port instead of a fixed latency; more parameters after commas,
 # such as DDR5=5600B,clk=1000,ch=1 (see sim/ddr5.h). The same simulator serves both.
 ifdef DDR5

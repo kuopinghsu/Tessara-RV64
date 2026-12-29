@@ -2526,6 +2526,9 @@ module lv_core
   if (IC_WAYS != 2 ** $clog2(IC_WAYS)) begin : g_e11
     $error("LV_IC_WAYS has to be a power of two");
   end
+  if (DC_WAYS != 4 && DC_WAYS != 8 && DC_WAYS != 16) begin : g_e18
+    $error("LV_DC_WAYS has to be 4, 8 or 16");
+  end
   if (NMSHR != 4 && NMSHR != 8 && NMSHR != 16) begin : g_e13
     $error("LV_MSHR_N has to be 4, 8 or 16");
   end

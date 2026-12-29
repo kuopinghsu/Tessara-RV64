@@ -226,15 +226,17 @@ module lv_top
   end
 
   for (genvar c = 0; c < NLP; c++) begin : g_dcc
-    lvram_dc_tag u_dc_tag (
-        .clk0  (clk),
-        .csb0  (~qdt[c].en),
-        .web0  (~qdt[c].we),
-        .wmask0(qdt[c].wmask),
-        .addr0 (qdt[c].addr),
-        .din0  (qdt[c].wdata),
-        .dout0 (rdt[c])
-    );
+    for (genvar t = 0; t < DC_WAYS / 4; t++) begin : g_t  // each macro has the tags of four ways
+      lvram_dc_tag u_dc_tag (
+          .clk0  (clk),
+          .csb0  (~qdt[c].en),
+          .web0  (~qdt[c].we),
+          .wmask0(qdt[c].wmask[4*t+:4]),
+          .addr0 (qdt[c].addr),
+          .din0  (qdt[c].wdata[4*t+:4]),
+          .dout0 (rdt[c][4*t+:4])
+      );
+    end
     for (genvar w = 0; w < DC_WAYS; w++) begin : g_w
       lvram_dc_dat u_dc_dat (
           .clk0  (clk),

@@ -221,8 +221,11 @@ package lv_pkg;
 `ifndef LV_IC_WAYS
   `define LV_IC_WAYS 8
 `endif
+`ifndef LV_DC_WAYS
+  `define LV_DC_WAYS 4
+`endif
   localparam int unsigned IC_WAYS = `LV_IC_WAYS;    // power of two; 4 KiB each
-  localparam int unsigned DC_WAYS = 4;
+  localparam int unsigned DC_WAYS = `LV_DC_WAYS;    // 4, 8 or 16
   localparam int unsigned SETS    = 64;
   localparam int unsigned SET_W   = 6;
   localparam int unsigned TAG_W   = PAW - 12;
