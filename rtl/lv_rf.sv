@@ -155,10 +155,10 @@ module lv_rf_ram
       s   = '0;
       any = 1'b0;
       for (int k = 0; k < NW; k++)
-        if (w[k].v && w[k].p[IW-1:0] == IW'(i)) begin  // at most one port has a given register (a_w1 in lv_core.sv)
-          s = KW'(k);
-          any = 1'b1;
-        end
+      if (w[k].v && w[k].p[IW-1:0] == IW'(i)) begin  // at most one port has a given register (a_w1 in lv_core.sv)
+        s   = KW'(k);
+        any = 1'b1;
+      end
       if (any) last[i] <= s;
     end
   for (genvar r = 0; r < NR; r++) begin : g_r
@@ -272,7 +272,8 @@ module lv_rf
       if (w[k].v) begin
         logic [63:0] d;
         d = '0;
-        for (int j = 0; j < NW; j++) if (w[j].v && w[j].p[IW-1:0] == w[k].p[IW-1:0]) d = (RAM ? '0 : d) | w[j].data;
+        for (int j = 0; j < NW; j++)
+        if (w[j].v && w[j].p[IW-1:0] == w[k].p[IW-1:0]) d = (RAM ? '0 : d) | w[j].data;
         mem[w[k].p[IW-1:0]] <= d;
       end
 `else
@@ -292,7 +293,8 @@ module lv_rf
 `endif
   // The RAM may return anything for a register that does not exist, only possible before the reset
   logic [NR-1:0] bad;
-  always_comb for (int r = 0; r < NR; r++) bad[r] = rd[r] != m_rd[r] && !(RAM && int'(ra[r][IW-1:0]) >= N);
+  always_comb
+    for (int r = 0; r < NR; r++) bad[r] = rd[r] != m_rd[r] && !(RAM && int'(ra[r][IW-1:0]) >= N);
   a_rf :
   assert property (@(posedge clk) !on || bad == '0);
 `endif

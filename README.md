@@ -23,18 +23,18 @@ A RV64GC core in SystemVerilog, simulated with Verilator. It boots Linux 6.12 to
 ## Results
 
 The default core with 4 issues, simulated with 60 cycles from a read request to the first data beat. The other widths are in the next section.
-The values are from before this core got its [port for store addresses](docs/benchmarks.md#a-port-for-store-addresses), which makes it 1.1 % faster over 12 programs.
 
 | Program | Instructions per cycle | Note |
 |---------|------------------------|------|
-| CoreMark, `-O2` | 2.49 | 8.37 CoreMark/MHz |
-| CoreMark, tuned `-O3` | 2.44 | 8.66 CoreMark/MHz, flags in `sw/coremark.mk` |
-| CoreMark, built by Clang 23 | 2.34 | 10.50 CoreMark/MHz with only 10 iterations; 21 % fewer instructions, see [docs/benchmarks.md](docs/benchmarks.md#coremark-with-clang) |
-| Dhrystone | 2.56 | 5.05 DMIPS/MHz, see below |
-| rsort, multiply, vvadd | 1.94, 3.44, 3.77 | |
+| CoreMark, `-O2` | 2.53 | 8.49 CoreMark/MHz |
+| CoreMark, tuned `-O3` | 2.45 | 8.71 CoreMark/MHz, flags in `sw/coremark.mk` |
+| CoreMark, built by Clang 23 | 2.35 | 10.53 CoreMark/MHz with only 10 iterations; 21 % fewer instructions, see [docs/benchmarks.md](docs/benchmarks.md#coremark-with-clang) |
+| Dhrystone | 2.57 | 5.06 DMIPS/MHz, see below |
+| Embench-IoT 2.0, `-O2` | 2.09 | 3.68 times a Cortex-M4 at the same clock: geometric mean of 19 programs, see [docs/benchmarks.md](docs/benchmarks.md#embench-iot) |
+| rsort, multiply, vvadd | 2.01, 3.45, 3.86 | |
 | mm (double-precision matrix multiply) | 1.55 | 1.82 flops per cycle |
-| qsort, median | 0.74, 1.43 | limited by unpredictable branches |
-| Linux boot and self test | 0.82 | 94.8 million instructions, 116 million cycles; limited by cache misses and branches |
+| qsort, median | 0.74, 1.40 | limited by unpredictable branches |
+| Linux boot and self test | 0.83 | 102.9 million instructions, 125 million cycles; limited by cache misses and branches |
 
 CoreMark is the 2K performance run, with GCC 15.2 and 100 iterations if the table does not say otherwise; all check values are
 correct. It is not an official score: the rules ask for a run of at least 10 seconds, which
@@ -42,7 +42,7 @@ would take hours in simulation. 10 iterations, as in [docs/benchmarks.md](docs/b
 to 2 % less, because the branch predictor is still learning.
 
 All memories start with zeros here, as in [docs/benchmarks.md](docs/benchmarks.md). `make coremark` and `make bench` start the branch predictor with random
-contents instead. That changes CoreMark by less than 0.5 % with GCC (8.34 and 8.63), by about 1 % with Clang and 10 iterations (10.4), and the
+contents instead. That changes CoreMark by less than 0.5 % with GCC, by about 1 % with Clang and 10 iterations, and the
 shortest programs by up to 10 %.
 
 Dhrystone uses the `strcmp` and `strcpy` in `sw/bench/rt.c`, which are written with the
@@ -62,8 +62,9 @@ One source builds three cores: `ISSUE=1`, `2` or `4` sets how many instructions 
 | Clock after the layout, MHz | **612** | **620** | **608** |
 | CoreMark/MHz, `-O2` | 3.28 | 5.84 | 8.23 |
 | CoreMark at this clock | **2,010** | **3,620** | **5,000** |
+| Embench-IoT 2.0 per MHz, Cortex-M4 = 1.00 | 1.52 | 2.58 | 3.68 |
 | Speed over 12 programs at the same clock, 2 issues = 1.00 | 0.62 | 1.00 | 1.27 |
-| Linux boot and self test, instructions per cycle | 0.55 | 0.72 | 0.82 |
+| Linux boot and self test, instructions per cycle | 0.56 | 0.73 | 0.83 |
 | Power with CoreMark at 600 MHz, mW | **642** | **895** | **1,408** |
 | of it logic / clock tree / memories, mW | 364 / 214 / 65 | 532 / 273 / 89 | 839 / 417 / 152 |
 | Die, mm² | **3.88** | **5.00** | **8.49** |
@@ -72,8 +73,8 @@ One source builds three cores: `ISSUE=1`, `2` or `4` sets how many instructions 
 | CoreMark per mm² of the die, more is better | 518 | 724 | 589 |
 | Energy for one CoreMark iteration at 600 MHz, µJ, less is better | 326 | 255 | 285 |
 
-The layouts are from before the core with 4 issues got a [port of its own for store addresses](docs/benchmarks.md#a-port-for-store-addresses). With the port it does 1 % more
-per cycle, has 2 % more logic, and reaches the same clock in the synthesis.
+The layouts are from before the core with 4 issues got a [port of its own for store addresses](docs/benchmarks.md#a-port-for-store-addresses). With the port it does 1.5 % more
+per cycle, has 1.6 % more logic, and reaches the same clock in the synthesis.
 
 ### What the numbers say
 
@@ -160,33 +161,33 @@ Click on it for the full size.
 
 [![Performance matrix: clock, power and area, CoreMark/MHz for all sizes, and instructions per cycle of each program](docs/performance_matrix.png)](docs/performance_matrix.png)
 
-With 100 iterations 1, 2 and 4 issues reach 3.29, 5.89 and 8.37 CoreMark/MHz with `-O2`, and 3.49, 6.16 and 8.66 with `-O3`. All measurements and how they were
+With 100 iterations 1, 2 and 4 issues reach 3.29, 5.89 and 8.49 CoreMark/MHz with `-O2`, and 3.49, 6.16 and 8.71 with `-O3`. All measurements and how they were
 made are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Verification
 
-**The results in this table are from the version before Zicboz, Svpbmt, Svnapot, Zfa and Sscofpmf were added, and before the port for store addresses of the core with 4 issues.**
-The complete run of the present version is not finished yet. It has more tests than the table says: `cboz.S`, `svnapot.S`, `svpbmt.S`, `hpm.S`, `zkt.S`, `eight.S` and `mem3.S` in
-`sw/tests`, random programs with all sizes and types of pages, and `linux/hwtest.c` in the Linux self test.
-
 | Check | Command | Result |
 |-------|---------|--------|
 | riscv-tests, bare metal and with virtual memory | `make isa` | 324 of 324, with four memory timings |
-| Random programs with page faults and interrupts; devices mixed with memory; page tables that change during page walks; cache operations with a DMA device | `make stress STRESS_N=300` | 1200 of 1200, 39 million instructions, 548,000 traps |
+| Random programs with page faults and interrupts; devices and pages that are not cached mixed with memory; page tables with all sizes of pages that change during page walks; cache operations with a DMA device | `make stress STRESS_N=300` | 1200 of 1200, 41 million instructions, 527,000 traps |
 | Decoders against Spike: 55 million encodings in 6 machine states, all compressed instructions | `make decode` | 57 million cases, no difference |
 | All 4096 CSR addresses in M, S and U mode | `make csr` | 16 of 16, 12 million instructions |
 | Floating-point units against SoftFloat | `make fpu FPU_N=10000000` | 10 million results, no difference |
-| Directed tests: bugs found with Linux, Zephyr, random programs, the architecture tests and a review; memory protection, also with random regions; cache operations; Svinval and Zawrs; bus errors | `make directed` | 29 of 29, and one more with 7 memory delays |
+| Directed tests: bugs found with Linux, Zephyr, random programs, the architecture tests and a review; memory protection, also with random regions; cache operations; Svinval, Zawrs, Svnapot, Svpbmt; event counters; instructions with constant time (Zkt); bus errors | `make directed` | 37 of 37, and three more with 7 memory delays |
 | Debugger over JTAG: registers, memory, steps, breakpoints, reset, stopped clock; random programs stopped at any place | `make jtag` | 14 of 14 |
-| RISC-V architecture tests (riscv-arch-test, ACT4) | `make archtest` | 563 of 563, 7.0 million instructions; see below |
-| FreeRTOS, four programs | `make freertos` | 4 of 4, 12 million instructions |
-| Zephyr, 24 of its own tests for the kernel, user mode and memory protection | `make zephyr` | 24 of 24, 150 million instructions, about 1 hour |
-| Linux boot and self test | `make linux-test COSIM=1` | passes, 94.7 million instructions compared |
+| RISC-V architecture tests (riscv-arch-test, ACT4) | `make archtest` | 602 of 602, 7.3 million instructions; see below |
+| FreeRTOS, four programs | `make freertos` | 4 of 4, 14 million instructions |
+| Zephyr, 24 of its own tests for the kernel, user mode and memory protection | `make zephyr` | 24 of 24, 162 million instructions, about 1 hour |
+| Linux boot and self test | `make linux-test COSIM=1` | passes, 102.9 million instructions compared |
 
-The table is for the default core with 2 issues. With 1 and 4 issues, the architecture tests, riscv-tests, directed tests, CSR and debugger
-tests pass as well, and 400 random programs each. Linux also passes with 4 issues; that run was made before the options
-for the reorder buffer and the in-order mode were added. FreeRTOS and Zephyr ran with 2 issues only. The sizes of the reorder buffer and the
-in-order mode are tested with riscv-tests, the directed tests, a few random programs and CoreMark.
+The table is for the default core with 4 issues. With 2 issues all of it passes as well, with 1 issue all but FreeRTOS and Zephyr, which have not run there; both with
+400 random programs. In-order issue, short queues, a core without a store buffer and the sizes of the FPGA system with 4 issues are tested with riscv-tests, the directed tests, a part of the architecture tests and
+68 random programs each.
+
+The last change of the core is a correction in the D-cache: a line that `cbo.clean` has written back, and that a store has changed since, now waits until the first write
+has ended before it is written again. Before, a bus that changes the order of two writes could leave the old data in the memory. The directed tests, the random programs with cache operations,
+the architecture tests for them, Zephyr and Linux with 4 issues ran again with the correction, together with `cbo_evict.S`, a new test with memories that swap writes. The other results are
+from the run before it: the correction changes nothing, not even the number of cycles, unless `cbo.clean` or `cbo.flush` is used.
 
 All of these except `make fpu` run in lockstep with Spike: every committed instruction is
 compared, including its result, traps with `mtval` and `stval`, every access to a device, and the memory at the end.
@@ -259,7 +260,7 @@ make fpga ISSUE=2   # bitstream for the XCKU5P board with Vivado, also on Window
   OpenOCD). With `--jtag-wait` time only passes while the debugger sends something, so runs can be repeated exactly.
   `sim/jtag.py` is a small debugger library in Python. `sw/openocd.cfg` is meant for OpenOCD, but has not been tried with it.
 * `--gate` stops the clock of the core in WFI while no interrupt, bus transfer or debugger needs it, as a system may do.
-* A Linux boot simulates 116 million cycles and takes 20 to 30 minutes, with `ISSUE=2` 131 million and 15 to 20 minutes.
+* A Linux boot simulates 125 million cycles and takes 20 to 30 minutes, with `ISSUE=2` 142 million and 15 to 20 minutes.
 
 Third-party sources are not part of this directory tree. They are expected in `build/dl`:
 

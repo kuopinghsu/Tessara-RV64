@@ -20,7 +20,8 @@
 //   * non-blocking: NMSHR outstanding line fills, critical beat first; loads can take their data
 //     straight from a filling MSHR
 //   * WB_N x 16-byte coalescing write buffer; loads see it as an overlay; can be reduced to one
-//     register (SB_ON)
+//     register (SB_ON); beside a port for store addresses, a store can join an entry even while it
+//     is being written (WJOIN)
 //   * a line that a store has waited for stays until this store is written (wown): lines that have
 //     to share a way, see below, would otherwise replace each other for ever before any store gets
 //     through
@@ -151,14 +152,22 @@ module lv_dcache
     W_WAITM,
     W_FULL
   } wb_e;
-  wb_e            wst [0:WB_N-1];
+  wb_e wst[0:WB_N-1];
   logic [PAW-1:4] wadr[0:WB_N-1];  // see mline
-  logic [   15:0] wmsk[0:WB_N-1];
-  logic [  127:0] wdat[0:WB_N-1];
-  logic [ WW-1:0] wway[0:WB_N-1];
+  logic [15:0] wmsk[0:WB_N-1];
+  logic [127:0] wdat[0:WB_N-1];
+  logic [WW-1:0] wway[0:WB_N-1];
   logic [MSW-1:0] wmid[0:WB_N-1];
   logic [WB_N-1:0] wown;  // the line has come for this store and must not leave before the store is written
   logic wkeep;  // the fill engine has met such a line and waits
+  // A store for an entry that is just being written: the array takes mask and data in i1, so its bytes come too late.
+  // Without a port for store addresses the store waits until the entry is free.  With the port loads start earlier, the
+  // arrays are free more often, entries are written sooner, and that would happen too often.  There the store joins the
+  // entry: the entry keeps these bytes alone and is written once more.
+  localparam bit WJOIN = SB_ON && NSP != 0;
+  logic wjv, wjb;  // a store has joined the entry in i2: before this cycle, up to now
+  logic [15:0] wjm;  // its bytes, if it came before this cycle
+  logic wjl;  // the line of the entry in i2 has been chosen to leave the cache
   wire [WB_N-1:0] wurg = wown & {WB_N{wkeep}};  // it waits for one of these stores
 
   // evict buffers
@@ -408,7 +417,7 @@ module lv_dcache
     for (int k = 0; k < NMSHR; k++) msv_n[k] = ms_v[k] & ~(i2.fill & i2.last & (i2.m == MSW'(k)));
     for (int e = 0; e < WB_N; e++) begin
       wal[e]  = enq_v & enq_rdy & ~emany & (efi == WB_W'(e));
-      wv_n[e] = wal[e] | (wv[e] & ~(i2.w_v & (i2.w_e == WB_W'(e))));
+      wv_n[e] = wal[e] | (wv[e] & ~(i2.w_v & (i2.w_e == WB_W'(e)) & ~wjb));
     end
     for (int c = 0; c < NLP; c++)
     for (int k = 0; k < NMSHR; k++)
@@ -471,8 +480,8 @@ module lv_dcache
           else $error("line in the cache and in a miss register");
         for (int e = 0; e < WB_N; e++)
         if (m3_v[c])
-          a_wm :
-          assert (wmh[c][e] == ({2{wv[e] && wadr[e] == m3_pa[c][PAW-1:4]}} & {m3_pa[c][3], ~m3_pa[c][3]}))
+          a_wm :  // an entry that a bus error has just emptied may match: it has no bytes
+          assert (wmh[c][e] == ({2{wv[e] && wadr[e] == m3_pa[c][PAW-1:4]}} & {m3_pa[c][3], ~m3_pa[c][3]}) || wmsk[e] == '0)
           else $error("early look at the write buffer");
       end
 `endif
@@ -715,7 +724,9 @@ module lv_dcache
     // and a store marks its line dirty one cycle after it was scheduled
     pwait = ((i0.fill | i1.fill | i2.fill | i3.fill | uv[0]) & (pset == fset)) | i0.w_v;
     pkeep = pown[pway];
-    evict_now = (fst == FE_PICK) & ~perr & ~pwait & ~pkeep & (~pdirty | ev_free);
+    // cb_busy: the line may have been written back by cbo.clean, which keeps it, and a store has changed it since.  The bus does not
+    // keep the order of two writes with different IDs, so the first one has to end before a dirty line goes.
+    evict_now = (fst == FE_PICK) & ~perr & ~pwait & ~pkeep & (~pdirty | (ev_free & ~cb_busy));
     evict_go = evict_now & pdirty;
     evict_set = pset;
     evict_way = pway;
@@ -760,10 +771,10 @@ module lv_dcache
         else if (evict_now) begin
           fst   <= pdirty ? FE_EV : FE_FILL;
           wkeep <= 1'b0;
-          fcnt <= '0;
-          fset <= pset;
-          fway <= pway;
-          feb  <= ev_sel;
+          fcnt  <= '0;
+          fset  <= pset;
+          fway  <= pway;
+          feb   <= ev_sel;
         end else if (pkeep) begin  // no store is written during FE_PICK: leave, and try again
           fst   <= FE_IDLE;
           wkeep <= 1'b1;
@@ -1006,7 +1017,7 @@ module lv_dcache
         emany = 1'b1;
         emi   = WB_W'(e);
         // the array write reads mask and data in i1: a store that arrives before
-        // that is still merged, one that arrives in i1 or i2 has to wait
+        // that is still merged, one that arrives in i1 or i2 has to wait or joins
         if ((i1.w_v && i1.w_e == WB_W'(e)) || (i2.w_v && i2.w_e == WB_W'(e))) embusy = 1'b1;
       end
       if (!wv[e]) begin
@@ -1014,8 +1025,27 @@ module lv_dcache
         efi   = WB_W'(e);
       end
     end
-    enq_rdy = (emany & SB_ON) ? ~embusy : efree;
+    enq_rdy = (emany & SB_ON) ? (WJOIN | ~embusy) : efree;
     eix     = emany ? emi : efi;
+  end
+  if (WJOIN) begin : g_join
+    assign wjb = wjv | (enq_v & i2.w_v & em[i2.w_e]);
+    always_ff @(posedge clk or negedge rst_n)
+      if (!rst_n) begin
+        wjv <= 1'b0;
+        wjm <= '0;
+        wjl <= 1'b0;
+      end else begin
+        wjv <= enq_v & i1.w_v & em[i1.w_e];
+        for (int b = 0; b < 16; b++)
+        wjm[b] <= enq_v & i1.w_v & em[i1.w_e] & (enq_pa[3] == b[3]) & enq_mask[b[2:0]];
+        wjl <= evict_now & i1.w_v & (wset[i1.w_e] == evict_set) & (wway[i1.w_e] == evict_way);
+      end
+  end else begin : g_wait
+    assign wjb = 1'b0;
+    assign wjv = 1'b0;
+    assign wjm = '0;
+    assign wjl = 1'b0;
   end
 
   always_ff @(posedge clk or negedge rst_n) begin
@@ -1060,8 +1090,11 @@ module lv_dcache
         wown[wq_e] <= 1'b0;  // only after a bus error: the line has not come
       end
       if (i2.w_v) begin
-        wst[i2.w_e]  <= W_IDLE;
-        wmsk[i2.w_e] <= '0;
+        if (!wjb) wst[i2.w_e] <= W_IDLE;
+        else if (wjl || (evict_now && wset[i2.w_e] == evict_set && wway[i2.w_e] == evict_way))
+          wst[i2.w_e] <= W_VALID;
+        else wst[i2.w_e] <= W_HIT;
+        wmsk[i2.w_e] <= wjm;  // and the bytes of this cycle, see below
       end
       if (enq_v && enq_rdy) begin
         if (!emany) wst[eix] <= W_VALID;
@@ -1078,12 +1111,16 @@ module lv_dcache
     end
   end
 `ifndef SYNTHESIS
-  always_ff @(posedge clk)
+  logic [WB_N-1:0] wbad;  // after a bus error: the entry has waited for a line that has not come, and wown is wrong until it is probed again
+  always_ff @(posedge clk) begin
+    for (int e = 0; e < WB_N; e++)
+    if (wst[e] == W_WAITM && !ms_v[wmid[e]]) wbad[e] <= merr[wmid[e]];
     if (rst_n && evict_now)
       for (int e = 0; e < WB_N; e++)
-        a_own :
-        assert (!(wown[e] && wset[e] == evict_set && wptg[e] == ptg[evict_way][evict_set]))
-        else $error("a line leaves the cache before the store that has waited for it");
+      a_own :
+      assert (!(wown[e] && !wbad[e] && wset[e] == evict_set && wptg[e] == ptg[evict_way][evict_set]))
+      else $error("a line leaves the cache before the store that has waited for it");
+  end
 `endif
   always_ff @(posedge clk)
     if (enq_v && enq_rdy) begin
@@ -1147,4 +1184,11 @@ module lv_dcache
     end
   end
   always_ff @(posedge clk) if (i3.ev) ev_dat[i3.eb][i3.beat] <= dq[0][i3.way];
+`ifndef SYNTHESIS
+  always_ff @(posedge clk)
+    if (rst_n && (&(ev_v & ev_tok)))
+      a_ev2 :
+      assert (ev_line[0] != ev_line[1])
+      else $error("a line is written back before its last write has ended");
+`endif
 endmodule

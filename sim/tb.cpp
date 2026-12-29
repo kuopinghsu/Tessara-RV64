@@ -117,7 +117,7 @@ static void dev_write(uint64_t a, int sz, uint64_t d) {
 
 // ------------------------------------------------------------------ AXI slave
 struct RReq { uint64_t addr, due; unsigned len, size, burst, id, beat; bool io; uint64_t iov; uint64_t seq = 0; std::vector<uint8_t> old{}; };
-struct WReq { uint64_t addr; unsigned len, size, id, beat; };
+struct WReq { uint64_t addr; unsigned len, size, id, beat; std::vector<uint8_t> d{}, m{}; };      // d, m: bytes and their mask with --mix
 static uint64_t rng = 88172645463325252ull; static uint64_t rnd() { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return rng; }
 
 // ------------------------------------------------------------------ JTAG
@@ -153,7 +153,7 @@ struct Jtag {
 static void usage() {
   printf("tb_top [options] [file.elf]\n"
     "  --bin file@addr      load a raw image (repeatable)\n  --boot addr          first pc (default: ELF entry or 0x80000000)\n  --mem MB             memory size (256)\n"
-    "  --lat N              cycles from read request to first beat (60)\n  --ddr5 LIST          DDR5 memory instead of the fixed latency, such as 5600B,clk=600,ch=1; \"on\" for the defaults (see below)\n  --rand               random AXI back pressure\n  --errline addr       reads of this cache line are answered with an error\n  --errn N             ... only the first N of them\n  --max N              stop after N cycles\n"
+    "  --lat N              cycles from read request to first beat (60)\n  --ddr5 LIST          DDR5 memory instead of the fixed latency, such as 5600B,clk=600,ch=1; \"on\" for the defaults (see below)\n  --rand               random AXI back pressure\n  --wlat N             cycles from the last beat of a write to its answer (4)\n  --mix                writes with different ids are carried out and answered in any order, each within twice that time, as AXI allows\n  --awhold N           after the address of a write the bus takes no other one for up to N cycles\n  --errline addr       reads of this cache line are answered with an error\n  --errn N             ... only the first N of them\n  --max N              stop after N cycles\n"
     "  --cosim              compare every instruction with Spike\n  --tdiv N             core cycles per mtime tick (100)\n  --no-ff              do not fast-forward time during WFI\n  --ff N               mtime ticks per cycle during WFI (1)\n"
     "  --uart-log file      copy of the console output\n  --stdin              connect the terminal to the UART\n  --send text          type text (\\n allowed) after --expect was printed\n  --expect text        see --send; without --send: stop there\n"
     "  --btrace file        committed branches and jumps, for sim/bpmodel.cpp (window: --log-from/--log-to)\n"
@@ -164,11 +164,11 @@ static void usage() {
 }
 int main(int argc, char** argv) {
   std::string elf, uartlog, wave, clog, btr, send, ddrs = getenv("LV_DDR5") ? getenv("LV_DDR5") : ""; std::vector<std::pair<std::string,uint64_t>> bins; uint64_t boot = 0, maxc = ~0ull, tdiv = 100, lat = 60, lf = 0, lt = ~0ull, wf = 0, wt = ~0ull, statn = 0;
-  uint64_t ffn = 1, errline = 0, errn = ~0ull; int jport = -1; bool gate = false; int off = 0; uint64_t ngate = 0;
+  uint64_t ffn = 1, errline = 0, errn = ~0ull, wlat = 4, awhold = 0, aw_at = 0; bool mix = false; int jport = -1; bool gate = false; int off = 0; uint64_t ngate = 0;
   bool cosim = false, randbp = false, ff = true, use_stdin = false, stats = false, quiet = false; int seed = 1;
   for (int i = 1; i < argc; i++) { std::string a = argv[i]; auto nx = [&] { if (++i >= argc) { usage(); exit(2); } return std::string(argv[i]); }; auto nn = [&] { return strtoull(nx().c_str(), 0, 0); };
     if (a == "--bin") { auto s = nx(); auto k = s.rfind('@'); bins.push_back({s.substr(0, k), strtoull(s.c_str() + k + 1, 0, 0)}); }
-    else if (a == "--boot") boot = nn(); else if (a == "--mem") memsz = nn() << 20; else if (a == "--lat") lat = nn(); else if (a == "--ddr5") ddrs = nx(); else if (a == "--rand") randbp = true; else if (a == "--max") maxc = nn();
+    else if (a == "--boot") boot = nn(); else if (a == "--mem") memsz = nn() << 20; else if (a == "--lat") lat = nn(); else if (a == "--ddr5") ddrs = nx(); else if (a == "--rand") randbp = true; else if (a == "--wlat") wlat = nn(); else if (a == "--mix") mix = true; else if (a == "--awhold") awhold = nn(); else if (a == "--max") maxc = nn();
     else if (a == "--cosim") cosim = true; else if (a == "--tdiv") tdiv = nn(); else if (a == "--no-ff") ff = false; else if (a == "--ff") ffn = nn(); else if (a == "--uart-log") uartlog = nx(); else if (a == "--stdin") use_stdin = true;
     else if (a == "--send") { auto s = nx(); for (size_t k = 0; k < s.size(); k++) if (s[k] == '\\' && k + 1 < s.size() && s[k+1] == 'n') { send += '\n'; k++; } else send += s[k]; }
     else if (a == "--expect") uart.expect = nx(); else if (a == "--log") clog = nx(); else if (a == "--btrace") btr = nx(); else if (a == "--log-from") lf = nn(); else if (a == "--log-to") lt = nn();
@@ -206,8 +206,8 @@ int main(int argc, char** argv) {
   if (cs) cs->pmp(t->pmp_n);
 
   Ddr5* ddr = ddrs.empty() ? nullptr : Ddr5::make(ddrs); uint64_t rseq = 0;
-  std::deque<RReq> rq; std::deque<WReq> wq; std::deque<unsigned> bq; std::deque<std::pair<uint64_t,unsigned>> bdue;
-  int cur = -1; uint64_t ninst = 0, lastc = 0, npf[12] = {}, wfi = 0, ncm[4] = {}, nsta[16] = {}, nst = 0, narI = 0, narD = 0; uint64_t cprv[4] = {}; bool fail = false; int sent = 0; bool done = false; uint64_t send_at = 0;
+  std::deque<RReq> rq; std::deque<WReq> wq; std::deque<unsigned> bq; std::deque<std::pair<uint64_t,unsigned>> bdue; std::deque<WReq> bdat;      // bdat: the writes of bdue
+  int bcur = -1, cur = -1; uint64_t ninst = 0, lastc = 0, npf[12] = {}, wfi = 0, ncm[4] = {}, nsta[16] = {}, nst = 0, narI = 0, narD = 0; uint64_t cprv[4] = {}; bool fail = false; int sent = 0; bool done = false; uint64_t send_at = 0;
   uint64_t roi_c0 = 0, roi_i0 = 0; (void)roi_c0; (void)roi_i0;
   auto T0 = std::chrono::steady_clock::now();
   // riscv-tests convention: a non-zero value written to tohost ends the run
@@ -219,7 +219,7 @@ int main(int argc, char** argv) {
     if (jport >= 0 && cyc % Jtag::DIV == 0) { jtag.step(t->jtag_tdo); t->jtag_tck = jtag.tck; t->jtag_tms = jtag.tms; t->jtag_tdi = jtag.tdi; t->jtag_trst_n = jtag.trst_n; }
     if (t->ndmreset == t->rst_n) {                    // the debugger resets the core; the bus forgets what is under way
       if (cs) { printf("--cosim cannot follow a reset\n"); fail = true; break; }
-      t->rst_n = !t->ndmreset; rq.clear(); wq.clear(); bdue.clear(); cur = -1; msip = 0; mtimecmp = ~0ull; plic = Plic(); uart.reset();
+      t->rst_n = !t->ndmreset; rq.clear(); wq.clear(); bdue.clear(); bdat.clear(); un.clear(); cur = bcur = -1; msip = 0; mtimecmp = ~0ull; plic = Plic(); uart.reset();
     }
     if (!t->rst_n || t->dbg) lastc = cyc;
     if (gate) {                                       // the clock control of a system; the clock is back after two cycles
@@ -236,7 +236,7 @@ int main(int argc, char** argv) {
     // ------------------------------------------------ drive the AXI inputs
     bool stallr = randbp && (rnd() & 3) == 0, stalla = randbp && (rnd() & 3) == 0, stallw = randbp && (rnd() & 3) == 0;
     if (ddr) { ddr->tick(cyc); for (auto& d : ddr->done) for (auto& r : rq) if (r.seq == d.first) r.due = d.second; ddr->done.clear(); }      // a read forgotten by a reset is not found
-    t->arready = rq.size() < 16 && !stalla && (!ddr || ddr->rd_room()); t->awready = wq.size() < 8 && !(randbp && (rnd() & 3) == 0) && (!ddr || ddr->wr_room(wq.size())); t->wready = !wq.empty() && !stallw;
+    t->arready = rq.size() < 16 && !stalla && (!ddr || ddr->rd_room()); t->awready = wq.size() < 8 && cyc >= aw_at && !(randbp && (rnd() & 3) == 0) && (!ddr || ddr->wr_room(wq.size())); t->wready = !wq.empty() && !stallw;
     if (cur < 0 && !stallr) { for (size_t i = 0; i < rq.size(); i++) if (rq[i].due <= cyc) { bool older = false; for (size_t k = 0; k < i; k++) if (rq[k].id == rq[i].id) older = true; if (older) continue; cur = i; if (!randbp || (rnd() & 1)) break; } }
     static bool rhold = false;
     t->rvalid = cur >= 0 && (rhold || !stallr);
@@ -249,7 +249,11 @@ int main(int argc, char** argv) {
       for (int k = 0; k < 4; k++) t->rdata[k] = w[k];
       t->rid = r.id; t->rlast = r.beat == r.len;
     }
-    t->bvalid = !bdue.empty() && bdue.front().first <= cyc; if (t->bvalid) { t->bid = bdue.front().second; t->bresp = 0; }
+    if (bcur < 0) for (size_t i = 0; i < bdue.size() && (mix || !i); i++) if (bdue[i].first <= cyc) {      // with --mix any one that is due, but in order for each id
+      bool older = false; for (size_t k = 0; k < i; k++) if (bdue[k].second == bdue[i].second) older = true;
+      if (older) continue;
+      bcur = i; if (!mix || (rnd() & 1)) break; }
+    t->bvalid = bcur >= 0; if (t->bvalid) { t->bid = bdue[bcur].second; t->bresp = 0; }
     // ---------------------------------------------------------- interrupts
     plic.level(10, uart.irq());
     t->mtime = mt; t->irq_msip = msip & 1; t->irq_mtip = mt >= mtimecmp; t->irq_meip = plic.best(0) != 0; t->irq_seip = plic.best(1) != 0;
@@ -257,17 +261,27 @@ int main(int argc, char** argv) {
     // ----------------------------------------------------- sample handshakes
     rhold = t->rvalid && !t->rready;
     if (t->rvalid && t->rready) { auto& r = rq[cur]; if (r.beat == r.len) { if (!r.io && (r.addr & ~63ull) == errline && errn) errn--; rq.erase(rq.begin() + cur); cur = -1; } else r.beat++; }
-    if (t->bvalid && t->bready) { un.erase(bdue.front().second); bdue.pop_front(); }
+    if (t->bvalid && t->bready) {
+      auto& w = bdat[bcur]; for (size_t k = 0; k < w.d.size(); k++) if (w.m[k] && w.addr + k < BASE + memsz) mem[w.addr + k - BASE] = w.d[k];
+      un.erase(bdue[bcur].second); bdat.erase(bdat.begin() + bcur); bdue.erase(bdue.begin() + bcur); bcur = -1;
+    }
     if (t->wvalid && t->wready) {
       auto& w = wq.front(); uint64_t a = (w.addr + w.beat * (1u << w.size)); uint8_t b[16]; memcpy(b, &t->wdata[0], 16);
-      if (a >= BASE) { uint64_t al = a & ~15ull; for (int k = 0; k < 16; k++) if (t->wstrb >> k & 1) if (al + k < BASE + memsz) mem[al + k - BASE] = b[k]; }
+      if (a >= BASE && mix) for (int k = 0; k < 16; k++) { w.d.push_back(b[k]); w.m.push_back(t->wstrb >> k & 1); }      // in the memory with its answer
+      else if (a >= BASE) { uint64_t al = a & ~15ull; for (int k = 0; k < 16; k++) if (t->wstrb >> k & 1) if (al + k < BASE + memsz) mem[al + k - BASE] = b[k]; }
       else { unsigned o = a & 15, nb = 1u << w.size; uint64_t d = 0; for (unsigned k = 0; k < nb; k++) d |= (uint64_t)b[o + k] << (8 * k); if (t->wstrb >> o & 1) { if (cs && !fail && !cs->mmio_wr(a, w.size, d)) fail = true; dev_write(a, w.size, d); } }
       if (t->wlast != (w.beat == w.len)) { printf("AXI: wlast does not match awlen\n"); fail = true; done = true; }
       if (w.beat == w.len) {
-        uint64_t ack = randbp ? 1 + rnd() % 60 : 4; if (ddr && w.addr >= BASE) { ddr->write(cyc, w.addr - BASE); ack = randbp ? ack + ddr->wack() : ddr->wack(); }
-        bdue.push_back({std::max(bdue.empty() ? 0 : bdue.back().first, cyc + ack), w.id}); wq.pop_front(); } else w.beat++;
+        uint64_t ack = mix ? 1 + rnd() % (2 * wlat) : randbp ? 1 + rnd() % 60 : wlat; if (ddr && w.addr >= BASE) { ddr->write(cyc, w.addr - BASE); ack = randbp ? ack + ddr->wack() : ddr->wack(); }
+        bdue.push_back({std::max(bdue.empty() || mix ? 0 : bdue.back().first, cyc + ack), w.id}); w.addr &= ~15ull; bdat.push_back(w); wq.pop_front(); } else w.beat++;
     }
-    if (t->awvalid && t->awready) { wq.push_back({t->awaddr, t->awlen, t->awsize, t->awid, 0}); un[t->awid] = t->awaddr; }
+    if (t->awvalid && t->awready) {
+      // AXI keeps no order between ids: neither two writes of a line nor two writes with one id may be open
+      if (un.count(t->awid)) { printf("AXI: write id %u is used again before its answer\n", t->awid); fail = true; }
+      if (t->awaddr >= BASE) for (auto& u : un) if (u.second >> 6 == t->awaddr >> 6) { printf("AXI: line %#" PRIx64 " is written with id %u before the write with id %u has ended\n", (uint64_t)t->awaddr, t->awid, u.first); fail = true; }
+      wq.push_back({t->awaddr, t->awlen, t->awsize, t->awid, 0}); un[t->awid] = t->awaddr;
+      if (awhold) aw_at = cyc + 1 + rnd() % (awhold + 1);
+    }
     if (dma.go) {                                     // in the memory and in its architectural copy; Spike does the same on its own
       dma.go = false; uint64_t s = dma.src - BASE, d = dma.dst - BASE, n = dma.len;
       if (!dma.ok(BASE, memsz)) { printf("DMA: bad copy of %#" PRIx64 " bytes from %#" PRIx64 " to %#" PRIx64 "\n", n, dma.src, dma.dst); fail = true; }
@@ -279,6 +293,8 @@ int main(int argc, char** argv) {
       }
     }
     if (t->arvalid && t->arready) {
+      for (auto& r : rq) if (r.id == t->arid) { printf("AXI: read id %u is used again before its last beat\n", t->arid); fail = true; }
+      if (t->arid >> 2 == 0) for (auto& u : un) if (u.second >> 6 == t->araddr >> 6) { printf("AXI: line %#" PRIx64 " is read with id %u before the write with id %u has ended\n", (uint64_t)t->araddr, t->arid, u.first); fail = true; }
       RReq r{t->araddr, cyc + lat, t->arlen, t->arsize, t->arburst, t->arid, 0, t->araddr < BASE, 0};
       if (randbp) r.due = cyc + 1 + rnd() % (2 * lat + 1);
       if (r.io) { r.due = cyc + 8; r.iov = dev_ok(r.addr) ? dev_read(r.addr, r.size) : 0; if (r.size < 3) r.iov &= (1ull << (8 << r.size)) - 1; if (cs && !fail && dev_ok(r.addr) && !cs->mmio(r.addr, r.size, r.iov)) fail = true; if (randbp) r.due = cyc + 1 + rnd() % 40; }

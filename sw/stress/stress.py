@@ -39,6 +39,8 @@ def one(seed):
            "--lat", str(r.choice([1, 5, 20, 60, 120])), "--max", "4000000"]
     if r.random() < 0.5:
         cmd.append("--rand")
+    if r.random() < 0.3:           # the bus carries out writes with different IDs in any order
+        cmd += ["--mix", "--wlat", str(r.choice([4, 30, 100]))]
     cmd += extra + [base + ".elf"]
     p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
     if p.returncode == 3:          # only the cycle limit: on a small core the timer can expire again before its handler ends

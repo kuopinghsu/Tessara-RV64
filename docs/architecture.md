@@ -90,13 +90,13 @@ The core has the mandatory extensions of the RISC-V profiles RVB23U64 and RVB23S
 | Zicntr, Zihpm, Sscofpmf, Sscounterenw | `cycle`, `time`, `instret` and four counters for events |
 | Zicbom, Zicboz, Zic64b | blocks of 64 bytes |
 | Za64rs, Ziccif, Ziccrse, Ziccamoa | a reservation covers 8 bytes; `lr`, `sc` and atomics work in all of the cached memory |
-| Zicclsm | **needs firmware:** a misaligned load or store traps, and M mode has to emulate it, as OpenSBI does |
+| Zicclsm | **needs firmware:** a misaligned load or store traps, and M mode has to emulate it, as OpenSBI does; `make linux-test` checks this |
 | Zkt | the instructions of its list take the same time for all values; `sw/tests/zkt.S` measures this |
 | Ss1p13, Sstc, Ssu64xl, Sstvecd, Sstvala | complete |
 | Sv39, Svbare, Svade, Ssccptr, Svinval, Svnapot, Svpbmt | complete; Svnapot has pages of 64 KiB |
 
-This list says what is in the RTL. It is no certification, and the [complete test run](../README.md#verification) of this version is not finished yet.
-The profile RVA23 needs more: vectors, the hypervisor extension, half-precision conversions (Zfhmin) and pointer masking (Supm, Ssnpm).
+This list says what is in the RTL and passes the tests in the [README](../README.md#verification). It is no certification. The profile RVA23 needs
+more: vectors, the hypervisor extension, half-precision conversions (Zfhmin) and pointer masking (Supm, Ssnpm).
 
 ## How the main mechanisms work
 
@@ -119,6 +119,11 @@ the comparison with the load queue that finds younger loads with old data. It ne
 store are read from the registers separately, one store per cycle, so more than one such port would not help. A store that missed the TLB comes back
 on this port, while without it that takes a slot from the loads. Only one exception is reported per cycle: if a store and a load on port 0 have
 one at the same time, the store reports it and the load is replayed.
+
+Beside this port a store can join an entry of the store buffer even while the entry is being written into the D-cache. With the port loads start
+earlier and leave the D-cache free more often, so entries are written sooner, and stores meet them in this state more often. The write has taken its
+bytes already, so the entry keeps those of the new store and is written once more. Without the port such a store waits until the entry is free, two cycles
+at most.
 
 **Memories have a whole cycle.** Every SRAM output goes directly into a register, so nothing else
 is in the path of a memory access: the address is chosen in one stage, the access fills the next, and
