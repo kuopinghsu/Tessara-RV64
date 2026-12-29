@@ -1904,4 +1904,44 @@ module lv_lsu
       .dat_req(dc_dat_req),
       .dat_rd (dc_dat_rd)
   );
+`ifndef SYNTHESIS
+  // Pointer masking.  An address passes the check in M2 if it exists after the masking: va_bad and va_fit agree
+  for (genvar p = 0; p < NMP; p++) begin : g_pma
+    logic [63:0] a;
+    assign a = va_fit(m2[p].va, vc.pm, vc.vm);
+    a_pmc :
+    assert property (@(posedge clk) disable iff (!rst_n) m2[p].v && (m2[p].k == K_LD || m2[p].k == K_STA) |->
+        m2_nc[p] == (vc.vm ? a[63:39] != {25{a[38]}} : a[63:PAW] != '0))
+    else $error("pointer masking: the check of an address differs");
+  end
+  a_pmr :
+  assert property (@(posedge clk) disable iff (!rst_n) vc.pm != 2'd1)
+  else $error("pointer masking: the reserved setting");
+  a_pmi :  // 40 bits of the address are enough for the report of a load from a device
+  assert property (@(posedge clk) disable iff (!rst_n) ex_l && !ex_s && m4[0].k == K_INJ |-> ex.tval == va_fit(
+      lq_va[m4[0].lq], vc.pm, vc.vm
+  ))
+  else $error("pointer masking: address of a bus error");
+  // What retires has been translated and masked in the context that is valid at this time.  The queues see a commit one cycle
+  // later, and the next instruction cannot have changed the context by then.
+  vmctx_t lq_vc[0:LQ_N-1], sq_vc[0:SQ_N-1];
+  always_ff @(posedge clk)
+    for (int p = 0; p < NMP; p++) begin
+      if (m2[p].v && m2[p].k == K_LD) lq_vc[m2[p].lq] <= vc;
+      if (m2[p].v && m2[p].k == K_STA) sq_vc[m2[p].sq[SQ_W-1:0]] <= vc;
+    end
+  always_ff @(posedge clk or negedge rst_n)
+    if (rst_n) begin
+      for (int i = 0; i < LQ_N; i++)
+      if (lq_v[i] && lcm[i])
+        a_lvc :
+        assert (lq_vc[i] == dvm)
+        else $error("a load retires that was translated in another context");
+      for (int i = 0; i < SQ_N; i++)
+      if (sq_v[i] && scs[i] && !sq_fen[i])
+        a_svc :
+        assert (sq_vc[i] == dvm)
+        else $error("a store retires that was translated in another context");
+    end
+`endif
 endmodule

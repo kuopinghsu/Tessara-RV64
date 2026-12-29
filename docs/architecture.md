@@ -412,8 +412,9 @@ and must not be cut to a valid one.
 * `mtval` and `stval` report the address after the masking, as the specification demands for all addresses that the hardware writes to a CSR.
 * The lower 40 bits of an address stay as they are, and the TLBs, the store queue and the caches need no others. So the masking is no step on the way of an address. Only the check
   of the upper bits in M2 leaves out those that are ignored, and the address for `mtval` is made behind M3, where nothing else happens with these bits.
+  The assertion `a_pmc` in `lv_lsu.sv` checks that both agree.
 * `lv_csr` chooses the setting together with the rest of the translation context. The instructions behind a write to a CSR and behind a change of the mode start
-  after it, so they see the new setting without a fence.
+  after it, so they see the new setting without a fence. The assertions `a_lvc` and `a_svc` check this for every load and store that retires.
 * `PMM` = 1 is reserved and becomes 0. `mseccfg` has no other field, because there is no Smepmp.
 * `linux/tessara_rv64.dts` names the extensions. From version 6.13 on Linux lets each program choose the number of bits with `prctl(PR_SET_TAGGED_ADDR_CTRL)`, and then
   `linux/hwtest.c` tests it. Version 6.12, which `make linux-image` builds, does not know them.
