@@ -1,10 +1,10 @@
-// What the core gets from the memory: programs with much more data than the D-cache holds.  They show the miss registers, the evict
+// What the core gets from the memory: programs with more data than the D-cache holds.  They show the miss registers, the evict
 // buffers and the prefetcher (LV_MSHR_N, LV_EV_N and LV_PS_DEG in rtl/lv_pkg.sv), sw/bench/latency.c the rest of the memory system.
 // Bytes are the ones that the program loads and stores, as in STREAM; where it takes one word of a line, the whole line counts.
 #include <stdint.h>
 #include <stdio.h>
 #define cyc() ({ uint64_t v; asm volatile("fence; csrr %0,mcycle" : "=r"(v)); v; })
-#define N    65536L                       // bytes of each array, 4 times the D-cache
+#define N    65536L                       // bytes of each array, 2 times the D-cache of 4 issues
 #define STEP (N + 4096 + 9 * 64)          // the arrays begin at different lines of a page
 #define R    1024                         // lines in random order
 static char mem[4 * STEP + 262144] __attribute__((aligned(4096)));

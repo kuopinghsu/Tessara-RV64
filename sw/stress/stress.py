@@ -35,7 +35,7 @@ def one(seed):
         subprocess.check_call([sys.executable, os.path.join(here, gen + ".py"), str(seed)], stdout=f)
     subprocess.check_call(GCC + [base + ".S", "-o", base + ".elf"])
     r = random.Random(seed)
-    cmd = [sim, "--cosim", "--mem", "16", "--quiet", "--seed", str(seed), "--tdiv", str(r.choice(TDIV)),
+    cmd = [sim, "--cosim", "--mem", "64" if gen == "gen_cbo" else "16", "--quiet", "--seed", str(seed), "--tdiv", str(r.choice(TDIV)),
            "--lat", str(r.choice([1, 5, 20, 60, 120])), "--max", "4000000"]
     if r.random() < 0.5:
         cmd.append("--rand")

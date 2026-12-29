@@ -25,7 +25,7 @@
 			i-cache-size = <32768>;
 			i-cache-sets = <64>;
 			i-cache-block-size = <64>;
-			d-cache-size = <16384>;
+			d-cache-size = <(DCACHE_KIB * 1024)>;
 			d-cache-sets = <64>;
 			d-cache-block-size = <64>;
 			riscv,cbom-block-size = <64>;

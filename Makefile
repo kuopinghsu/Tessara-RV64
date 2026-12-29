@@ -21,7 +21,7 @@ make syn-check      does this computer have what synthesis and layout need?   ma
 make fpga           bitstream for the XCKU5P board, ISSUE=1|2|4 (Vivado, also on Windows);  make fpga-sim: test it in Vivado's simulator
 make fpga-prog      load the bitstream;  make fpga-run PROG=x.elf: load and start a program over the same JTAG cable;  see docs/fpga.md
 make clean          remove the simulators
-Options of the core: ISSUE= BTB= SQ= SB= ROB= OOO=;  FAST=1 TRACE=1 TOP=1 DDR5=4800B ...: see README.md
+Options of the core: ISSUE= BTB= SQ= SB= ROB= OOO= DC=;  FAST=1 TRACE=1 TOP=1 DDR5=4800B ...: see README.md
 endef
 
 ifeq ($(OS),Windows_NT)
@@ -69,7 +69,8 @@ SPIKE_CF  := -std=c++2a -O2 -I$(RV)/include -I$(ROOT)/sim
 SPIKE_LF  := -L$(RV)/lib -lriscv -lsoftfloat -Wl,-rpath,$(RV)/lib
 VFLAGS    := --cc --exe --build -j $(JOBS) -O3 $(if $(FAST),--no-assert --x-assign fast --x-initial fast --threads $(THREADS),--assert --x-assign unique --x-initial unique) -Wall $(LINT_OFF) --top-module tb_top \
              -CFLAGS "$(SPIKE_CF) $(if $(TRACE),-DTRACE)" -LDFLAGS "$(SPIKE_LF)" -MAKEFLAGS "OPT_FAST='-O3 $(if $(FAST),$(NATIVE))' OPT_SLOW=-O1"
-# a way has 4 KiB
+# DC= KiB of data cache, for the programs that have to know it: without DC= the default of lv_pkg.sv, 16 with ISSUE=1 and 2, 32 with 4; a way has 4 KiB
+DC_KIB    := $(or $(strip $(DC)),$(if $(filter 1 2,$(ISSUE)),16,32))
 DC_W_16   := 4
 DC_W_32   := 8
 DC_W_64   := 16

@@ -1,6 +1,6 @@
 // Pictures stored in rows (TILED=0) or in tiles of 256 bytes x 8 rows (TILED=1, the format of the vector graphics core vg.dev):
 // cycles for each pixel of typical picture work.  Both programs must print the same sums.
-// A picture has 1920 x 512 pixels of 4 bytes; the work stays in a window of 256 x 256 pixels, 16 times the data cache.
+// A picture has 1920 x 512 pixels of 4 bytes; the work stays in a window of 256 x 256 pixels, 256 KiB: much more than the data cache holds.
 #include <stdint.h>
 #include <stdio.h>
 #define W 1920

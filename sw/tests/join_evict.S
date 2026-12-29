@@ -50,7 +50,7 @@
 .endm
 _start:
   li    s0, 0x80100000
-  li    s1, 0x80200000              # the same set and the same lowest tag bits: only one of the two lines can be in the cache
+  li    s1, 0x81100000              # the same set and the same lowest tag bits: only one of the two lines can be in the cache
   li    s4, 0x123456789
   li    s5, 0x987654321
   .irp o, 0, 8, 16, 24

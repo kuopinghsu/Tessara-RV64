@@ -1,6 +1,7 @@
-# Lines that share one way of the D-cache: they lie in the same set, a multiple of 1 MiB apart, so their lowest tag bits are equal
-# and each of them throws out the one before.  With fast memory, four or more stores to such lines once waited for ever: every line
-# was replaced before its store had been written.  STEP, N: only this distance and number of lines.
+# Lines that share one way of the D-cache: they lie in the same set, a multiple of 1 MiB apart (4 ways), 4 MiB (8 ways) or 16 MiB (16 ways), so their
+# lowest tag bits are equal and each of them throws out the one before.  With fast memory, four or more stores to such lines once waited for ever: every line
+# was replaced before its store had been written.  The other distances are smaller: there a line leaves because its set is full.
+# So there are 9 and 16 lines for a cache with 8 ways, 17 and 32 for one with 16.  STEP, N: only this distance and number of lines.
     .section .text.init, "ax"
     .globl _start
 #ifndef STEP
@@ -18,11 +19,12 @@ _start:
 next_step:
     ld    s2, 0(s1)                 # distance of the lines, 0: end
     beqz  s2, pass
-    li    s3, N
-    bnez  s3, one_n
-    li    s3, 2                     # number of lines
-one_n:
+    ld    s7, 8(s1)                 # largest number of lines
+    la    s6, counts
 next_n:
+    lbu   s3, 0(s6)                 # number of lines
+    beqz  s3, n_done
+    bltu  s7, s3, n_done
     li    s4, 4                     # rounds: from the second on the lines are dirty
 round:
     slli  s5, s4, 32
@@ -87,13 +89,10 @@ round:
 #endif
     addi  s4, s4, -1
     bnez  s4, round
-    li    t0, N
-    bnez  t0, n_done
-    addi  s3, s3, 1
-    li    t0, 9
-    bne   s3, t0, next_n
+    addi  s6, s6, 1
+    j     next_n
 n_done:
-    addi  s1, s1, 8
+    addi  s1, s1, 16
     j     next_step
 
 check:                              # independent loads from all lines, the values collected without a branch
@@ -120,13 +119,20 @@ end:
     sd    t3, 0(t0)
 1:  j     1b
     .align 3
-steps:
+steps:                              # distance, largest number of lines
 #if STEP
-    .dword STEP
+    .dword STEP, 255
 #else
-    .dword 0x1000, 0x10000, 0x100000, 0x200000
+    .dword 0x1000, 32, 0x10000, 32, 0x100000, 8, 0x200000, 8, 0x400000, 8, 0x1000000, 8
 #endif
     .dword 0
+counts:
+#if N
+    .byte N
+#else
+    .byte 2, 3, 4, 5, 6, 7, 8, 9, 16, 17, 32
+#endif
+    .byte 0
     .section .tohost, "aw", @progbits
     .align 6
     .globl tohost

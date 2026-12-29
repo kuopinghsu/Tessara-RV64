@@ -3,36 +3,34 @@
 # lv_dcache.sv).  Otherwise the memory may end up with the old data.  tb_top reports two open writes of one line, and with --mix it swaps them; then
 # the loads at the end get another value than those of Spike.
 # In every second round another line is cleaned before, so that the line uses the other evict buffer.  The rounds differ in the time between the store and
-# the misses that push the line out.
+# the misses that push the line out.  A line that has just been used leaves with the last of as many misses as its set has ways.  There are rounds for 4, 8
+# and 16 ways.  Those for another number than the cache has do no harm: the line has left before, or it stays.
   .option norelax
   .option norvc
   .globl _start
   .text
-#define SETS 64
 .macro clean r
   .insn i 0x0f, 2, x0, \r, 1
 .endm
-.macro round d, other
+.macro others n                     # the next lines of the same set
+  .rept \n
+  add   a1, a1, t4
+  ld    t1, 0(a1)
+  .endr
+.endm
+.macro round ways, sets, d, other
   li    s0, 0x80100000
-  li    s1, SETS
+  li    s1, \sets
+  li    t4, 4096
 1:
-  li    t4, 4096                    # the other lines of the same set
-  add   a1, s0, t4
-  add   a2, a1, t4
-  add   a3, a2, t4
-  add   a4, a3, t4
-  add   a5, a4, t4
-  add   a6, a5, t4
-  add   a7, a6, t4
+  mv    a1, s0
   xori  s3, s0, 0x400               # a line of another set
   addi  s4, s4, 1
   sd    s4, 0(s0)
   .if \other
   sd    s4, 24(s3)
   .endif
-  ld    t1, 0(a1)
-  ld    t1, 0(a2)
-  ld    t1, 0(a3)
+  others \ways - 1
   fence
   .if \other
   clean s3
@@ -44,16 +42,13 @@
   addi  s4, s4, 1
   sd    s4, 0(s0)                   # dirty again
   sw    s4, 60(s0)
-  ld    t1, 0(a4)                   # four misses
-  ld    t1, 0(a5)
-  ld    t1, 0(a6)
-  ld    t1, 0(a7)
+  others \ways
   addi  s0, s0, 64
   addi  s1, s1, -1
   bnez  s1, 1b
   fence
   li    s0, 0x80100000              # what has the memory got?
-  li    s1, SETS
+  li    s1, \sets
 2:
   ld    t1, 0(s0)
   lw    t3, 60(s0)
@@ -67,12 +62,17 @@ _start:
   csrw  mtvec, t0
   li    s4, 0x1000
   li    t2, 1
-  round 0, 0
-  round 0, 1
-  round 6, 0
-  round 6, 1
-  round 20, 0
-  round 20, 1
+.macro rounds ways, sets
+  round \ways, \sets, 0, 0
+  round \ways, \sets, 0, 1
+  round \ways, \sets, 6, 0
+  round \ways, \sets, 6, 1
+  round \ways, \sets, 20, 0
+  round \ways, \sets, 20, 1
+.endm
+  rounds 4, 64
+  rounds 8, 32
+  rounds 16, 16
   li    a0, 1
 end:
   la    t0, tohost

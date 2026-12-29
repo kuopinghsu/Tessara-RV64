@@ -1,6 +1,6 @@
 # What the events of the counters mean: programs that produce a known number of each.  The number of an event is the one of
 # rtl/lv_pkg.sv and sw/include/tessara_pmu.h.  What depends on predictions or on the time of the memory is compared with a range,
-# sums of events exactly.  For the default sizes of the core and 8 counters.  The registers of the counters are tested in hpm.S.
+# sums of events exactly.  For the default sizes of the core, a data cache of 16 to 64 KiB and 8 counters.  The registers of the counters are tested in hpm.S.
 #include "../include/tessara_pmu.h"
   .option norelax
   .option norvc
@@ -8,7 +8,8 @@
   .section .text.init, "ax"
   .equ  AREA, 0x80400000               # 64 lines, 3 pages and 1 line apart: another set for each, no stream for the prefetcher
   .equ  STEP, 3 * 4096 + 64
-  .equ  PAGE, 0x80600000               # one page, line after line
+  .equ  PAGE, 0x80600000               # one page, line after line; for the lines that are written back 128 KiB, twice the largest data cache
+  .equ  WBLN, 2048
   .equ  VPAG, 0x80800000               # 512 pages that have their own entries in the page table
   .equ  CMP, 0x02004000                # mtimecmp
   .equ  MTIME, 0x0200bff8
@@ -917,9 +918,10 @@ again:
   within 10, 16, 200
   next
   # lines of the data cache are written back while others are read: the store buffer is full
+  fence.i                              # no other line is dirty
   start 78, 77, 6
   li    a0, PAGE
-  li    a1, 512
+  li    a1, WBLN
 1:
   sd    x0, 0(a0)
   addi  a0, a0, 64
@@ -927,15 +929,19 @@ again:
   bnez  a1, 1b
   stop
   within 3, 50, 1000000
-  within 4, 250, 512
-  within 5, 1, 512
+  within 4, WBLN / 2, WBLN - 200
+  within 5, 1, WBLN
+  csrr  s8, mhpmcounter4
   next
   # the lines that are still in the cache: fence.i writes them back as fast as the bus takes them, so the evict buffers are full
   start 82, 77, 3
   fence.i
   stop
   within 3, 100, 1000000
-  within 4, 200, 256
+  csrr  t5, mhpmcounter4               # every line once, earlier or now
+  add   t5, t5, s8
+  li    t6, WBLN
+  bne   t5, t6, fail
   next
   addi  s6, s6, -1
   bnez  s6, again

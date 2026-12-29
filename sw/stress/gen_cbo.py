@@ -9,11 +9,12 @@ import random, sys
 seed = int(sys.argv[1]); R = random.Random(seed); out = []; n = [0]
 S = R.random() < .5
 FL = S and R.random() < .4                      # menvcfg: an invalidate of S mode is a flush
-PAGES, SETS = 8, R.choice([1, 4, 8])            # more pages than ways: evictions
+SETS = R.choice([1, 4, 8])
+PAGES = random.Random(seed + 2000000).choice([8, 16, 32])      # more pages than ways, for a cache with 4, 8 or 16 of them: evictions
 NL = PAGES * SETS
-# in some programs up to four lines of a set lie 1 MiB apart: they have to share one way of the cache (see docs/architecture.md)
+# in some programs up to four lines of a set lie 16 MiB apart: they have to share one way of the cache (see docs/architecture.md)
 FAR = random.Random(seed + 1000000).random() < .4
-BASE = [(p % 4 << 20) + p // 4 * 4096 if FAR else p * 4096 for p in range(PAGES)]
+BASE = [(p % 4 << 24) + p // 4 * 4096 if FAR else p * 4096 for p in range(PAGES)]
 dirty, stale, lost = set(range(NL)), set(), set()
 def E(s): out.append("    " + s)
 XR = ["x%d" % i for i in range(10, 26)]
