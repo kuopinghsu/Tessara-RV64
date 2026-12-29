@@ -11,7 +11,8 @@ OUT=$(absolute "${OUT:-$ROOT/syn/build/pnr$VARIANT}"); SYN=$(absolute "${SYN:-$R
 FIRST=${1:-netlist}; LAST=${2:-drc}; on=0; mkdir -p "$OUT"
 kl() { box "${MEM:-10g}" --name "lvpnr_kl_$$_$RANDOM" -v "$ROOT/syn/pnr":/syn:ro -v "$PDK":/pdk:ro -v "$SRAM":/sram:ro -v "$OUT":/o "$IMAGE" klayout -b "$@"; }
 kl_sh() { box "${MEM:-10g}" --name "lvpnr_sh_$$_$RANDOM" -v "$ROOT/syn/pnr":/syn:ro -v "$OUT":/o "$IMAGE" sh "$@"; }
-trap 'c=$?; [ $c = 0 ] || { echo "step $s FAILED (exit status $c), log: $OUT/$s.log"; grep -hE "ERROR|^Error" "$OUT/$s.log" | tail -5; }' EXIT
+trap 'c=$?; [ $c = 0 ] || { echo "step $s FAILED (exit status $c), log: $OUT/$s.log"; grep -hE "ERROR|^Error" "$OUT/$s.log" | tail -5
+  [ $c != 137 ] || echo "137: the container was killed, most likely because Docker had no memory left, see \"Running it\" in docs/layout.md"; }' EXIT
 late() { awk '/legal: worst slack/ { v = $8 } END { print v + 0 }' "$OUT/opt.log"; }    # sum of the late paths with all cells in legal places
 limit() { awk -v w="$1" 'BEGIN { l = 5 - 2000 * w; if (l > 60) l = 60; if (l < 5) l = 5; printf "%d", l }'; }     # slack in ps below which pull.py moves gates: few when little is late, or the others get worse
 main() {                                           # a function, so that bash has read all of it before the first step starts
@@ -51,8 +52,10 @@ for s in netlist floorplan place opt cts pull limits groute route finish gds drc
     groute)  OPTS="$OPTS only pins" "$ROOT/syn/pnr/or.sh" groute.tcl "$OUT" > "$OUT/$s.log" 2>&1
              OPTS="$OPTS from pins" "$ROOT/syn/pnr/or.sh" groute.tcl "$OUT" >> "$OUT/$s.log" 2>&1
              "$ROOT/syn/pnr/or.sh" gtime.tcl "$OUT" >> "$OUT/$s.log" 2>&1 ;;
-    limits)  "$ROOT/syn/pnr/or.sh" $s.tcl "$OUT" > "$OUT/$s.log" 2>&1 || { grep -q 'start again from limits.odb' "$OUT/$s.log"      # the last round was not the best one
-             OPTS="${OPTS:-} from limits moves 0" "$ROOT/syn/pnr/or.sh" $s.tcl "$OUT" >> "$OUT/$s.log" 2>&1; } ;;
+    limits)  n=0; o=${OPTS:-}; : > "$OUT/$s.log"         # exit status 3: again from limits.odb, in a new process
+             while c=0; OPTS="$o" "$ROOT/syn/pnr/or.sh" $s.tcl "$OUT" >> "$OUT/$s.log" 2>&1 || c=$?; [ $c = 3 ] && [ $n -lt 4 ]; do
+               r=$(grep -c 'over a limit after round' "$OUT/$s.log" || true); o="${OPTS:-} from limits moves 0 round $r"; n=$((n + 1)); done
+             [ $c = 0 ] || exit $c ;;
     *)       "$ROOT/syn/pnr/or.sh" $s.tcl "$OUT" > "$OUT/$s.log" 2>&1 ;;
   esac
   grep -hE '^\[[0-9:]{8}\]|^\[ERROR' "$OUT/$s.log" || true

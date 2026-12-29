@@ -1,8 +1,10 @@
 # step limits: earlier clock for memories with late data, later clock for late registers with time to spare behind them, moves the last
 # late cells behind memory outputs, repairs outputs with too much load or too flat edges                       -> limits.odb
 # moves: most rounds of the first part; margin: slack in ns that these rounds aim at; limits.log ends with the check of all limits
+# round: rounds of the last part done so far.  Exit status 3: pnr.sh starts the script again, from limits.odb with moves 0 and this round
 source /syn/setup.tcl
-array set opt {from pull moves 6 margin 0.02}; array set opt $::env(OPTS)
+array set opt {from pull moves 6 margin 0.02 round 0}; array set opt $::env(OPTS)
+proc again {why} { say "$why: start again from limits.odb"; exit 3 }
 proc ws {} { return [expr {[sta::worst_slack_cmd max] * 1e9}] }
 proc hs {} { return [expr {[sta::worst_slack_cmd min] * 1e9}] }
 proc mid {o} { set r [$o getBBox]; return [list [expr {([$r xMin] + [$r xMax]) / 2}] [expr {([$r yMin] + [$r yMax]) / 2}]] }
@@ -81,17 +83,20 @@ for {set k 1} {$k <= $opt(moves) && $best < $opt(margin)} {incr k} {
   if {$worst} { say "the worst path does not come from a memory over at most 4 gates: nothing moved"; break }
   say "$n of [llength $late] late registers moved, [array size moved] cells"
   legal; if {[ws] > $best} { set best [ws]; write_db $O/limits.odb } }
-if {[ws] < $best} { say "the best state was an earlier one: start again from limits.odb with moves 0"; exit 1 }
+if {[ws] < $best} { again "the best state was an earlier one" }
 
 # load, slope and fanout of all outputs
 proc over {} { global O; report_check_types -max_slew -max_capacitance -max_fanout -violators > $O/limits.txt
   set f [open $O/limits.txt]; set n 0; while {[gets $f l] >= 0} { if {[string match *VIOLATED* $l]} { incr n } }; close $f; return $n }
 say "[over] outputs over a limit"
-for {set k 1} {$k <= 3 && [over] > 0} {incr k} {
+# One round for each process: the setup repair removes buffers, and repair_design of the same process may still look for their pins
+# and stop with ORD-2018 or signal 11 (OpenROAD of librelane 3.0.4)
+if {$opt(round) < 3 && [over] > 0} {
   repair_design -verbose
   estimate_parasitics -placement
   if {[ws] < 0.0} { repair_timing -setup -setup_margin 0.003 -repair_tns 100 -skip_last_gasp }
-  repair_timing -hold -hold_margin 0.03 -allow_setup_violations; legal }
+  repair_timing -hold -hold_margin 0.03 -allow_setup_violations; legal
+  if {$opt(round) < 2 && [over] > 0} { write_db $O/limits.odb; again "[over] outputs over a limit after round [expr {$opt(round) + 1}]" } }
 write_db $O/limits.odb; write_verilog $O/chip.v               ;# the netlist for compare.sh
 timing "step finished"; say "hold: worst slack [format %.3f [hs]] ns"
 say "[over] outputs over a limit of load, slope or fanout"
