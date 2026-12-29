@@ -47,8 +47,8 @@ worth. A core designed for in-order issue would be smaller, and it could have a 
 The value 0 leaves a structure out:
 
 * **`BTB=0`** removes the BTB and its memories. The core then predicts no taken branch at the fetch. Decode finds direct
-  jumps; taken conditional branches and indirect jumps cost a full misprediction every time. The direction tables stay in the
-  design but have no effect, because only a branch that is in the BTB is predicted.
+  jumps, and conditional branches that the direction tables call taken (`LV_BR_LATE`); each of them costs about half as much as a mispredicted branch.
+  Indirect jumps cost a full misprediction every time.
 * **`SB=0`** removes the store buffer. One register is left, through which a store goes to the D-cache. The next store
   leaves the store queue only when it has been written, and stores are not merged.
 
