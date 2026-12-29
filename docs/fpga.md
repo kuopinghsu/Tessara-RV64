@@ -34,9 +34,9 @@ Earlier placement and routing results for the single-chip DDR4 target at 100 MHz
 | Slack of all clocks: setup, hold | 0.484, 0.010 ns | 0.294, 0.010 ns | 0.349, 0.011 ns | |
 | Power, estimate of Vivado | 1.7 W | 1.9 W | 2.1 W | |
 
-All of these numbers are from before Zicboz, Svpbmt, Svnapot, Zfa and Sscofpmf were added for the profile [RVB23](architecture.md#profile-rvb23). With them the system has
-only been simulated, with Verilator, and not built in Vivado. They add 1 to 2 % to the logic of the core, so **with 4 issues it is open whether the system still fits**: 99 % of
-the CLBs were in use before.
+These numbers predate the addition of Zicboz, Svpbmt, Svnapot, Zfa and Sscofpmf for [RVB23](architecture.md#profile-rvb23).
+The extensions add 1 to 2 % to the core logic, and the old four-issue build used 99 % of the CLBs. The four-issue build
+on the Bochen target still needs placement and routing verification.
 
 In those builds, the clock with the least slack was the 300 MHz DDR4 controller clock. A build took about 35 minutes, with 4 issues an hour, and up to 15 GB
 of memory. Now and then Vivado cannot read one of its own files while it generates the DDR4 PHY; `make bit` then repeats this step.
@@ -45,8 +45,8 @@ of memory. Now and then Vivado cannot read one of its own files while it generat
 
 With its normal sizes the core with 4 issues is larger than the FPGA: synthesis of the core alone gave 257,621 LUTs, 119 %. `ISSUE=4`
 therefore takes smaller ones: 64 instructions in the reorder buffer, 96 integer registers, 8 checkpoints, 8 entries in each integer queue
-and in the FP queue, 12 in the memory queue, 16 loads, 4 entries in the store buffer, and no port of their own for store addresses. With them the
-system fits and reaches 100 MHz, but 99 % of the CLBs are in use, so there is little room for more.
+and in the FP queue, 12 in the memory queue, 16 loads, 4 entries in the store buffer, and no port of their own for store addresses.
+With these sizes, the earlier single-chip DDR4 target reached 100 MHz with 99 % of the CLBs in use.
 
 The speed is the geometric mean of seven small programs in the simulator, at the same clock:
 
