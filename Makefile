@@ -116,6 +116,7 @@ include sw/zephyr.mk
 include sw/archtest.mk
 
 lint:
+	@python3 sim/check_events.py
 	$(VERILATOR) --lint-only -Wall $(LINT_OFF) $(WDEF) $(DEFS) --top-module lv_core $(RTL)
 	$(VERILATOR) --lint-only -Wall $(LINT_OFF) $(WDEF) $(DEFS) --top-module lv_top $(RTL) $(ROOT)/$(RTLD)/lv_top.sv $(ROOT)/$(SIMD)/lvram_model.sv
 

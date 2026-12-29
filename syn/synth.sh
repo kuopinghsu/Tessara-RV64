@@ -22,6 +22,8 @@ else box $M -e DEF="$DEF" --platform linux/amd64 -v "$RTL":/rtl:ro -v "$OUT/lib"
 if grep -nE '\[[ (]*sv2v_cast_[0-9A-Za-z]+_signed\(' "$OUT/lv_top.v"; then echo 'signed index, see the choice of the way in rtl/lv_icache.sv'; exit 1; fi
 # x[p + 2'(a)] of an array of vectors becomes x[(p + a) * W +: W]: the sum has 32 bits there and does not wrap as in SystemVerilog
 if grep -nE '\[\([a-z]\w*(\[[^]]*\])? [+-] sv2v_cast_[0-9A-Za-z_]+\([^()]*\)\) \* ' "$OUT/lv_top.v" | cut -c1-160; then echo 'index that does not wrap, see the training queue in rtl/lv_bpu.sv'; exit 1; fi
+# {a[i], b[i]} <= x, where i is a signal and not the variable of a loop: Yosys stops after a long time with "Async reset yields non-constant value"
+if grep -nE '^[[:space:]]*\{[^=]*\[[a-z_][A-Za-z0-9_]+[^=]*\} *<?= ' "$OUT/lv_top.v" | cut -c1-160; then echo 'several elements on the left side of one assignment: write one for each of them'; exit 1; fi
 printf 'set_driving_cell BUF_X2\nset_load 5.0 [all_outputs]\n' > "$OUT/abc.constr"
 # elaboration with a newer Yosys: opt_hier takes constants and unused outputs across the module boundaries
 # (it does not accept the empty connections of open ports: sed drops them)

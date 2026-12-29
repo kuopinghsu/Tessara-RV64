@@ -387,7 +387,7 @@ package lv_pkg;
   EV_FDIV_BUSY = 63,  // ... the FP divider
   // memory
   EV_LD_RETRY = 64,  // loads that start again from the load queue
-  EV_LD_WAIT_ST  = 65,  // a load has to wait for the data of an older store; again if they are not there at the next attempt
+  EV_LD_WAIT_ST  = 65,  // a load has to wait for the data of an older store, or for FENCE or FU_AMO; again at every attempt
   EV_LD_WAIT_STA = 66,  // ... for the addresses of the older stores
   EV_MISS_WAIT = 67,  // a miss finds all miss registers in use; again at every attempt
   EV_DTLB_ST = 68,  // stores that retire and had no translation in the first-level TLB

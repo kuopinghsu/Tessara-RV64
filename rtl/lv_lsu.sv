@@ -1457,9 +1457,10 @@ module lv_lsu
   logic [LQ_W-1:0] lh;
   assign lh = lhd[LQ_W-1:0];
   assign uc_idle = (ust == U_IDLE);
-  assign uc_stgo = uc_idle & h_st & h.unc & wb_empty;
+  // Neither goes ahead of a line that a cache-block operation is writing back: it can be a part of this line.
+  assign uc_stgo = uc_idle & h_st & h.unc & wb_empty & ~cb_busy;
   assign uc_ldgo  = uc_idle & ~uc_stgo & lq_v[lh] & (lq_st[lh] == LS_HEAD) & rob_head_v & (lq_rob[lh] == rob_head)
-                  & (shd == lq_sq[lh]) & wb_empty & ~kill.all;
+                  & (shd == lq_sq[lh]) & wb_empty & ~cb_busy & ~kill.all;
   assign uc_stdone = (ust == U_RSP) & uc_rsp & ucw;
   assign uc_req = (ust == U_REQ);
   assign uc_we = ucw;

@@ -163,7 +163,7 @@ Front end and predictions:
 | 38 | `ITLB_WAIT` | cycles in which the fetch waits for a translation |
 | 39 | `PRED_FIX` | fetches whose successor is predicted one cycle late |
 | 40 | `DEC_REDIR` | corrections of the prediction by the decode stage |
-| 41 | `BTB_MISS` | mispredicted because the branch target buffer had no entry. With `LV_BR_LATE` a conditional branch only counts here if the direction tables called it not taken, too |
+| 41 | `BTB_MISS` | mispredicted because the branch target buffer had no entry; a conditional branch only if the direction tables did not call it taken either |
 | 42 | `MISP_DIR` | mispredicted conditional branches |
 | 43 | `MISP_RET` | mispredicted returns |
 | 44 | `MISP_IND` | other mispredicted indirect jumps |
@@ -198,7 +198,7 @@ Loads, stores, translation and D-cache:
 | | Name | Counts |
 |--:|---|---|
 | 64 | `LD_RETRY` | loads that start again from the load queue |
-| 65 | `LD_WAIT_ST` | attempts of loads that have to wait for the data of an older store, or for a `fence`, `lr` or atomic instruction before them |
+| 65 | `LD_WAIT_ST` | attempts of loads that have to wait for the data of an older store, or for a fence, lr, sc, atomic or cache-block instruction before them |
 | 66 | `LD_WAIT_STA` | attempts of loads that have to wait for the addresses of older stores |
 | 67 | `MISS_WAIT` | attempts of misses that find all miss registers in use |
 | 68 | `DTLB_ST` | stores that retire and had no translation in the first-level TLB |
@@ -267,4 +267,4 @@ Retirement and special instructions:
   the sums, such as the one of the slots.
 * An assertion checks in every cycle that each slot has one reason.
 * Spike does not count events. In lockstep the values that a program reads come from the core.
-* `sim/check_events.py` checks that `rtl/lv_pkg.sv`, `sw/include/tessara_pmu.h` and the tables above have the same numbers.
+* `sim/check_events.py` checks that `rtl/lv_pkg.sv`, `sw/include/tessara_pmu.h` and the tables above agree. `make lint` calls it.

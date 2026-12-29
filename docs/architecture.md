@@ -328,6 +328,7 @@ other's lines for ever.
 **Cache scheduling.** The data arrays are single-ported and the array pipeline never
 stalls. Slots in which neither port loads carry fills, evictions, write-buffer writes and
 prefetch probes. Writes go to both copies of the arrays; the other operations read copy 0. When such work becomes urgent it takes the slot and the load waits in the queue.
+A fill that needs a free evict buffer first is not urgent: loads go on until the memory has taken a line.
 
 **Cache-block operations (Zicbom, Zicboz).** `cbo.clean` writes a dirty line back and keeps it, `cbo.flush` also removes it, and `cbo.inval`
 removes it without writing it back. A line has 64 bytes; any address in it will do. The operations are for DMA:
@@ -343,7 +344,7 @@ How they work:
 * The cache first lets every fill and every write-back of this line end: a fill that was requested earlier can bring old data.
   Then it probes the tags in the way of a prefetch, and a dirty line takes the way of an eviction.
 * The operation is complete when the line is in an evict buffer. The next `fence` waits for the answer of the bus, so a loop over a
-  buffer uses all evict buffers.
+  buffer uses all evict buffers. The next access to a device or to a page that is not cached waits for it, too.
 * `menvcfg` and `senvcfg` decide what S and U mode may do. With `CBIE` = 1 an invalidate is carried out as a flush, so that a lower mode
   cannot bring back old data. The decoder knows this, so the cache only sees the operation that has to be done.
 * The right to read is enough. A violation is reported as a page fault or access fault of a store, with the address from the register.
@@ -571,6 +572,8 @@ These are easy to break when changing the RTL:
   0.62 connect wrong bits here, mostly without a warning. `syn/flow.py` refuses such code.
 * Do not use a signed value as an index. `WW'(1 << i)` keeps the sign, so with three bits it is negative from 4 on. Verilator
   reads the bit that was meant, Yosys an undefined one. `syn/synth.sh` refuses such code.
+* Do not write elements that a signal selects together on the left side of an assignment, as in `{a[i], b[i]} <= x`. Yosys stops with a message about
+  the reset. `syn/synth.sh` refuses this as well.
 
 **Longest paths** of `lv_top` with 2 issues in the synthesis without wires, 1.557 ns in all:
 

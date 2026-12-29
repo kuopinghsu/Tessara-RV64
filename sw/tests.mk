@@ -28,12 +28,13 @@ $(BUILD)/tests/svpbmt_own.elf $(BUILD)/tests/lrsc_own.elf $(BUILD)/tests/asid_ow
 # lines that share a way of the D-cache, stores that meet an entry just being written, and both at once: what happens depends on the time that the memory needs
 SAME_LAT := 1 5 10 15 20 25 40
 SAME_BIN := $(BUILD)/tests/same_way.elf $(BUILD)/tests/store_join.elf $(BUILD)/tests/join_evict.elf
-# a line that is written back again while its first write is open: slow answers, a bus that swaps writes, a bus that takes few addresses
+# a line that is written back again while its first write is open, and accesses past the cache to a line that is being written back: slow answers, a bus that swaps writes, a bus that
+# takes few addresses
 EVICT_OPT := --wlat_150 --mix_--wlat_150 --lat_5_--mix_--wlat_60 --rand_--mix_--wlat_40_--awhold_60
 directed: $(SIM) $(DIR_BIN) $(DIR_OWN) $(BUILD)/tests/bus_retry.elf $(SAME_BIN) $(BUILD)/tests/cbo_evict.elf
 	@python3 sim/run_tests.py $(SIM) $(BUILD)/tests/results "--cosim" $(DIR_BIN)
 	@for l in $(SAME_LAT); do python3 sim/run_tests.py $(SIM) $(BUILD)/tests/results_lat$$l "--cosim --lat $$l" $(SAME_BIN) || exit 1; done
-	@$(foreach o,$(EVICT_OPT),python3 sim/run_tests.py $(SIM) $(BUILD)/tests/results$(o) "--cosim $(subst _, ,$(o))" $(BUILD)/tests/cbo_evict.elf &&) true
+	@$(foreach o,$(EVICT_OPT),python3 sim/run_tests.py $(SIM) $(BUILD)/tests/results$(o) "--cosim $(subst _, ,$(o))" $(BUILD)/tests/cbo_evict.elf $(BUILD)/tests/svpbmt.elf &&) true
 	@python3 sim/run_tests.py $(SIM) $(BUILD)/tests/results "--errline 0x80100000" $(DIR_OWN)
 	@python3 sim/run_tests.py $(SIM) $(BUILD)/tests/results "--errline 0x80100000 --errn 5" $(BUILD)/tests/bus_retry.elf
 .PHONY: directed

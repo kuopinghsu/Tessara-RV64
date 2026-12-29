@@ -6,7 +6,7 @@
  *
  * PMU_EVENTS is the one list of the events outside of the RTL: X(number, name, unit, description).  C programs, the test bench
  * (sim/tb.cpp --events) and the tables for Linux perf are made from it; sim/check_events.py compares it with rtl/lv_pkg.sv.
- * unit: n events, c cycles, s slots of dispatch or instructions summed over the cycles.  m: several in one cycle.
+ * unit: n events, c cycles, s slots of dispatch or instructions summed over the cycles
  */
 #ifndef TESSARA_PMU_H
 #define TESSARA_PMU_H
@@ -52,7 +52,7 @@
   X( 38, ITLB_WAIT,   c, "cycles in which the fetch waits for a translation") \
   X( 39, PRED_FIX,    n, "fetches whose successor is predicted one cycle late") \
   X( 40, DEC_REDIR,   n, "corrections of the prediction by the decode stage") \
-  X( 41, BTB_MISS,    n, "mispredicted because the branch target buffer had no entry") \
+  X( 41, BTB_MISS,    n, "mispredicted because the branch target buffer had no entry; a conditional branch only if the direction tables did not call it taken either") \
   X( 42, MISP_DIR,    n, "mispredicted conditional branches") \
   X( 43, MISP_RET,    n, "mispredicted returns") \
   X( 44, MISP_IND,    n, "other mispredicted indirect jumps") \
@@ -73,7 +73,7 @@
   X( 62, DIV_BUSY,    c, "cycles in which the integer divider works") \
   X( 63, FDIV_BUSY,   c, "cycles in which the FP divider works") \
   X( 64, LD_RETRY,    n, "loads that start again from the load queue") \
-  X( 65, LD_WAIT_ST,  n, "attempts of loads that have to wait for the data of an older store") \
+  X( 65, LD_WAIT_ST,  n, "attempts of loads that have to wait for the data of an older store, or for a fence, lr, sc, atomic or cache-block instruction before them") \
   X( 66, LD_WAIT_STA, n, "attempts of loads that have to wait for the addresses of older stores") \
   X( 67, MISS_WAIT,   n, "attempts of misses that find all miss registers in use") \
   X( 68, DTLB_ST,     n, "stores that retire and had no translation in the first-level TLB") \

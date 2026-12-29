@@ -275,6 +275,7 @@ module lv_dcache
   logic [     3:0] widle;
   logic whold, ms_full;
   logic pick_now;  // a victim is being chosen in this cycle
+  logic pick_w;  // it only waits for a free evict buffer
   assign pick_now = (fst == FE_PICK) | (fst == FE_CSCAN);
   // the fill level is a scheduling hint: one cycle old is good enough
   logic wlow, whigh;
@@ -310,8 +311,9 @@ module lv_dcache
   logic wmore;
   assign wmore = (|(wcanw & (wcanw - 1'b1))) | (|(wcanp & (wcanp - 1'b1)));
   // Decided one cycle ahead.  While it is set nobody else uses the arrays, so a
-  // fill or an eviction moves in every cycle and its last beat is known.
-  assign arr_urg_n = pick_now | (cst == CB_PRB) | (fe_op & ~(arr_urgent & (fcnt == 2'd3) & (fst != FE_EV)))
+  // fill or an eviction moves in every cycle and its last beat is known.  Loads go on while the memory is slow to take the lines
+  // that are written back and all evict buffers are in use.
+  assign arr_urg_n = (pick_now & ~pick_w) | (cst == CB_PRB) | (fe_op & ~(arr_urgent & (fcnt == 2'd3) & (fst != FE_EV)))
                    | ((whigh | wb_drain) & (arr_urgent & ~fe_op ? wmore : ((|wcanw) | (|wcanp))));
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) arr_urgent <= 1'b0;
@@ -895,6 +897,9 @@ module lv_dcache
     endcase
   end
 
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) pick_w <= 1'b0;
+    else pick_w <= (fst == FE_PICK) & ~perr & ~pwait & pdirty & ~ev_free;
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       fst <= FE_IDLE;
