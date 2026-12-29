@@ -54,8 +54,8 @@ module lv_fp_divsqrt
   unp_t ua, ub, qa, qb;
   logic sq, f, s;
   logic [2:0] r_m;
-  assign ua = unpack(a, fmt);
-  assign ub = unpack(b, fmt);
+  assign ua = unpack(a, {1'b0, fmt});
+  assign ub = unpack(b, {1'b0, fmt});
 
   logic [52:0] ma, mb;
   logic signed [12:0] ea, eb, e;
@@ -149,14 +149,14 @@ module lv_fp_divsqrt
               res.f[4] <= qa.snan;
               st <= F_DONE;
             end else if (qa.zero) begin
-              res.v <= pack(f, s, '0);
+              res.v <= pack({1'b0, f}, s, '0);
               st <= F_DONE;
             end else if (qa.s) begin
               res.v <= f ? QNAN_D : QNAN_S;
               res.f[4] <= 1'b1;
               st <= F_DONE;
             end else if (qa.inf) begin
-              res.v <= inf_of(f, 1'b0);
+              res.v <= inf_of({1'b0, f}, 1'b0);
               st <= F_DONE;
             end
           end else begin
@@ -169,11 +169,11 @@ module lv_fp_divsqrt
               res.f[4] <= 1'b1;
               st <= F_DONE;
             end else if (qa.inf | qb.zero) begin
-              res.v <= inf_of(f, s);
+              res.v <= inf_of({1'b0, f}, s);
               res.f[3] <= ~qa.inf;
               st <= F_DONE;
             end else if (qa.zero | qb.inf) begin
-              res.v <= pack(f, s, '0);
+              res.v <= pack({1'b0, f}, s, '0);
               st <= F_DONE;
             end
           end
@@ -240,7 +240,7 @@ module lv_fp_divsqrt
           be = (nsh > 0) ? 13'd0 : (e + (f ? 13'sd1023 : 13'sd127));
           if (f)
             res <= fp_round(
-                1'b1,
+                FP_D,
                 s,
                 r_m,
                 {
@@ -254,7 +254,7 @@ module lv_fp_divsqrt
             );
           else
             res <= fp_round(
-                1'b0,
+                FP_S,
                 s,
                 r_m,
                 {

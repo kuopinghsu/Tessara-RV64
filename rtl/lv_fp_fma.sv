@@ -84,9 +84,9 @@ module lv_fp_fma
     return op[2:0] == k[2:0];
   endfunction
   always_comb begin
-    ua = unpack(a, FMT);
-    ub = unpack(b, FMT);
-    uc = unpack(c, FMT);
+    ua = unpack(a, {1'b0, FMT});
+    ub = unpack(b, {1'b0, FMT});
+    uc = unpack(c, {1'b0, FMT});
     isadd = is(FP_ADD) | is(FP_SUB);
     ismul = is(FP_MUL);
     negp = is(FP_NMSUB) | is(FP_NMADD);
@@ -139,10 +139,10 @@ module lv_fp_fma
       if (uc.inf & s1_sub) begin
         sp.v = FMT ? QNAN_D : QNAN_S;
         sp.f[4] = 1'b1;
-      end else sp.v = inf_of(FMT, s1_ps);
+      end else sp.v = inf_of({1'b0, FMT}, s1_ps);
     end else if (uc.inf) begin
       sp_v = 1'b1;
-      sp.v = inf_of(FMT, uc.s ^ negc);
+      sp.v = inf_of({1'b0, FMT}, uc.s ^ negc);
     end
   end
   // as wide as the sum: the redundant product is only exact modulo its width
@@ -348,7 +348,9 @@ module lv_fp_fma
       mag = '0;
       mag[EXP+MAN-1:0] = {fe[EXP-1:0], fs[SW-2-:MAN]};  // fs[SW-1] is the hidden bit
       rc[k] = fp_round(
-        FMT,
+        {
+          1'b0, FMT
+        },
         fsg,
         s4.rm,
         mag,

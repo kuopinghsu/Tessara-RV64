@@ -1,4 +1,4 @@
-/* extensions of RVB23 below Linux, in user mode: cbo.zero and Zfa, misaligned loads and stores (Zicclsm), a mapping with pages of
+/* extensions below Linux, in user mode: cbo.zero, Zfa and Zfhmin, misaligned loads and stores (Zicclsm), a mapping with pages of
    64 KiB (Svnapot), event counters with perf_event_open, and samples that begin with the overflow of a counter (Sscofpmf) */
 #include <errno.h>
 #include <linux/perf_event.h>
@@ -10,6 +10,9 @@
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#if __has_include(<asm/hwprobe.h>)
+#include <asm/hwprobe.h>
+#endif
 
 static int bad;
 static void check(const char *what, int ok) { printf("hwtest: %s %s\n", what, ok ? "ok" : "MISMATCH"); bad |= !ok; }
@@ -36,7 +39,8 @@ static uint64_t walk(char *p, size_t size, int rounds) {
   return s;
 }
 
-/* misaligned loads and stores trap, and the firmware does them.  All offsets around the end of a page, so they also cross lines and pages */
+/* misaligned loads and stores trap, and the firmware does them.  All offsets around the end of a page, so they also cross lines and pages.
+   Not flh and fsh: neither OpenSBI nor Linux knows them there */
 #define LOAD(op, type) { type t; for (unsigned k = 0; k < sizeof t; k++) ((unsigned char *)&t)[k] = p[k]; \
   uint64_t x; asm volatile(#op " %0, 0(%1)" : "=r"(x) : "r"(p) : "memory"); ok &= x == (uint64_t)t; }
 #define FLOAD(op, type) { type t; asm volatile(#op " %0, 0(%1)" : "=f"(t) : "r"(p) : "memory"); ok &= !memcmp(&t, p, sizeof t); }
@@ -67,6 +71,16 @@ int main(void) {
   double a, b = -2.5, c = 4294967301.7; long w;
   asm volatile("fli.d %0, 0.625\n fround.d %1, %1, rne\n fcvtmod.w.d %2, %3, rtz" : "=&f"(a), "+&f"(b), "=r"(w) : "f"(c));
   check("Zfa", a == 0.625 && b == -2.0 && w == 5);
+  /* flh, fsh, moves and conversions of half precision: -1.5, and twice as much to the place behind it */
+  static uint16_t half[2] = {0xbe00, 0};
+  float hs; double hd, ht; long hx;
+  asm volatile("flh %2, 0(%4)\n fmv.x.h %3, %2\n fcvt.s.h %0, %2\n fcvt.h.s %0, %0\n fcvt.d.h %1, %0\n fadd.d %2, %1, %1\n fcvt.h.d %2, %2\n"
+               "fsh %2, 2(%4)\n fmv.h.x %0, %3\n fcvt.s.h %0, %0" : "=&f"(hs), "=&f"(hd), "=&f"(ht), "=&r"(hx) : "r"(half) : "memory");
+  check("Zfhmin", hs == -1.5f && hd == -1.5 && hx == (int16_t)0xbe00 && half[1] == 0xc200);
+#if defined(RISCV_HWPROBE_EXT_ZFHMIN) && defined(SYS_riscv_hwprobe)
+  struct riscv_hwprobe hw = {RISCV_HWPROBE_KEY_IMA_EXT_0, 0};
+  check("hwprobe with Zfhmin", !syscall(SYS_riscv_hwprobe, &hw, 1, 0, 0, 0) && hw.value & RISCV_HWPROBE_EXT_ZFHMIN);
+#endif
   check("misaligned loads and stores", misaligned());
 
   /* the same loads in pages of 64 KiB and of 4 KiB: how many page walks? */

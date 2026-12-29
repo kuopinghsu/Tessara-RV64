@@ -91,12 +91,13 @@ The core has the mandatory extensions of the RISC-V profiles RVB23U64 and RVB23S
 | Zicbom, Zicboz, Zic64b | blocks of 64 bytes |
 | Za64rs, Ziccif, Ziccrse, Ziccamoa | a reservation covers 8 bytes; `lr`, `sc` and atomics work in all of the cached memory |
 | Zicclsm | **needs firmware:** a misaligned load or store traps, and M mode has to emulate it, as OpenSBI does; `make linux-test` checks this |
+| Zfhmin | complete, beyond the profile: loads, stores, moves and conversions of half-precision numbers, see "Half precision" below |
 | Zkt | the instructions of its list take the same time for all values; `sw/tests/zkt.S` measures this |
 | Ss1p13, Sstc, Ssu64xl, Sstvecd, Sstvala | complete |
 | Sv39, Svbare, Svade, Ssccptr, Svinval, Svnapot, Svpbmt | complete; Svnapot has pages of 64 KiB |
 
 This list says what is in the RTL and passes the tests in the [README](../README.md#verification). It is no certification. The profile RVA23 needs
-more: vectors, the hypervisor extension, half-precision conversions (Zfhmin) and pointer masking (Supm, Ssnpm).
+more: vectors, the hypervisor extension and pointer masking (Supm, Ssnpm).
 
 ## How the main mechanisms work
 
@@ -336,6 +337,13 @@ fetches in F2, loads and stores in M3, and the reads of page tables, which count
 **FP result bus.** See [interfaces.md](interfaces.md#floating-point-unit). The result cycle
 is reserved at issue, so units with different latencies share one port without arbitration.
 
+**Half precision.** Zfhmin has no arithmetic: programs convert half-precision numbers to single or double precision, and the results back. So
+half precision is no third format for the pipeline. The issue queues, the table of latencies and the interface of the floating-point unit know only single and
+double. The conversions from and to half precision are operations of their own (`FP_H2F`, `FP_F2H`), which carry the format of the other side and have its latency, 3 cycles. Only
+the conversion unit, the two moves and the decoder know the format. `flh` differs from `lh` in the bits above the number, which are ones,
+and `fsh` is an `sh` that reads the other register file. Both use the store queue like all others, so a load gets its data from an earlier store of any kind.
+Every other instruction with this format needs Zfh and is illegal, as in Spike.
+
 **In-order issue (`OOO=0`).** Every issue queue offers its oldest entry, the memory queue also the next one if it is a load, and
 names the oldest entry that cannot go. `lv_core` takes an offer if nothing older has to wait and if it is among the `ISSUE`
 oldest ones. An instruction issued after a consumer of an unconfirmed load takes over that load as a dependence. If the load has no
@@ -372,6 +380,8 @@ These are easy to break when changing the RTL:
 * The decoder checks whether an instruction is legal on the word as it was fetched, beside the expansion of the compressed ones:
   `lv_decode` uses `lv_decode_32` twice. Behind the expansion these checks made the decoder one of the slowest paths.
 * The conversion of an integer chooses its operand with two bits of the operation number, without decoding it first.
+* The conversion unit takes its operand apart in all three formats at the same time, and rounds in all three. A one-hot choice follows. The exponent gets
+  the bias of the result in the first stage, together with the bias of the operand, so there is no adder in front of the rounding.
 * The leading-zero count of the FMA ends at a marker bit where the exponent does, so no comparison
   comes before the normalisation shift.
 * The next fetch address is the latest signal of the front end and goes to all its memories. It is chosen one-hot from
@@ -450,7 +460,8 @@ would need changes nearly everywhere, and faster memories first.
 * The debug module has no triggers (hardware breakpoints and watchpoints), no access to the bus while the core runs, and no
   abstract command for memory.
 * Memory protection has regions of 4 KiB and more, and no Smepmp.
-* Misaligned loads and stores trap and are emulated by firmware or the kernel.
+* Misaligned loads and stores trap and are emulated by firmware or the kernel. OpenSBI and Linux 6.12 do not do that for `flh` and `fsh`: a program gets
+  the signal `SIGBUS`.
 * No second-level cache and no coherence with other bus masters: single core only,
   and DMA needs cache maintenance by software, with the instructions of Zicbom, or pages that are not cached.
 * A load that needs the data of the store directly before it takes about 10 cycles.

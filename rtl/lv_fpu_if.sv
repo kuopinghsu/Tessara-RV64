@@ -31,7 +31,10 @@
 //     data until div_take.  In a cycle with div_sel, rsp_data is the result of the divider.
 //   * The unit does not have to know about flushes: results of cancelled operations are dropped by
 //     the core.  div_kill aborts the iterative unit.
-//   * Operands and results are 64-bit registers; singles are NaN-boxed.
+//   * Operands and results are 64-bit registers; singles and halves are NaN-boxed.
+//   * Half precision is only converted and moved.  The operations FP_H2F and FP_F2H have the format of
+//     the other side in fmt, FP_MVXH and FP_MVHX have 0 there.  Class and fmt give the latency as for
+//     the other operations.
 // ============================================================================
 interface lv_fpu_if;
   logic       req;

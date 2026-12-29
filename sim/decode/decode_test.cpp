@@ -1,4 +1,5 @@
-// Decoder against Spike.  sweep 32 MODE | sweep 16 : legality of every encoding; for compressed ones also the effect of the expansion
+// Decoder against Spike.  sweep 32 MODE | sweep 16 : legality of every encoding; for those with 32 bits also the register that is
+// written, for compressed ones the effect of the expansion
 #define private public
 #define protected public
 #include "riscv/processor.h"
@@ -16,7 +17,7 @@ using namespace std;
 static const uint64_t B = 0x80000000, N = 1 << 20;
 struct S : simif_t { cfg_t cfg; processor_t* p; map<size_t, processor_t*> h; vector<char> m = vector<char>(N);
   S() { cfg.isa = TESSARA_RV64_ISA; cfg.priv = "MSU"; cfg.pmpregions = 16; cfg.pmpgranularity = 4096; cfg.trigger_count = 0; cfg.hartids = {0};
-    p = new processor_t(cfg.isa, cfg.priv, &cfg, this, 0, false, stderr, cerr); h[0] = p; p->set_max_vaddr_bits(39); p->reset(); tessara_rv64_choices(p); }
+    p = new processor_t(cfg.isa, cfg.priv, &cfg, this, 0, false, stderr, cerr); h[0] = p; p->set_max_vaddr_bits(39); p->reset(); p->enable_log_commits(); tessara_rv64_choices(p); }
   char* addr_to_mem(reg_t a) override { return a >= B && a < B + N ? &m[a - B] : nullptr; }
   bool mmio_fetch(reg_t, size_t, uint8_t*) override { return false; } bool mmio_load(reg_t, size_t, uint8_t*) override { return false; } bool mmio_store(reg_t, size_t, const uint8_t*) override { return false; }
   void proc_reset(unsigned) override {} const cfg_t& get_cfg() const override { return cfg; } const map<size_t, processor_t*>& get_harts() const override { return h; } const char* get_symbol(uint64_t) override { return nullptr; } };
@@ -25,7 +26,10 @@ struct M { int prv; bool fs; int frm; bool tvm, tw, tsr; const char* n; int me, 
 static const M md[] = { {3,1,0,0,0,0,"M",0,0}, {0,0,0,0,0,0,"U, FS off",0xf0,0x10}, {1,1,5,1,1,1,"S, frm 5, TVM TW TSR",0xc0,0}, {1,1,7,0,0,0,"S, frm 7",0x30,0}, {0,1,4,0,0,0,"U, frm 4",0xf0,0xf0}, {3,0,0,1,1,1,"M, FS off, TVM TW TSR",0x10,0x10} };
 static void mode(S& s, const M& m) { auto* t = s.p->get_state(); s.p->set_privilege(3, false); t->menvcfg->write(m.me); t->senvcfg->write(m.se); t->mstatus->write((m.fs ? MSTATUS_FS : 0)); if (m.fs) t->frm->write(m.frm);
   t->mstatus->write((m.fs ? MSTATUS_FS : 0) | (m.tvm ? MSTATUS_TVM : 0) | (m.tw ? MSTATUS_TW : 0) | (m.tsr ? MSTATUS_TSR : 0)); s.p->set_privilege(m.prv, false); }
-static int run(S& s, insn_t i, uint64_t pc, uint64_t& npc) { try { npc = s.p->decode_insn(i)(s.p, i, pc); return OK; } catch (trap_t& t) { return t.cause(); } catch (...) { return WFI; } }
+static int run(S& s, insn_t i, uint64_t pc, uint64_t& npc) { auto* t = s.p->get_state(); t->log_reg_write.clear(); t->log_mem_read.clear(); t->log_mem_write.clear();
+  try { npc = s.p->decode_insn(i)(s.p, i, pc); return OK; } catch (trap_t& t) { return t.cause(); } catch (...) { return WFI; } }
+// the register that the instruction has written: 1 to 31, or 32 + number for the floating-point ones; 0: none, or x0
+static int dest(S& s) { for (auto& l : s.p->get_state()->log_reg_write) if ((l.first & 15) < 2 && l.first) return (l.first & 15) * 32 + (int)(l.first >> 4); return 0; }
 int main(int c, char** a) {
   S s; Vdecode_tb d; auto* t = s.p->get_state(); uint64_t n = 0, bad = 0, ni = 0; auto* dis = s.p->get_disassembler();
   auto dut = [&](uint32_t w, const M& m) { d.raw = w; d.prv = m.prv; d.fs_off = !m.fs; d.frm = m.frm; d.tvm = m.tvm; d.tw = m.tw; d.tsr = m.tsr;
@@ -45,7 +49,8 @@ int main(int c, char** a) {
         bool ci = d.exc && d.cause == 2; if (ci != (e == 2)) say(w, m, "legality differs", e);
         else if (!d.exc && d.cbo != ((w & 0x707f) != 0x200f ? 0 : k == 1 ? 1 : k == 4 ? 4 : k == 2 || (d.cbe & 2) ? 3 : 2)) say(w, m, "wrong cache-block operation", e);
         else if (sys && (e == 8 || e == 9 || e == 11 || e == 3) && (!d.exc || d.cause != e)) say(w, m, "cause differs", e);
-        else if (d.exc && !ci && e != d.cause) say(w, m, "exception of the core only", e); } }
+        else if (d.exc && !ci && e != d.cause) say(w, m, "exception of the core only", e);
+        else if (e == OK && !d.exc && dest(s) != (d.rd_v ? d.rd_fp * 32 + d.rd : 0)) say(w, m, "writes another register", dest(s)); } }
   } else {
     mt19937_64 R(1); for (const M& m : { md[0], md[1] }) { mode(s, m);
       for (uint32_t w = 0; w < 65536; w++) { if ((w & 3) == 3) continue;

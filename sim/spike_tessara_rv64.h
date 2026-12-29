@@ -3,7 +3,7 @@
 #pragma once
 #include <memory>
 
-#define TESSARA_RV64_ISA "rv64imafdc_zicsr_zifencei_zicntr_zihpm_zicbom_zicbop_zicboz_zimop_zcb_zcmop_zawrs_zfa_zba_zbb_zbs_zicond_smcntrpmf_sscofpmf_sstc_svade_svinval_svnapot_svpbmt"
+#define TESSARA_RV64_ISA "rv64imafdc_zicsr_zifencei_zicntr_zihpm_zicbom_zicbop_zicboz_zimop_zcb_zcmop_zawrs_zfa_zfhmin_zba_zbb_zbs_zicond_smcntrpmf_sscofpmf_sstc_svade_svinval_svnapot_svpbmt"
 #define TESSARA_RV64_HPM 8     // event counters, from mhpmcounter3 on: the default, see tessara_rv64_counters
 #define TESSARA_RV64_EVT 127   // mhpmevent: the bits that choose the event
 

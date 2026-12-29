@@ -16,13 +16,15 @@
 // ============================================================================
 // lv_fp_misc.sv : floating-point operations other than arithmetic, fully pipelined
 //
-//   lv_fp_conv    conversions between integers and both formats, and from one format to the other,
-//                 and rounding to integral values (Zfa): normalise, shift, round.  LAT = 2..8
-//                 cycles
+//   lv_fp_conv    conversions between integers and single or double precision, conversions between
+//                 any two of the formats single, double and half (Zfhmin), and rounding to integral
+//                 values (Zfa): normalise, shift, round.  LAT = 2..8 cycles
 //   lv_fp_simple  comparisons, minimum and maximum, sign injection, classification, moves between
 //                 the register files, and constants (Zfa).  LAT = 2..8 cycles
 //
-// Both take single and double precision; fmt is 1 for double.
+// fmt is 1 for double and 0 for single precision.  Half precision has operations of its own: FP_H2F
+// and FP_F2H convert from and to it, and fmt is the format of the other side; FP_MVXH and FP_MVHX
+// move it.
 // ============================================================================
 module lv_fp_conv
   import lv_pkg::*;
@@ -32,7 +34,7 @@ module lv_fp_conv
 ) (
     input  logic        clk,
     input  logic [ 5:0] op,
-    input  logic        fmt,   // destination format (source for F2I)
+    input  logic        fmt,   // destination format (source for F2I and F2H)
     input  logic [ 2:0] rm,
     input  logic [63:0] a,
     ia,
@@ -42,11 +44,13 @@ module lv_fp_conv
   localparam bit C1 = (LAT >= 3);
   localparam bit C2 = (LAT >= 2);
   // ------------------------------------------ stage 1: unpack and normalise
-  logic f2i, i2f, rnd, mod, hi, sfmt, s;
-  unp_t u;
-  logic [63:0] mag, sig, x;
+  logic f2i, i2f, h2f, f2h, rnd, mod, hi, sfmt, s, si;
+  logic [2:0] src;  // the operand is half, double, single; none of them for an integer
+  logic [1:0] dfmt;  // format of the result
+  unp_t uh, ud, us, u;
+  logic [63:0] mh, md, ms, mf, mag, sig, x;
   logic [6:0] lz;
-  logic signed [12:0] e;
+  logic signed [12:0] e, bias;
   logic zero, sp_v;
   res_t sp;
   logic is32, uns;
@@ -59,60 +63,74 @@ module lv_fp_conv
       .n(lzn),
       .z(lzz)
   );
-  // four bits tell the twelve operations of this unit apart, see lv_fp_fma
+  // four bits tell the fourteen operations of this unit apart, see lv_fp_fma
   function automatic logic is(input fpop_e k);
     return op[3:0] == k[3:0];
+  endfunction
+  // the significand with its hidden bit
+  function automatic logic [63:0] sgf(input unp_t p);
+    return {(p.e != '0), p.m, 11'd0};
   endfunction
   always_comb begin
     rnd  = is(FP_RND) | is(FP_RNDX);
     mod  = is(FP_F2MOD);
     f2i  = is(FP_F2W) | is(FP_F2WU) | is(FP_F2L) | is(FP_F2LU) | mod;
     i2f  = is(FP_W2F) | is(FP_WU2F) | is(FP_L2F) | is(FP_LU2F);
+    h2f  = is(FP_H2F);
+    f2h  = is(FP_F2H);
     is32 = is(FP_F2W) | is(FP_F2WU) | is(FP_W2F) | is(FP_WU2F) | mod;
     uns  = is(FP_F2WU) | is(FP_F2LU) | is(FP_WU2F) | is(FP_LU2F);
     sfmt = fmt ^ is(FP_F2F);  // FCVT.S.D / FCVT.D.S: source is the other format
-    u    = unpack(a, sfmt);
+    dfmt = f2h ? FP_H : {1'b0, fmt};
+    src  = i2f ? 3'b000 : h2f ? 3'b100 : {1'b0, sfmt, ~sfmt};
     // FCVTMOD, 2**64 and above: all but the lowest 20 bits have weights that are multiples of 2**32
     hi   = mod & a[62] & ((|a[61:58]) | (&a[57:52]));
+    uh   = unpack(a, FP_H);
+    ud   = unpack(a, FP_D);
+    us   = unpack(a, FP_S);
+    mh   = sgf(uh);
+    md   = sgf(ud) & {{33{~hi}}, {31{1'b1}}};
+    ms   = sgf(us);
+  end
+  // The operand is taken apart in all formats at once and chosen at the end.  The integer joins behind that, because its way through
+  // the negation is the longest one to the zero count.
+  lv_aomux #(
+      .N(3),
+      .W($bits(unp_t) + 64)
+  ) u_src (
+      .sel(src),
+      .d  ({uh, mh, ud, md, us, ms}),
+      .y  ({u, mf})
+  );
+  always_comb begin
     // bits 1:0 of the operation: 64 bits, unsigned.  The way through the negation is long, so x does not wait for i2f
-    x    = op[1] ? ia : {{32{~op[0] & ia[31]}}, ia[31:0]};
-    if (i2f) begin
-      s   = ~op[0] & x[63];
-      mag = s ? -x : x;
-    end else begin
-      s   = u.s;
-      mag = {(u.e != '0), u.m, 11'd0} & {{33{~hi}}, {31{1'b1}}};
-    end
+    x   = op[1] ? ia : {{32{~op[0] & ia[31]}}, ia[31:0]};
+    si  = ~op[0] & x[63];
+    s   = u.s | (i2f & si);
+    mag = mf | ({64{i2f}} & (si ? -x : x));
   end
   always_comb begin
     lz   = lzz ? 7'd64 : {1'b0, lzn};
     zero = lzz;
     sig  = mag << {lz[5:3], 3'b0};  // the rest in stage 2
-    // the exponent is e - lz; the zero count is late and subtracted in stage 2
-    if (i2f) e = 13'sd63;
-    else e = $signed({2'b0, u.e}) + $signed({12'd0, u.sub}) - (sfmt ? 13'sd1023 : 13'sd127);
-    sp_v = 1'b0;
-    sp   = '0;
-    if (!i2f && !f2i) begin
-      if (u.nan) begin
-        sp_v = 1'b1;
-        sp.v = fmt ? QNAN_D : QNAN_S;
-        sp.f[4] = u.snan;
-      end else if (u.inf) begin
-        sp_v = 1'b1;
-        sp.v = inf_of(fmt, s);
-      end
-    end
-    if (!f2i && zero && !sp_v) begin
-      sp_v = 1'b1;
-      sp.v = pack(fmt, s, '0);
-    end
+    // The exponent gets the bias of the result here, in the same adder.  It has none if the result is an integer or an integral
+    // value.  The zero count is late and subtracted in stage 2.
+    bias = fmt ? -13'sd1023 : -13'sd127;
+    if (i2f) bias = fmt ? 13'sd1086 : 13'sd190;  // 63 + bias
+    if (is(FP_F2F)) bias = fmt ? 13'sd896 : -13'sd896;
+    if (h2f) bias = fmt ? 13'sd1008 : 13'sd112;
+    if (f2h) bias = fmt ? -13'sd1008 : -13'sd112;
+    e    = $signed({2'b0, u.e}) + $signed({12'd0, u.sub}) + bias;
+    // zero is late as well: it is what is left when the others are excluded
+    sp_v = ~f2i & (u.nan | u.inf | zero);
+    sp.v = u.nan ? qnan_of(dfmt) : u.inf ? inf_of(dfmt, s) : pack(dfmt, s, '0);
+    sp.f = {u.snan, 4'd0};
   end
   typedef struct packed {
     logic [63:0]        sig;
     logic [6:0]         lz;
     logic signed [12:0] e;
-    logic               s,    f2i, is32, uns, fmt, zero, nan, inf;
+    logic               s,    f2i, is32, uns, fmt, f2h, zero, nan, inf;
     logic               rnd,  rnx, mod;
     logic [2:0]         rm;
     logic               sp_v;
@@ -120,7 +138,24 @@ module lv_fp_conv
   } s1_t;
   s1_t d1, q1;
   assign d1 = {
-    sig, lz, e, s, f2i, is32, uns, fmt, zero, u.nan, u.inf | hi, rnd, is(FP_RNDX), mod, rm, sp_v, sp
+    sig,
+    lz,
+    e,
+    s,
+    f2i,
+    is32,
+    uns,
+    fmt,
+    f2h,
+    zero,
+    u.nan,
+    u.inf | hi,
+    rnd,
+    is(FP_RNDX),
+    mod,
+    rm,
+    sp_v,
+    sp
   };
   lv_fp_reg #(
       .W ($bits(s1_t)),
@@ -138,7 +173,7 @@ module lv_fp_conv
   logic [6:0] sh;
   always_comb begin
     logic [66:0] m;
-    n   = (q1.f2i ? 13'sd63 : q1.fmt ? -13'sd1022 : -13'sd126) - q1.e + $signed({6'd0, q1.lz});
+    n   = (q1.f2i ? 13'sd63 : 13'sd1) - q1.e + $signed({6'd0, q1.lz});
     e2  = q1.e - $signed({6'd0, q1.lz});
     big = q1.f2i & n[12];
     if (n < 0) sh = 7'd0;
@@ -182,23 +217,44 @@ module lv_fp_conv
     end
     rin = g | t;
   end
+  // what the result is, one-hot
+  typedef struct packed {
+    logic sp;   // special: a NaN, infinity or zero
+    logic rnd;  // rounded to an integral value
+    logic f2i;  // an integer
+    logic h;    // a number in half,
+    logic d;    // double
+    logic s;    // or single precision
+  } sel_t;
   typedef struct packed {
     logic [66:0]        sr;
     logic               st;
     logic signed [12:0] e;
-    logic               s,    f2i, is32, uns, fmt, nan, inf, big, sub;
-    logic               rnd,  rup, mod;
+    logic               s,   is32, uns, fmt, nan, inf, big, sub;
+    logic               rup, mod;
     logic [2:0]         rm;
-    logic               sp_v;
+    sel_t               sel;
     res_t               sp;
   } s2_t;
   s2_t d2, q2;
+  sel_t sel;
+  always_comb begin
+    logic num;
+    num = ~q1.sp_v & ~q1.rnd & ~q1.f2i;
+    sel = {
+      q1.sp_v,
+      q1.rnd & ~q1.sp_v,
+      q1.f2i,
+      num & q1.f2h,
+      num & ~q1.f2h & q1.fmt,
+      num & ~q1.f2h & ~q1.fmt
+    };
+  end
   assign d2 = {
     q1.rnd ? {1'b0, rv, 3'b0} : sr,
     q1.rnd ? q1.rnx & rin : st,
     e2,
     q1.s,
-    q1.f2i,
     q1.is32,
     q1.uns,
     q1.fmt,
@@ -206,11 +262,10 @@ module lv_fp_conv
     q1.inf,
     big,
     (n > 0),
-    q1.rnd,
     rup,
     q1.mod,
     q1.rm,
-    q1.sp_v,
+    sel,
     q1.sp
   };
   lv_fp_reg #(
@@ -222,76 +277,64 @@ module lv_fp_conv
       .q(q2)
   );
 
-  // ------------------------------------------ stage 3: rounding
-  res_t r;
+  // ------------------------------------------ stage 3: rounding, in all formats at once
+  res_t rr, ri, rh, rd, rs, r;
   always_comb begin
     logic [64:0] iv;
     logic up, bad, neg;
     logic [63:0] res;
-    logic [62:0] mg;
+    logic [62:0] mgh, mgd, mgs;
     logic [12:0] be;
-    iv  = '0;
-    up  = 1'b0;
-    bad = 1'b0;
-    neg = 1'b0;
-    res = '0;
-    mg  = '0;
-    be  = '0;
-    up  = q2.rnd ? q2.rup : round_up(q2.rm, q2.s, q2.sr[3], q2.sr[2], (|q2.sr[1:0]) | q2.st);
-    iv  = {1'b0, q2.sr[66:3]} + 65'(up);
-    if (q2.rnd) begin
-      r.v = q2.fmt ? {q2.s, iv[62:0]} : {32'hffff_ffff, q2.s, iv[59:29]};
-      r.f = {4'd0, q2.st};
-      if (q2.sp_v) r = q2.sp;
-    end else if (q2.f2i) begin
-      neg = q2.s & ~q2.nan;
-      if (q2.uns) bad = neg ? (iv != '0) : (q2.is32 ? (|iv[64:32]) : iv[64]);
-      else
-        bad = neg ? (q2.is32 ? (iv > 65'h8000_0000) : (iv > {2'b01, 63'd0}))
-                            : (q2.is32 ? (|iv[64:31]) : (|iv[64:63]));
-      bad = bad | q2.nan | q2.inf | q2.big;
-      res = neg ? ~q2.sr[66:3] + {63'd0, ~up} : iv[63:0];  // -(x + up) = ~x + ~up
-      if (q2.mod) res = res & {64{~q2.big}};
-      else if (bad) begin
-        if (q2.uns) res = neg ? '0 : '1;
-        else if (q2.is32) res = neg ? 64'hffff_ffff_8000_0000 : 64'h0000_0000_7fff_ffff;
-        else res = neg ? {1'b1, 63'd0} : {1'b0, {63{1'b1}}};
-      end
-      if (q2.is32) res = {{32{res[31]}}, res[31:0]};
-      r.v = res;
-      r.f = {bad, 3'b0, ~bad & (q2.sr[2] | (|q2.sr[1:0]) | q2.st)};
-    end else begin
-      be = q2.sub ? 13'd0 : (q2.e + (q2.fmt ? 13'sd1023 : 13'sd127));
-      if (q2.fmt) begin
-        mg = {be[10:0], q2.sr[65:14]};
-        r = fp_round(
-          1'b1,
-          q2.s,
-          q2.rm,
-          mg,
-          q2.sr[13],
-          q2.sr[12],
-          (|q2.sr[11:0]) | q2.st,
-          ($signed(
-              be) >= 13'sd2047)
-        );
-      end else begin
-        mg = {32'd0, be[7:0], q2.sr[65:43]};
-        r = fp_round(
-          1'b0,
-          q2.s,
-          q2.rm,
-          mg,
-          q2.sr[42],
-          q2.sr[41],
-          (|q2.sr[40:0]) | q2.st,
-          ($signed(
-              be) >= 13'sd255)
-        );
-      end
-      if (q2.sp_v) r = q2.sp;
+    up   = q2.sel.rnd ? q2.rup : round_up(q2.rm, q2.s, q2.sr[3], q2.sr[2], (|q2.sr[1:0]) | q2.st);
+    iv   = {1'b0, q2.sr[66:3]} + 65'(up);
+    // an integral value
+    rr.v = q2.fmt ? {q2.s, iv[62:0]} : {32'hffff_ffff, q2.s, iv[59:29]};
+    rr.f = {4'd0, q2.st};
+    // an integer
+    neg  = q2.s & ~q2.nan;
+    if (q2.uns) bad = neg ? (iv != '0) : (q2.is32 ? (|iv[64:32]) : iv[64]);
+    else
+      bad = neg ? (q2.is32 ? (iv > 65'h8000_0000) : (iv > {2'b01, 63'd0}))
+                          : (q2.is32 ? (|iv[64:31]) : (|iv[64:63]));
+    bad = bad | q2.nan | q2.inf | q2.big;
+    res = neg ? ~q2.sr[66:3] + {63'd0, ~up} : iv[63:0];  // -(x + up) = ~x + ~up
+    if (q2.mod) res = res & {64{~q2.big}};
+    else if (bad) begin
+      if (q2.uns) res = neg ? '0 : '1;
+      else if (q2.is32) res = neg ? 64'hffff_ffff_8000_0000 : 64'h0000_0000_7fff_ffff;
+      else res = neg ? {1'b1, 63'd0} : {1'b0, {63{1'b1}}};
     end
+    if (q2.is32) res = {{32{res[31]}}, res[31:0]};
+    ri.v = res;
+    ri.f = {bad, 3'b0, ~bad & (q2.sr[2] | (|q2.sr[1:0]) | q2.st)};
+    // a number in one of the formats
+    be = q2.e & {13{~q2.sub}};
+    mgh = {48'd0, be[4:0], q2.sr[65:56]};
+    mgd = {be[10:0], q2.sr[65:14]};
+    mgs = {32'd0, be[7:0], q2.sr[65:43]};
+    rh = fp_round(FP_H, q2.s, q2.rm, mgh, q2.sr[55], q2.sr[54], (|q2.sr[53:0]) | q2.st,
+                  (|be[12:5]) | (&be[4:0]));
+    rd = fp_round(
+      FP_D,
+      q2.s,
+      q2.rm,
+      mgd,
+      q2.sr[13],
+      q2.sr[12],
+      (|q2.sr[11:0]) | q2.st,
+      (|be[12:11]) | (&be[10:0])
+    );
+    rs = fp_round(FP_S, q2.s, q2.rm, mgs, q2.sr[42], q2.sr[41], (|q2.sr[40:0]) | q2.st,
+                  (|be[12:8]) | (&be[7:0]));
   end
+  lv_aomux #(
+      .N(6),
+      .W($bits(res_t))
+  ) u_res (
+      .sel(q2.sel),
+      .d  ({q2.sp, rr, ri, rh, rd, rs}),
+      .y  (r)
+  );
   // latencies beyond the internal cuts are plain delay stages
   if (LAT > 3) begin : g_dly
     res_t [LAT-4:0] rq;
@@ -362,8 +405,8 @@ module lv_fp_simple
   res_t r;
   always_comb begin
     logic sel;
-    ua = unpack(a, fmt);
-    ub = unpack(b, fmt);
+    ua = unpack(a, {1'b0, fmt});
+    ub = unpack(b, {1'b0, fmt});
     ra = (fmt | (&a[63:32])) ? a : QNAN_S;
     rb = (fmt | (&b[63:32])) ? b : QNAN_S;
     anynan = ua.nan | ub.nan;
@@ -420,6 +463,8 @@ module lv_fp_simple
       end
       FP_MVXF: r.v = fmt ? a : {{32{a[31]}}, a[31:0]};
       FP_MVFX: r.v = fmt ? ia : {32'hffff_ffff, ia[31:0]};
+      FP_MVXH: r.v = {{48{a[15]}}, a[15:0]};
+      FP_MVHX: r.v = {48'hffff_ffff_ffff, ia[15:0]};
       default: r.v = fli(fmt, {op[1:0], rm});
     endcase
   end

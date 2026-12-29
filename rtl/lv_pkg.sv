@@ -609,7 +609,13 @@ package lv_pkg;
     FP_RND = 6'd33,  // to an integral value
     FP_RNDX = 6'd34,  // ... and tells if it is another one
     FP_F2MOD = 6'd35,
-    FP_LI = 6'd36     // to 39: bits 4:3 of the number of the constant, the others are in the rounding mode
+    FP_LI = 6'd36,    // to 39: bits 4:3 of the number of the constant, the others are in the rounding mode
+    // Zfhmin.  Half precision has no arithmetic, so it is no format of its own: these moves count as single precision, and a
+    // conversion has the format on its other side.  FP_H2F and FP_F2H differ from all other conversions in the lowest four bits.
+    FP_MVXH = 6'd40,
+    FP_MVHX = 6'd41,
+    FP_H2F = 6'd45,  // from half precision
+    FP_F2H = 6'd46  // to half precision
   } fpop_e;
 
   localparam logic FMT_S = 1'b0;
@@ -636,7 +642,7 @@ package lv_pkg;
       FP_ADD, FP_SUB, FP_MUL, FP_MADD, FP_MSUB, FP_NMSUB, FP_NMADD:               return FPC_FMA;
       FP_DIV, FP_SQRT:                                                            return FPC_DIV;
       FP_F2W, FP_F2WU, FP_F2L, FP_F2LU, FP_W2F, FP_WU2F, FP_L2F, FP_LU2F, FP_F2F: return FPC_CONV;
-      FP_RND, FP_RNDX, FP_F2MOD:                                                  return FPC_CONV;
+      FP_RND, FP_RNDX, FP_F2MOD, FP_H2F, FP_F2H:                                  return FPC_CONV;
       default:                                                                    return FPC_MISC;
     endcase
   endfunction
@@ -964,7 +970,7 @@ package lv_pkg;
     fu_e fu;
     logic [5:0] op;
     logic w;  // 32-bit operation
-    logic fmt;  // FP format
+    logic fmt;  // FP format, 1 for double precision; of the other side if one is half precision
     logic fmt2;  // FP source format of FCVT.x.y
     logic [2:0] rm;
     logic [4:0] rs1, rs2, rs3, rd;

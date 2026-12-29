@@ -137,7 +137,7 @@ ramulator-test: $(RAM)/ddr5.o
 .PHONY: ddr5-test ramulator-test
 
 # the decoders against Spike: 9.2 million 32-bit encodings in each of 6 machine states (privilege, FS, frm, TVM, TW, TSR), and
-# all compressed ones: is it legal, and has the expanded instruction the same effect?
+# all compressed ones: is it legal, does it write the same register, and has the expanded instruction the same effect?
 DECODE_RUNS := 32_0 32_1 32_2 32_3 32_4 32_5 16
 decode:
 	@mkdir -p $(BUILD)/obj_decode

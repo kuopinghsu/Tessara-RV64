@@ -105,8 +105,8 @@ operation class is a separate number for single and double precision:
 | Macro (default)                              | Operations |
 |----------------------------------------------|------------|
 | `LV_FP_LAT_FMA_S` (4), `LV_FP_LAT_FMA_D` (5)   | add, subtract, multiply, fused multiply-add |
-| `LV_FP_LAT_CONV_S` (3), `LV_FP_LAT_CONV_D` (3) | conversions |
-| `LV_FP_LAT_MISC_S` (2), `LV_FP_LAT_MISC_D` (2) | sign injection, min/max, compare, classify, moves |
+| `LV_FP_LAT_CONV_S` (3), `LV_FP_LAT_CONV_D` (3) | conversions; those from and to half precision count for the other format |
+| `LV_FP_LAT_MISC_S` (2), `LV_FP_LAT_MISC_D` (2) | sign injection, min/max, compare, classify, moves; those of half precision count as single |
 | no parameter                                 | divide and square root: done/take handshake, any latency |
 
 Each latency can be 2 to 8 cycles. Set one on the command line, for example
@@ -125,7 +125,7 @@ module that has an `lv_fpu_if.unit` port and meets the contract at the top of
 * A fixed-latency request seen in cycle t drives `rsp_data`/`rsp_flags` in cycle
   t + L - 1. The unit is fully pipelined and has no stall input.
 * Divide and square root: one at a time; `div_done` and the result stay until `div_take`.
-* Single-precision values are NaN-boxed in 64 bits.
+* Values in single and half precision are NaN-boxed in 64 bits.
 * Flushes are handled by the core; `div_kill` aborts a running divide.
 
 ## Memory bus

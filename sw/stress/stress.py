@@ -23,7 +23,7 @@ work = os.path.normpath(os.path.join(here, "../../build", gen.replace("gen", "st
 os.makedirs(work, exist_ok=True)
 # core cycles per tick of the timer; gen_io and gen_cbo ask for an interrupt every 8 to 100 ticks and would not get on with fewer
 TDIV = [30, 100, 100] if gen in ("gen_io", "gen_cbo") else [1, 1, 3, 10]
-GCC = [gcc, "-march=rv64gc_zba_zbb_zbs_zicond_zicsr_zifencei_zcb_zimop_zcmop_zawrs_zfa_zicbom_zicboz_sstc_svinval", "-mabi=lp64d", "-mcmodel=medany", "-nostdlib", "-static",
+GCC = [gcc, "-march=rv64gc_zba_zbb_zbs_zicond_zicsr_zifencei_zcb_zimop_zcmop_zawrs_zfa_zfhmin_zicbom_zicboz_sstc_svinval", "-mabi=lp64d", "-mcmodel=medany", "-nostdlib", "-static",
        "-Wl,--no-warn-rwx-segments", "-T" + os.path.join(here, "link.ld")]
 
 slow = []       # programs that ran again with a slower timer

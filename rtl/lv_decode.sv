@@ -83,7 +83,7 @@ module lv_decode_32
     d.rd   = rd;
     d.imm  = immi;
     d.rm   = rm_eff;
-    d.fmt  = i[25];
+    d.fmt  = i[26] ? i[20] : i[25];
     d.fmt2 = i[20];
     d.ty   = BT_COND;
     ill    = 1'b0;
@@ -152,7 +152,7 @@ module lv_decode_32
         d.rd_v = 1;
         d.rd_fp = 1;
         fp = 1;
-        ill = (f3 != 3'd2) & (f3 != 3'd3);
+        ill = (f3 == 3'd0) | f3[2];  // flh, flw, fld
       end
       // ---------------------------------------------------------------- STORE
       7'h23: begin
@@ -171,7 +171,7 @@ module lv_decode_32
         d.rs2_fp = 1;
         d.imm = imms;
         fp = 1;
-        ill = (f3 != 3'd2) & (f3 != 3'd3);
+        ill = (f3 == 3'd0) | f3[2];  // fsh, fsw, fsd
       end
       // --------------------------------------------------------------- OP-IMM
       7'h13: begin
@@ -502,7 +502,7 @@ module lv_decode_32
         d.rs1_fp = 1;
         d.rs2_fp = 1;
         d.rd_fp = 1;
-        ill = i[26];
+        ill = i[26];  // half precision has only the conversions and moves below (Zfhmin)
         case (i[31:27])
           5'b00000: begin
             d.op = FP_ADD;
@@ -551,27 +551,27 @@ module lv_decode_32
             d.rs1_fp = 0;
             if (rm_bad || rs2[4:2] != 3'd0) ill = 1;
           end
-          5'b01000: begin  // fcvt.s.d / fcvt.d.s, fround, froundnx
-            d.op = ~rs2[2] ? FP_F2F : rs2[0] ? FP_RNDX : FP_RND;
+          5'b01000: begin  // fcvt between two of the formats s, d and h, fround, froundnx
+            d.op = rs2[2] ? (rs2[0] ? FP_RNDX : FP_RND) : i[26] ? FP_F2H : rs2[1] ? FP_H2F : FP_F2F;
             d.rs2_v = 0;
-            if (rm_bad || rs2[4:3] != 2'd0 || rs2[1] || (!rs2[2] && rs2[0] == i[25])) ill = 1;
+            ill = rm_bad | (|rs2[4:3]) | (rs2[2] ? (rs2[1] | i[26]) : ((rs2[1:0] == i[26:25]) | (&rs2[1:0]) | (&i[26:25])));
           end
           5'b11100: begin
             d.rs2_v = 0;
             d.rd_fp = 0;
-            d.op = (f3 == 3'd0) ? FP_MVXF : FP_CLASS;
-            if (rs2 != 5'd0 || f3 > 3'd1) ill = 1;
+            d.op = (f3 != 3'd0) ? FP_CLASS : i[26] ? FP_MVXH : FP_MVXF;
+            ill = (rs2 != 5'd0) | (f3 > 3'd1) | (i[26] & (i[25] | f3[0]));
           end
           5'b11110: begin
             d.rs2_v = 0;
             d.rs1_fp = 0;
-            d.op = FP_MVFX;
+            d.op = i[26] ? FP_MVHX : FP_MVFX;
             if (rs2[0]) begin  // fli: rs1 is the number of the constant
               d.op = FP_LI + {4'd0, rs1[4:3]};
               d.rm = rs1[2:0];
               d.rs1_v = 0;
             end
-            if (rs2[4:1] != 4'd0 || f3 != 3'd0) ill = 1;
+            ill = (rs2[4:1] != 4'd0) | (f3 != 3'd0) | (i[26] & (i[25] | rs2[0]));
           end
           default: ill = 1;
         endcase

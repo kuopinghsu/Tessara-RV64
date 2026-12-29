@@ -90,6 +90,7 @@ DIV = "div divu rem remu divw divuw remw remuw".split()
 LDS = [("lb", 1), ("lbu", 1), ("lh", 2), ("lhu", 2), ("lw", 4), ("lwu", 4), ("ld", 8), ("ld", 8), ("ld", 8)]
 STS = [("sb", 1), ("sh", 2), ("sw", 4), ("sd", 8), ("sd", 8)]
 RM = ["rne", "rtz", "rdn", "rup", "rmm", "dyn", "dyn"]
+RMN = {"rne": 0, "rtz": 1, "rdn": 2, "rup": 3, "rmm": 4, "dyn": 7}
 AMO = "amoadd amoswap amoxor amoor amoand amomin amomax amominu amomaxu".split()
 
 
@@ -130,11 +131,11 @@ def block():
         E("addi x29, %s, %d" % (b, a))
     for _ in range(R.randrange(0, 3)):
         ld, st, o = near((a & -64) + (R.randrange(0, 64) & ~7))
-        E("%s %s, %d(%s)" % (R.choice([ld, st, st]), x(), o, b))
+        E("%s, %d(%s)" % (R.choice([ld, st, st]), o, b))
     E("cbo.%s (x29)" % R.choice(["zero", "zero", "zero", "clean", "flush"]))
     for _ in range(R.randrange(0, 4)):
         ld, st, o = near((a & -64) + (R.randrange(0, 64) & ~7))
-        E("%s %s, %d(%s)" % (R.choice([ld, ld, st]), x(), o, b))
+        E("%s, %d(%s)" % (R.choice([ld, ld, st]), o, b))
 
 
 def op(depth):
@@ -197,11 +198,17 @@ def op(depth):
 
 
 def near(a):
-    """size, mnemonics and offset of an access that overlaps the 8 bytes at a (or almost)"""
+    """a load, a store (both with their register) and the offset of an access that overlaps the 8 bytes at a (or almost)"""
     z = R.choice([1, 2, 4, 8, 8])
-    ld = {1: ["lb", "lbu"], 2: ["lh", "lhu"], 4: ["lw", "lwu"], 8: ["ld"]}[z]
-    st = {1: "sb", 2: "sh", 4: "sw", 8: "sd"}[z]
-    return R.choice(ld), st, a + (R.randrange(0, 8) & -z) + (8 if R.random() < 0.15 else 0)
+    ld = R.choice({1: ["lb", "lbu"], 2: ["lh", "lhu"], 4: ["lw", "lwu"], 8: ["ld"]}[z]) + " " + x()
+    st = {1: "sb", 2: "sh", 4: "sw", 8: "sd"}[z] + " " + x()
+    if z > 1:                             # one of the two or both may be floating point
+        t = {2: "h", 4: "w", 8: "d"}[z]
+        if R.random() < 0.2:
+            ld = "fl%s %s" % (t, f())
+        if R.random() < 0.2:
+            st = "fs%s %s" % (t, f())
+    return ld, st, a + (R.randrange(0, 8) & -z) + (8 if R.random() < 0.15 else 0)
 
 
 def late_store():
@@ -213,7 +220,7 @@ def late_store():
         E(slow)
     for _ in range(R.randrange(0, 3)):
         _, st, o = near(a)
-        E("%s %s, %d(%s)" % (st, x(), o, b))
+        E("%s, %d(%s)" % (st, o, b))
     if not first:
         E(slow)
     E("and x29, x29, x0")
@@ -221,13 +228,10 @@ def late_store():
         E("addi x29, x29, 0")
     E("add x29, x29, " + b)
     _, st, o = near(a)
-    E("%s %s, %d(x29)" % (st, x(), o))
+    E("%s, %d(x29)" % (st, o))
     for _ in range(R.randrange(1, 6)):
         ld, st, o = near(a)
-        if R.random() < 0.8:
-            E("%s %s, %d(%s)" % (ld, x(), o, b))
-        else:
-            E("%s %s, %d(%s)" % (st, x(), o, b))
+        E("%s, %d(%s)" % (ld if R.random() < 0.8 else st, o, b))
 
 
 def close():
@@ -238,9 +242,9 @@ def close():
         b = R.choice(["x3", "x3", "x4"])
         k = R.random()
         if k < 0.5:
-            E("%s %s, %d(%s)" % (ld, x(), o, b))
+            E("%s, %d(%s)" % (ld, o, b))
         elif k < 0.85:
-            E("%s %s, %d(%s)" % (st, x(), o, b))
+            E("%s, %d(%s)" % (st, o, b))
         elif k < 0.93:
             E("fld %s, %d(%s)" % (f(), a, b))
         else:
@@ -254,7 +258,7 @@ def burst():
         k, o = R.random(), R.randrange(-256, 256)
         ld, st, d = near(o & ~7)
         if k < 0.6:
-            E("%s %s, %d(%s)" % (ld, x(), d, b))
+            E("%s, %d(%s)" % (ld, d, b))
         elif k < 0.7:
             E("fld %s, %d(%s)" % (f(), o & ~7, b))
         elif k < 0.85:                    # address from a load
@@ -262,7 +266,7 @@ def burst():
             E("add x29, x29, " + b)
             E("%s %s, %d(x29)" % (("ld", x(), 0) if R.random() < 0.02 else ("lbu", x(), o)))
         else:
-            E("%s %s, %d(%s)" % (st, x(), d, b))
+            E("%s, %d(%s)" % (st, d, b))
 
 
 FLI = ("-0x1p+0 min 0x1p-16 0x1p-15 0x1p-8 0x1p-7 0x1p-4 0x1p-3 0x1p-2 0x1.4p-2 0x1.8p-2 0x1.cp-2 0x1p-1 0x1.4p-1 0x1.8p-1 0x1.cp-1 0x1p+0 "
@@ -287,12 +291,53 @@ def zfa(s, rm):
         E("fli%s %s, %s" % (s, f(), R.choice(FLI)))
 
 
+def widen(s, d, a, rm):
+    """fcvt.s.h or fcvt.d.h; the assembler takes no rounding mode for them"""
+    E(".insn r 0x53, %d, 0x2%d, %s, %s, f2" % (RMN[rm], s == ".d", d, a))
+
+
+def half(s, rm):
+    """half precision (Zfhmin)"""
+    k = R.random()
+    if k < 0.18:
+        E("fcvt.h%s %s, %s, %s" % (s, f(), f(), rm))
+    elif k < 0.32:
+        widen(s, f(), f(), rm)
+    elif k < 0.44:                        # a number that is in the range of the format, or close to its limits
+        a = f()
+        E("srai x29, %s, %d" % (x(), R.randrange(36, 64)))
+        E("fcvt%s.l %s, x29" % (s, a))
+        if R.random() < 0.6:
+            E("li x29, %d" % (0xffffffff00000000 | R.randrange(103 - 14, 128) << 23 if s == ".s" else R.randrange(999 - 14, 1024) << 52))
+            E("fmv%s.x f31, x29" % (".w" if s == ".s" else ".d"))
+            E("fmul%s %s, %s, f31" % (s, a, a))
+        E("fcvt.h%s %s, %s, %s" % (s, f(), a, rm))
+    elif k < 0.56:                        # there and back, through memory in between
+        a, b = f(), ea(2)
+        E("fcvt.h%s %s, %s, %s" % (s, a, f(), rm))
+        E("fsh %s, %s" % (a, b))
+        E("%s %s, %s" % (R.choice([("flh", a), ("flh", a), ("lhu", x()), ("lh", x())]) + (b,)))
+        widen(R.choice([".s", ".d"]), f(), a, rm)
+    elif k < 0.66:
+        E("fmv.x.h %s, %s" % (xz(), f()))
+    elif k < 0.76:
+        E("fmv.h.x %s, %s" % (f(), x()))
+    elif k < 0.97:
+        a = ea(2)
+        E("%s %s, %s" % (R.choice(["flh", "fsh"]), f(), a))
+    else:                                 # nearly always illegal: needs Zfh, or a format or a rounding mode that does not exist
+        op = R.choice([0, 1, 2, 3, 4, 5, 8, 11, 20, 24, 26, 28, 30]) << 27 | R.choice([2, 2, 2, 3]) << 25
+        E(".word 0x%08x" % (op | R.choice([R.randrange(32), R.randrange(6)]) << 20 | R.randrange(32) << 15 | R.randrange(8) << 12 | int(x()[1:]) << 7 | 0x53))
+
+
 def fp():
     k = R.random()
     s = R.choice([".s", ".d", ".d"])
     rm = R.choice(RM)
     if R.random() < 0.08:
         return zfa(s, rm)
+    if R.random() < 0.15:
+        return half(s, rm)
     if k < 0.18:
         i, z = ("flw", 4) if s == ".s" else ("fld", 8)
         a = ea(z)
@@ -710,7 +755,7 @@ def main():
         print("    li   x%d, %d" % (i, R.choice([R.getrandbits(64), R.getrandbits(16), R.getrandbits(32)])))
     for i in range(32):
         if R.random() < .5:
-            print("    fmv.d.x f%d, x%d" % (i, R.randrange(5, 29)))
+            print("    fmv.%s.x f%d, x%d" % (R.choice("ddh"), i, R.randrange(5, 29)))
         else:
             print("    fcvt.%s.l f%d, x%d" % (R.choice("sd"), i, R.randrange(5, 29)))
     print("    li   x3, %d" % (W1 + 2048))
@@ -749,7 +794,7 @@ data:""")
     for _ in range(NPG * 4096 // 64):
         print("    .dword " + ", ".join(str(R.choice([
             R.getrandbits(64), R.getrandbits(64), 0x3ff0000000000000 | R.getrandbits(52),
-            0xffffffff3f800000 | R.getrandbits(23), R.getrandbits(8)])) for _ in range(8)))
+            0xffffffff3f800000 | R.getrandbits(23), 0xffffffffffff0000 | R.getrandbits(16), R.getrandbits(8)])) for _ in range(8)))
     for t in ["root", "l1dev", "l1a", "l1b", "l1c", "l0a", "l0b", "l0c"]:
         print("%s: .fill 512, 8, 0" % t)
 

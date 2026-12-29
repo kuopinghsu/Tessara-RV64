@@ -15,7 +15,7 @@ if [ ! -x /work/busybox ]; then
   cp busybox /work/busybox
 fi
 riscv64-linux-gnu-gcc -O2 -static /src/fptest.c -o /work/fptest -lm
-riscv64-linux-gnu-gcc -O2 -static -march=rv64gc_zicboz_zfa /src/hwtest.c -o /work/hwtest
+riscv64-linux-gnu-gcc -O2 -static -march=rv64gc_zicboz_zfa_zfhmin /src/hwtest.c -o /work/hwtest
 cp /src/init /src/initramfs.list /work/
 [ -d /work/linux-6.12.123 ] || tar xf /dl/linux/linux-6.12.123.tar.xz -C /work
 cd /work/linux-6.12.123

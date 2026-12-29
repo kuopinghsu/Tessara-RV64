@@ -17,7 +17,7 @@
 // lv_fpu : reference floating-point unit behind lv_fpu_if
 //
 //   lv_fp_fma      add, subtract, multiply, fused multiply-add; one instance for each precision
-//   lv_fp_conv     conversions
+//   lv_fp_conv     conversions, also from and to half precision
 //   lv_fp_simple   sign injection, minimum and maximum, comparisons, classification, moves
 //   lv_fp_divsqrt  divide and square root
 //

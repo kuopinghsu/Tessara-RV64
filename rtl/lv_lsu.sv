@@ -710,7 +710,7 @@ module lv_lsu
       sh64 = m3_dw[p] >> {m3[p].va[2:0], 3'b0};
       case (m3[p].op)
         3'd0:    m3_res[p] = {{56{sh64[7]}},  sh64[7:0]};
-        3'd1:    m3_res[p] = {{48{sh64[15]}}, sh64[15:0]};
+        3'd1:    m3_res[p] = {m3[p].rdfp ? 48'hffff_ffff_ffff : {48{sh64[15]}}, sh64[15:0]};
         3'd2:    m3_res[p] = {m3[p].rdfp ? 32'hffff_ffff : {32{sh64[31]}}, sh64[31:0]};
         3'd4:    m3_res[p] = {56'd0, sh64[7:0]};
         3'd5:    m3_res[p] = {48'd0, sh64[15:0]};

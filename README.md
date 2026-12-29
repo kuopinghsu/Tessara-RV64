@@ -2,7 +2,7 @@
 
 A RV64GC core in SystemVerilog, simulated with Verilator. It boots Linux 6.12 to a shell.
 
-* RV64GC with the mandatory extensions of the [profile RVB23](docs/architecture.md#profile-rvb23), one of them with a condition; M/S/U mode; Sv39 MMU; physical memory protection with 16 entries
+* RV64GC with the mandatory extensions of the [profile RVB23](docs/architecture.md#profile-rvb23), one of them with a condition, and Zfhmin; M/S/U mode; Sv39 MMU; physical memory protection with 16 entries
 * Four instructions renamed and committed per cycle, up to eight issued; 128-entry reorder buffer. `ISSUE=2` and `ISSUE=1` build smaller cores, see
   [Choosing a core](#choosing-a-core-power-performance-and-area)
 * Two loads and a store per cycle
@@ -10,7 +10,7 @@ A RV64GC core in SystemVerilog, simulated with Verilator. It boots Linux 6.12 to
 * Up to 11 reads open on the bus at the same time: 8 lines for the D-cache, 2 for the I-cache and an access that is not cached; and 4 lines on their way back
 * [Performance counters](docs/performance-counters.md): 8 counters for 105 events, with filters for each privilege mode. They show for every cycle why a slot of the core stayed empty
 * All memories are SRAM ports on the top level
-* Floating-point interface with a separate latency for each operation class, single and double precision
+* Floating-point interface with a separate latency for each operation class, single and double precision; half precision is loaded, stored and converted
 * One AXI4 master, 128 bits
 * JTAG port with a RISC-V debug module: halt, single step, software breakpoints, all registers, memory through the program buffer
 
