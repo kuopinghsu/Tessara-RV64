@@ -48,7 +48,7 @@ if {$ways == 8} { set y2 [expr {$y3 - 16.8 - $p}]
   pair l $y2 {g_dcc[0].g_w[4].u_dc_dat} {g_dcc[0].g_w[5].u_dc_dat}; pair r $y2 {g_dcc[0].g_w[6].u_dc_dat} {g_dcc[0].g_w[7].u_dc_dat} }
 dc_tags 0
 } else {
-# ==== 4 issues: 42 memories.  Fetch reads two banks in a cycle, bank 0 on the left and bank 1 on the right.  Two columns of memories on
+# ==== 4 issues: 46 memories.  Fetch reads two banks in a cycle, bank 0 on the left and bank 1 on the right.  Two columns of memories on
 # each side, with a strip beside each for its address pins; the middle is as wide as the second level TLB.
 set xi [expr {$xl + $w + $g}]; set xj [expr {$xr - $g - $w}]; set xc [expr {$xi + $w + $g}]; set xe [expr {$xj - $g}]
 proc quad {side x y a b} { upvar h h ch ch                 ;# as pair, at any x
@@ -61,7 +61,11 @@ foreach {b s xa xb} [list 0 l $xl $xi 1 r $xj $xr] {
     put "g_bp\[$b\].g_tage\[$t\].u_tage" $x0 $yt $o; put "g_bp\[$b\].g_tage\[[expr {$t + 1}]\].u_tage" [expr {$x0 + $tw}] $yt $o }
   set x0 [expr {$s eq "l" ? $xc : $xe - 388.0}]
   put "g_bp\[$b\].g_btb\[0\].g_m\[0\].u_btb" $x0 $y0 R0; put "g_bp\[$b\].g_btb\[1\].g_m\[0\].u_btb" $x0 [expr {$ye - 244.05}] MX
-  put "g_bp\[$b\].u_bht" [expr {$s eq "l" ? $xc : $xe - 232.65}] [expr {($y0 + $ye - 299.13) / 2}] R0 }
+  set yb [expr {($y0 + $ye - 299.13) / 2}]; put "g_bp\[$b\].u_bht" [expr {$s eq "l" ? $xc : $xe - 232.65}] $yb R0
+  # the fifth and sixth direction table: between the BHT and the two parts of the BTB, in the middle of these gaps
+  set x0 [expr {$s eq "l" ? $xc : $xe - 229.72}]; set o [expr {$s eq "l" ? "R0" : "MY"}]
+  if {[has "g_bp\[$b\].g_tage\[4\].u_tage"]} { put "g_bp\[$b\].g_tage\[4\].u_tage" $x0 [expr {($y0 + 244.05 + $yb - 163.93) / 2}] $o }
+  if {[has "g_bp\[$b\].g_tage\[5\].u_tage"]} { put "g_bp\[$b\].g_tage\[5\].u_tage" $x0 [expr {($yb + 299.13 + $ye - 244.05 - 163.93) / 2}] $o } }
 put u_ic_tag [expr {($opt(w) - 733.31) / 2}] [expr {$ye + 21.0}] R0
 # load and store along the top edge: copy 0 on the left, copy 1 on the right, second level TLB and tags in the middle
 set y3 [expr {$opt(h) - 11.2 - $p}]; set yl [expr {$opt(h) - 11.2 - 261.665}]

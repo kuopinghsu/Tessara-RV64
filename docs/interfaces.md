@@ -32,6 +32,11 @@ memories, made with OpenRAM; it has the same ports without the SRAM and trace po
 | `LV_SB_N` | 8 | store buffer: 0 (none) or a power of two from 2 to 64 |
 | `LV_BTB_N` | 1024, 1024, 2048 | branch targets: 0 (none) or a power of two from 64 to 16384. Changes the shape of the memory `btb` |
 | `LV_NB_N` | 64 | next-block table: a power of two |
+| `LV_TG_N` | 4, 4, 6 | tagged tables of the direction predictor: 4 to 6. Changes the number of the memories `tage` |
+| `LV_GHR_W` | 64, 64, 128 | bits of the global history: 32 to 256; from 97 on the tables use longer parts of it |
+| `LV_TG_AGE` | 1 | 1: useful entries of these tables are given free after a time, and a wrong prediction gets up to two entries. 0: they stay |
+| `LV_BR_LATE` | 1 | 1: a branch that the BTB does not have and the direction tables call taken is followed from the decode stage on |
+| `LV_TRN_ORD` | 1 | 1: branches train the direction tables in program order. 0: when they are resolved, also on a wrong path |
 | `LV_IC_WAYS` | 8 | ways of the I-cache, 4 KiB each: a power of two. Changes the shape of the memory `ic_tag` |
 | `LV_DC_WAYS` | 4, 4, 8 | ways of the D-cache, 4 KiB each: 4, 8 or 16. `lv_top` follows it |
 | `LV_MSHR_N` | 8 | miss registers of the D-cache: lines on their way from the memory. 4, 8 or 16; with 16 the bus has 5 bits for the ID |
@@ -62,7 +67,7 @@ The core holds no large memory. Every array is a pair of ports on `lv_core`:
 | `stlb`   | 1      | 128 x 280    | 1RW  | per way (70 bits) | second-level TLB, 4 ways |
 | `btb`    | 2      | 512 x 59     | 1R1W | none              | branch targets, `[way]` |
 | `bht`    | 1      | 2048 x 8     | 1R1W | per 2-bit counter | branch direction counters |
-| `tage`   | 4      | 512 x 16     | 1R1W | none              | tagged branch direction tables, `[table]` |
+| `tage`   | 4      | 512 x 16     | 1R1W | none              | tagged branch direction tables, `[table]`; 6 with 4 issues |
 
 The table is for 4 issues, with 8 ways in the D-cache. With 4 ways each copy has one `dc_tag` and 4 `dc_dat`, with 16 ways 4 and 16. A core with one load port
 (`LV_NLP` = 1) has only one copy.

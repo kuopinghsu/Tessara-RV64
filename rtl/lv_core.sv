@@ -21,14 +21,16 @@
 // This module connects the units and holds what lies between them.  Its sections:
 //
 //   frontend            lv_frontend: fetch, branch prediction, decode
-//   RN                  check of the predicted direct jumps, renaming (lv_rename)
+//   RN                  check of the predicted direct jumps, redirect for branches that only the
+//                       direction tables know, renaming (lv_rename)
 //   DS                  entries in the reorder buffer, load and store queue and issue queues, state
 //                       of the source registers
 //   issue queues        lv_iq: one for each ALU, one for memory, one for the FPU; order of the
 //                       instructions for in-order issue (`LV_OOO = 0)
 //   RR                  register files (lv_rf) and bypass (lv_byp)
-//   EX                  ALUs and branch units; CSR and system instructions, which wait until they
-//                       are the oldest; multiplier and divider (lv_exu.sv)
+//   EX                  ALUs and branch units, training of the direction tables; CSR and system
+//                       instructions, which wait until they are the oldest; multiplier and divider
+//                       (lv_exu.sv)
 //   FP pipe             operands and results of the unit behind lv_fpu_if
 //   long-latency port   the integer write port that multiplier, FPU, CSR reads and divider share
 //   write-back          write ports of the register files
@@ -270,8 +272,7 @@ module lv_core
       rn_rd[s].valid     = 1'b1;
       rn_rd[s].ghr_v     = 1'b1;
       rn_rd[s].ghr       = rn_d[s].bi.ghr;
-      rn_rd[s].ghr_pre   = rn_d[s].bi.ghr;
-      rn_rd[s].tfx       = rn_d[s].bi.tfx;
+      rn_rd[s].hb        = hist_mark(rn_d[s].bi.ghr, 1'b0);
       rn_rd[s].ras_v     = 1'b1;
       rn_rd[s].ras_ptr   = rn_d[s].bi.ras_ptr;
       rn_rd[s].ras_top_v = 1'b1;
@@ -289,10 +290,12 @@ module lv_core
         rn_rd[s].nopred = 1'b1;
         rn_rd[s].same = 1'b1;
         rn_up[s].inval = 1'b1;
-      end else if (rn_d[s].is_jal | (cond & rn_d[s].bi.taken)) begin
+      end else if (rn_d[s].is_jal | (cond & (rn_d[s].bi.taken | rn_d[s].late))) begin
         rn_need[s] = ~rn_d[s].bi.taken | ~sum_is(rn_d[s].pc, {{8{rn_d[s].imm[31]}}, rn_d[s].imm},
                                                  rn_d[s].bi.target);
+        rn_dx[s].bi.taken = 1'b1;
         rn_rd[s].ghr = hist_tk(rn_d[s].bi.ghr, brpc, tj);
+        rn_rd[s].hb.tk = 1'b1;
         if (rn_d[s].ty == BT_CALL) begin
           rn_rd[s].ras_ptr = rn_d[s].bi.ras_ptr + 1'b1;
           rn_rd[s].ras_top = seq;
@@ -303,6 +306,7 @@ module lv_core
         rn_dx[s].bi.taken = 1'b1;
         rn_dx[s].bi.target = tgt;
         rn_rd[s].ghr = hist_tk(rn_d[s].bi.ghr, brpc, tgt);
+        rn_rd[s].hb.tk = 1'b1;
         rn_rd[s].ras_ptr = rn_d[s].bi.ras_ptr - 1'b1;
         rn_rd[s].ras_top_v = 1'b0;
       end else if (rn_d[s].bi.taken & (rn_d[s].fu != FU_BRU)) begin
@@ -313,6 +317,10 @@ module lv_core
       end
       rn_rd[s].pc     = tgt;
       rn_up[s].target = tgt;
+      if (rn_rd[s].same) rn_rd[s].hb = rn_d[s].bi.hb;
+      rn_rd[s].tfx =
+          tg_fidxs(rn_rd[s].same ? hist_back(rn_d[s].bi.ghr, rn_d[s].bi.hb) : rn_d[s].bi.ghr);
+      rn_rd[s].fx = rn_rd[s].tfx;
     end
   end
   // slots behind one that is fetched again or redirects are on the wrong path
@@ -367,6 +375,8 @@ module lv_core
   logic rnc_fl, rn_nv, rn_ok;
   logic [DW-1:0] rn_fit;
   logic [DW-1:0][PRW-1:0] rn_ni, rn_nf;
+  logic ck_rel;
+  logic [SNW-1:0] ck_ix;
   lv_rename u_rn (
       .clk,
       .rst_n,
@@ -386,6 +396,8 @@ module lv_core
       .rec_v   (kill.valid & ~kill.all),
       .rec_snap(bk_snap),
       .flush   (rnc_fl),
+      .ck_rel,
+      .ck_ix,
       .c_v     (rnc_v),
       .c_fp    (rnc_fp),
       .c_rd    (rnc_rd),
@@ -1351,7 +1363,7 @@ module lv_core
   rob_t      [NBR-1:0] br_robn;
   redirect_t [NBR-1:0] br_rd;
   bpupd_t    [NBR-1:0] br_up;
-  logic      [NBR-1:0] br_tk;
+  logic [NBR-1:0] br_tk, br_cd;  // taken, conditional
   for (genvar n = 0; n < NBR; n++) begin : g_br
     lv_bru u_bru (
         .op    (e_p[n].op),
@@ -1373,9 +1385,11 @@ module lv_core
       if (!rst_n) begin
         br_v[n] <= 1'b0;
         br_misp[n] <= 1'b0;
+        br_cd[n] <= 1'b0;
       end else begin
         br_v[n] <= x_br;
         br_misp[n] <= x_br & misp[n];
+        br_cd[n] <= x_br & ~e_p[n].op[3];
       end
     always_ff @(posedge clk) begin
       br_robn[n] <= e_r[n];
@@ -1384,10 +1398,13 @@ module lv_core
       br_rd[n].valid <= 1'b1;
       br_rd[n].pc <= btaken[n] ? btgt[n] : blink[n];
       br_rd[n].ghr_v <= 1'b1;
-      br_rd[n].ghr_pre <= e_bi[n].ghr;
       br_rd[n].ghr <= btaken[n] ? hist_tk(e_bi[n].ghr, bbrpc[n], btgt[n]) : e_bi[n].ghr;
+      br_rd[n].hb <= (btaken[n] | (&bbrpc[n][3:1])) ? hist_mark(
+          e_bi[n].ghr, btaken[n]
+      ) : e_bi[n].hb;
       br_rd[n].same <= ~btaken[n] & ~(&bbrpc[n][3:1]);  // go on in the same block
-      br_rd[n].tfx <= e_bi[n].tfx;
+      br_rd[n].tfx <= tg_fidxs(hist_back(e_bi[n].ghr, e_bi[n].hb));
+      br_rd[n].fx <= tg_fidxs(e_bi[n].ghr);
       br_rd[n].ras_v <= 1'b1;
       br_rd[n].ras_ptr   <= (e_bi[n].ty == BT_CALL) ? e_bi[n].ras_ptr + 1'b1 : (e_bi[n].ty == BT_RET) ? e_bi[n].ras_ptr - 1'b1 : e_bi[n].ras_ptr;
       br_rd[n].ras_top_v <= (e_bi[n].ty != BT_RET);
@@ -1399,15 +1416,44 @@ module lv_core
       br_up[n].ty <= e_bi[n].ty;
       br_up[n].way_v <= e_bi[n].btb_hit;
       br_up[n].way <= e_bi[n].btb_way;
-      bp_trn[n].valid <= x_br & ~e_p[n].op[3];
-      bp_trn[n].taken <= btaken[n];
-      bp_trn[n].pc <= bbrpc[n];
-      bp_trn[n].ghr <= e_bi[n].ghr;
-      bp_trn[n].ctr <= e_bi[n].ctr;
-      bp_trn[n].tfx <= e_bi[n].tfx;
-      bp_trn[n].th <= e_bi[n].th;
-      bp_trn[n].tc <= e_bi[n].tc;
-      bp_trn[n].tu <= e_bi[n].tu;
+    end
+  end
+  // Training of the direction tables.  In program order: when the checkpoint of a branch is given free, it and all older ones are
+  // resolved, so it has not been executed on a wrong path.  Its record still lies in bitab, only the outcome is kept beside it.
+  if (TRN_ORD) begin : g_tro
+    typedef struct packed {
+      logic cond, taken;
+      vpc_t pc;
+    } brres_t;
+    brres_t res[0:NSNAP-1];
+    brres_t r;
+    assign r = res[ck_ix];
+    always_ff @(posedge clk) begin
+      for (int n = 0; n < NBR; n++)
+      if (br_v[n]) res[br_snap[n]] <= '{cond: br_cd[n], taken: br_tk[n], pc: br_up[n].pc};
+      bp_trn <= '0;
+      bp_trn[0] <= mk_trn(bitab[ck_ix], r.taken, r.pc);
+      bp_trn[0].valid <= rst_n & ck_rel & r.cond;
+    end
+`ifndef SYNTHESIS
+    // record and outcome are those of the same branch
+    vpc_t ck_pc[0:NSNAP-1];
+    always_ff @(posedge clk) begin
+      for (int s = 0; s < DW; s++)
+      if (ds_v[s] && ds[s].d.snap)
+        ck_pc[ds[s].snap] <= ds[s].d.rvc ? ds[s].d.pc : ds[s].d.pc + 40'd2;
+      if (rst_n & ck_rel)
+        a_trn :
+        assert (ck_pc[ck_ix] == r.pc)
+        else $error("training of the direction tables: record of another branch");
+    end
+`endif
+  end else begin : g_trx
+    for (genvar n = 0; n < NBR; n++) begin : g_n
+      always_ff @(posedge clk) begin
+        bp_trn[n] <= mk_trn(e_bi[n], btaken[n], bbrpc[n]);
+        bp_trn[n].valid <= x_ok[n] & (e_p[n].fu == FU_BRU) & ~e_p[n].op[3];
+      end
     end
   end
   // the oldest mispredicted branch of the cycle
@@ -2364,7 +2410,7 @@ module lv_core
   assign l_be   = ~l_rec & (x_stall | x_be);
   assign n_st   = EVT_W'($countones({r_v, rm_v, rf_v}));
   logic mp_cnd, mp_ret;  // the mispredicted branch
-  assign mp_cnd = bp_trn[br_sel].valid;
+  assign mp_cnd = br_cd[br_sel];
   assign mp_ret = br_up[br_sel].ty == BT_RET;
   always_comb begin
     hpm_ev = '0;
@@ -2397,7 +2443,7 @@ module lv_core
     hpm_ev.many[EV_BUS_RD_SUM] = EVT_W'(ev_bus.rd_n);
     hpm_ev.many[EV_BR_RET] = EVT_W'($countones(ev_rob.br));
     for (int n = 0; n < NBR; n++)
-    hpm_ev.many[EV_BR_COND] = hpm_ev.many[EV_BR_COND] + EVT_W'(bp_trn[n].valid);
+    hpm_ev.many[EV_BR_COND] = hpm_ev.many[EV_BR_COND] + EVT_W'(br_cd[n]);
     hpm_ev.many[EV_FP_RET] = EVT_W'($countones(ev_rob.fp));
     hpm_ev.many[EV_LD_MISS] = EVT_W'($countones(ev_ls.ld_miss));
     hpm_ev.many[EV_LD_FWD] = EVT_W'($countones(ev_ls.ld_fwd));
@@ -2507,6 +2553,9 @@ module lv_core
   end
   if (NPI < 48 || NPI > 128 || NPI % 16 != 0 || NPF < 48 || NPF > 128 || NPF % 16 != 0) begin : g_e7
     $error("LV_NPI and LV_NPF have to be multiples of 16 from 48 to 128");
+  end
+  if (TG_N < 4 || TG_N > 6 || GHR_W < 32 || GHR_W > 256) begin : g_e18
+    $error("LV_TG_N has to be 4 to 6, LV_GHR_W 32 to 256");
   end
   if (NSNAP < 4 || NSNAP != 2 ** SNW) begin : g_e8
     $error("LV_NSNAP has to be a power of two, at least 4");

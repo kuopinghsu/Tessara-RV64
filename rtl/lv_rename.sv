@@ -24,7 +24,8 @@
 //   * separate integer and FP map tables, explicit physical register files
 //   * free lists are circular FIFOs, so recovering from a misprediction only needs the read pointer
 //     of the checkpoint
-//   * one checkpoint per conditional branch / JALR, up to NSN per cycle, released in order
+//   * one checkpoint per conditional branch / JALR, up to NSN per cycle, released in order; one that
+//     is released can train the branch prediction (ck_rel)
 //   * a second pair of map tables follows the committed instructions; a flush of the whole pipeline
 //     goes back to it
 //
@@ -54,6 +55,8 @@ module lv_rename
     input logic rec_v,  // restore checkpoint rec_snap
     input logic [SNW-1:0] rec_snap,
     input logic flush,  // restore committed state
+    output logic ck_rel,  // the oldest checkpoint is given free: its branch and all older ones are resolved
+    output logic [SNW-1:0] ck_ix,
     // commit
     input logic [DW-1:0] c_v,  // commits with a destination
     input logic [DW-1:0] c_fp,
@@ -266,16 +269,19 @@ module lv_rename
     cfn[DW] = b;
   end
 
-  // checkpoints given free, oldest first
+  // Checkpoints given free, oldest first.  Only one in a cycle if its branch trains the direction tables then: their
+  // records have the numbers of the checkpoints, so none is overwritten before.
   logic [NSN-1:0] rel;
   always_comb begin
     logic all;
     all = 1'b1;
     for (int n = 0; n < NSN; n++) begin
-      rel[n] = all & (sn > (SNW+1)'(n)) & sdone[SNW'(sh[SNW-1:0] + SNW'(n))];
-      all    = rel[n];
+      rel[n] = all & (sn > (SNW + 1)'(n)) & sdone[SNW'(sh[SNW-1:0]+SNW'(n))] & (n == 0 || !TRN_ORD);
+      all = rel[n];
     end
   end
+  assign ck_rel = rel[0];
+  assign ck_ix  = sh[SNW-1:0];
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin

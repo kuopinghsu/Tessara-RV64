@@ -282,12 +282,10 @@ module lv_ibuf
     b.taken  = tkn;
     b.target = m.target;
     b.ghr    = m.ghr;
-    b.tfx    = m.tfx;
-    for (int t = 0; t < TG_N; t++) begin
-      b.th[t] = x.tm[t] & (x.te[t].slot == o);
-      b.tc[t] = x.te[t].ctr;
-      b.tu[t] = x.te[t].u;
-    end
+    b.hb     = m.hb;
+    for (int t = 0; t < TG_N; t++) b.th[t] = x.tm[t] & (x.slot[t] == o);
+    b.tc      = x.tc;
+    b.tu      = x.tu;
     b.ras_ptr = m.ras_ptr;
     b.ras_top = m.ras_top;
     b.ctr     = x.ctr[o[2:1]];

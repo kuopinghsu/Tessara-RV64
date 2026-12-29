@@ -41,7 +41,7 @@ Three numbers with slashes are those of the cores with 1, 2 and 4 issues.
 | Instruction buffer | 32 / 32 / 64 halfwords, 8 fetches |
 | BTB | 1024 / 1024 / 2048 entries, 2 ways, with 4 issues in two banks (`BTB=`) |
 | Next-block table | 64 entries, flip-flops |
-| Direction predictor | TAGE: 8192 2-bit counters, plus 4 tagged tables of 512 entries with 8, 18, 36 and 64 bits of history; with 4 issues two banks of all of them |
+| Direction predictor | TAGE: 8192 2-bit counters, plus 4 / 4 / 6 tagged tables of 512 entries with up to 64 / 64 / 128 bits of history (`LV_TG_N`, `LV_GHR_W`); with 4 issues two banks of all of them |
 | Return stack | 16 |
 | I-cache | 32 KiB, 8 ways, 64-byte lines, 2 fill buffers (`LV_IC_FB_N`), next-line prefetch |
 | D-cache | 16 / 16 / 32 KiB, 4 / 4 / 8 ways (`DC=`), 64-byte lines, write-back, 8 miss registers (`LV_MSHR_N`), 4 evict buffers (`LV_EV_N`), 4-stream prefetcher; a copy of tags and data for each load port |
@@ -75,8 +75,8 @@ One source makes all widths. `lv_pkg` derives the other sizes from `LV_ISSUE`; e
   branch of the two blocks ends it as well.
 * **Choice of the integer queue.** Every instruction of a group gets another queue if possible. With 4 queues the choice
   is made during rename, from the number of waiting instructions one cycle earlier; branches go to queue 0 or 1.
-* **Two branches in one cycle.** If both were predicted wrong, the older one redirects the fetch. The direction tables
-  are trained by one branch per cycle; the others wait in a queue with four entries and are dropped when it is full.
+* **Two branches in one cycle.** If both were predicted wrong, the older one redirects the fetch. Checkpoints are given free
+  one per cycle, because each of them trains the direction tables; a group can still take two.
 * **Groups.** The slots of a group leave the dispatch stage in order. If one finds its queue full, those behind it wait too.
 
 ## Profile RVB23
@@ -240,16 +240,26 @@ instructions by ROB age in one cycle. Traps, interrupts, xRET, serialising instr
 and memory-order replays wait until they are the oldest instruction and flush everything.
 
 **Branch prediction.** Every taken branch or jump shifts two bits and a hash of its address
-and target into the global history. The four tagged tables are indexed with increasingly long
-parts of it. The matching entry with the longest history predicts; without a match the plain
-counter does. A new entry is ignored while it is still weak, unless a 4-bit counter says that new
-entries have been right more often than the alternative.
+and target into the global history. The tagged tables are indexed with increasingly long parts of it: 8, 18, 36
+and 64 bits with 1 and 2 issues, 8, 14, 26, 46, 80 and 128 bits with 4 issues. The matching entry with the longest
+history predicts; without a match the plain counter does. A new entry is ignored while it is still weak, unless a
+4-bit counter says that new entries have been right more often than the alternative.
 
-* The rows of the tagged tables are chosen in F0 with the history at the entry of the block before. The
-  newest branch is therefore missing from the row, but the tag comparison in F2 includes it.
-* Training happens when a branch resolves and uses the values read at the prediction, which
-  travel with the branch. Table writes wait in two-entry buffers for a free cycle; each buffer
-  writes at most every second cycle.
+* The rows of the tagged tables are chosen in F0 with the history at the entry of the fetch before. The
+  newest branch is therefore missing from the row, but the tag comparison in F2 includes it. The record of a branch has
+  the full history and seven bits that lead back to the one before (`hback_t`), from which the training makes the row again.
+* A branch trains the direction tables when its rename checkpoint is given free (`LV_TRN_ORD`). It and all older branches are
+  resolved then: the tables learn in program order, and never from a wrong path. The values read at the
+  prediction are kept beside the checkpoint, not in the reorder buffer. Table writes wait in two-entry buffers for a free
+  cycle; each buffer writes at most every second cycle.
+* A wrong prediction gives the branch an entry in the first table with a longer history that has room, and a second one at least
+  two tables further on. So a branch that needs a long history gets there soon.
+* An entry that was right where the next shorter history was wrong is useful, and nobody takes its place. This mark has the number of
+  a period, 1 to 3 (`LV_TG_AGE`). When the searches for room have met 256 more useful entries than free ones, the next period starts, and the
+  marks of older periods count no longer. Marks without an end would fill the tables with what earlier parts of a program have left behind.
+* The BTB has two entries for a block of 16 bytes, but the direction tables know every branch. The rename stage follows a conditional branch
+  that they call taken and that the BTB does not have, as it does with a direct jump (`LV_BR_LATE`). That costs about half as much as a
+  mispredicted branch, and the BTB gets the branch at the same time.
 * The BTB has its valid bit in the memory. The core clears it after reset through the write buffer,
   which takes two cycles for every row, about 1000 with the default size; until then nothing is predicted.
 * A new branch that finds no entry of its own goes into the way that was not written last, if the last write was to the same
@@ -257,7 +267,6 @@ entries have been right more often than the alternative.
   toggles is not enough. In a block with three branches, even if one of them is only reached on the wrong path, the same
   writes came back in every round of a loop and always threw out the branches that were needed: Dhrystone lost 6 % with 1 issue and
   25 % with 4 issues that way, the latter with some memory timings only.
-* A wrong prediction allocates an entry in a table with longer history.
 
 `sim/bpmodel.cpp` is a fast model of the predictor for comparing sizes and history lengths.
 It reads branch traces recorded with the simulator option `--btrace`:

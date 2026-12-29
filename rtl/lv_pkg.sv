@@ -199,11 +199,36 @@ package lv_pkg;
   localparam int unsigned BTB_IW = $clog2(BTB_SETS);
   localparam int unsigned BTB_TW = 14;  // partial tag
   localparam int unsigned BHT_IW = 11;  // 2^11 rows of 4 counters
-  localparam int unsigned GHR_W = 64;
-  // Tagged direction tables (TAGE), history lengths 8, 18, 36 and 64
-  localparam int unsigned TG_N = 4;
-  localparam int unsigned TG_IW = 9;  // 512 entries each
-  localparam int unsigned TG_TW = 9;
+  // Global history: two bits for each taken branch or jump, 32 to 256 bits.
+`ifndef LV_GHR_W
+  `define LV_GHR_W by_w(64, 64, 128)
+`endif
+  localparam int unsigned GHR_W = `LV_GHR_W;
+  // Tagged direction tables (TAGE), 4 to 6, each with a longer part of the history than the one before (tg_len).
+`ifndef LV_TG_N
+  `define LV_TG_N by_w(4, 4, 6)
+`endif
+  localparam int unsigned TG_N  = `LV_TG_N;
+  localparam int unsigned TG_IW = 9;         // 512 entries each
+  // 1: entries of the tagged tables that have been useful lose this mark after a time, all together, and a wrong prediction gets
+  // two entries if there is room.  0: the mark stays, and every fourth prediction that finds no room takes an entry by force.
+`ifndef LV_TG_AGE
+  `define LV_TG_AGE 1
+`endif
+  localparam bit          TG_AGE = (`LV_TG_AGE) != 0;
+  localparam int unsigned TG_UW  = TG_AGE ? 2 : 1;
+  localparam int unsigned TG_TW  = 10 - TG_UW;         // partial tag: an entry has 16 bits
+  // 1: a branch that the BTB does not know is followed from the decode stage on if the direction tables call it taken.
+`ifndef LV_BR_LATE
+  `define LV_BR_LATE 1
+`endif
+  localparam bit BR_LATE = (`LV_BR_LATE) != 0;
+  // 1: branches train the direction tables in program order, when all older ones are resolved, and none on a wrong path does.
+  // 0: each when it is resolved.
+`ifndef LV_TRN_ORD
+  `define LV_TRN_ORD 1
+`endif
+  localparam bit TRN_ORD = (`LV_TRN_ORD) != 0;
 `ifndef LV_NB_N
   `define LV_NB_N 64
 `endif
@@ -341,7 +366,7 @@ package lv_pkg;
   EV_ITLB_MISS = 37,  // fetches without a translation in the first-level TLB
   EV_ITLB_WAIT = 38,  // cycles in which the fetch waits for it
   EV_PRED_FIX = 39,  // F2 has predicted another successor than the next block
-  EV_DEC_REDIR   = 40,  // the decode stage corrects the prediction: jump, call or return that the BTB did not have
+  EV_DEC_REDIR   = 40,  // the decode stage corrects the prediction: jump, call, return or taken branch that the BTB did not have
   EV_BTB_MISS = 41,  // those of 4 that were taken and not in the BTB
   EV_MISP_DIR = 42,  // mispredicted conditional branches: 4 = 42 + 43 + 44
   EV_MISP_RET = 43,  // ... returns
@@ -714,22 +739,32 @@ package lv_pkg;
     logic [TG_TW-1:0] tag;
     logic [2:0]       slot;  // halfword of the block the branch ends in
     logic [2:0]       ctr;   // taken if >= 4
-    logic             u;     // has been useful
+    logic [TG_UW-1:0] u;     // has been useful: 1, or the period in which it was (lv_bpu)
   } tge_t;
+
+  // A fetch finds its rows in the tagged tables with the history at the entry of the fetch before.  This is what the taken branch
+  // between the two has changed in the history, apart from the shift.
+  typedef struct packed {
+    logic       tk;   // there was one
+    logic [1:0] top;  // bits that have left the history
+    logic [3:0] low;  // bits that the hash of the branch has changed
+  } hback_t;
 
   // Prediction record of a fetch, kept for repair and training
   typedef struct packed {
-    logic [TG_N-1:0] tm;       // tagged tables: tag match
-    tge_t [TG_N-1:0] te;       // ... entry
-    logic [3:0][1:0] ctr;      // direction counters read for this block
-    logic [1:0]      btb_hit;  // which BTB ways hit
-    logic [1:0][2:0] btb_off;  // ... and at which halfword
+    logic [TG_N-1:0]      tm;       // tagged tables: tag match
+    logic [TG_N-1:0][2:0] slot;     // ... halfword
+    logic [TG_N-1:0][2:0] tc;       // ... counter
+    logic [TG_N-1:0]      tu;       // ... has been useful
+    logic [3:0][1:0]      ctr;      // direction counters read for this block
+    logic [1:0]           btb_hit;  // which BTB ways hit
+    logic [1:0][2:0]      btb_off;  // ... and at which halfword
   } bpsub_t;  // for 16 bytes
   typedef struct packed {
     logic taken;
     vpc_t target;
     logic [GHR_W-1:0] ghr;  // history at the entry of this fetch
-    logic [TG_N-1:0][TG_IW-1:0] tfx;  // tagged tables: hash of the older history that chose the rows
+    hback_t hb;  // ... of the one before
     logic [RAS_W-1:0] ras_ptr;  // RAS state before this fetch
     vpc_t ras_top;
     bpsub_t [FSB-1:0] s;
@@ -737,19 +772,19 @@ package lv_pkg;
 
   // Per branch record carried to the branch unit
   typedef struct packed {
-    logic                       taken;
-    vpc_t                       target;
-    logic [GHR_W-1:0]           ghr;
-    logic [TG_N-1:0][TG_IW-1:0] tfx;
-    logic [TG_N-1:0]            th;       // tagged entry belongs to this branch
-    logic [TG_N-1:0][2:0]       tc;
-    logic [TG_N-1:0]            tu;
-    logic [RAS_W-1:0]           ras_ptr;
-    vpc_t                       ras_top;
-    logic [1:0]                 ctr;
-    logic                       btb_hit;
-    logic                       btb_way;
-    brty_e                      ty;
+    logic                 taken;
+    vpc_t                 target;
+    logic [GHR_W-1:0]     ghr;
+    hback_t               hb;
+    logic [TG_N-1:0]      th;       // tagged entry belongs to this branch
+    logic [TG_N-1:0][2:0] tc;
+    logic [TG_N-1:0]      tu;
+    logic [RAS_W-1:0]     ras_ptr;
+    vpc_t                 ras_top;
+    logic [1:0]           ctr;
+    logic                 btb_hit;
+    logic                 btb_way;
+    brty_e                ty;
   } brinfo_t;
 
   typedef struct packed {
@@ -757,9 +792,10 @@ package lv_pkg;
     vpc_t pc;
     logic ghr_v;  // restore history / RAS
     logic [GHR_W-1:0] ghr;  // new history
-    logic [GHR_W-1:0] ghr_pre;  // history at the entry of the previous block
+    hback_t hb;
     logic same;  // the target is in the same 16 bytes: it keeps its rows
-    logic [TG_N-1:0][TG_IW-1:0] tfx;
+    logic [TG_N-1:0][TG_IW-1:0] tfx;  // hash for these rows
+    logic [TG_N-1:0][TG_IW-1:0] fx;  // ... for those of another target: of the history at the entry of the previous block
     logic ras_v;
     logic [RAS_W-1:0] ras_ptr;
     logic ras_top_v;
@@ -811,9 +847,9 @@ package lv_pkg;
     logic                       valid;
     logic                       taken;
     vpc_t                       pc;     // address of the last halfword of the branch
-    logic [GHR_W-1:0]           ghr;
     logic [1:0]                 ctr;
-    logic [TG_N-1:0][TG_IW-1:0] tfx;
+    logic [TG_N-1:0][TG_IW-1:0] tfx;    // hash of the history for the rows
+    logic [TG_N-1:0][TG_TW-1:0] tft;    // ... for the tags
     logic [TG_N-1:0]            th;
     logic [TG_N-1:0][2:0]       tc;
     logic [TG_N-1:0]            tu;
@@ -827,6 +863,14 @@ package lv_pkg;
   function automatic logic [GHR_W-1:0] hist_tk(input logic [GHR_W-1:0] h, input vpc_t brpc,
                                                input vpc_t tgt);
     return {h[GHR_W-3:0], 2'b00} ^ GHR_W'(hist_mix(brpc, tgt));
+  endfunction
+
+  // The way back to h, the history before a branch, and the step back along it
+  function automatic hback_t hist_mark(input logic [GHR_W-1:0] h, input logic tk);
+    return '{tk: tk, top: h[GHR_W-1:GHR_W-2], low: h[3:0]};
+  endfunction
+  function automatic logic [GHR_W-1:0] hist_back(input logic [GHR_W-1:0] h, input hback_t b);
+    return b.tk ? {b.top, h[GHR_W-1:6], b.low} : h;
   endfunction
 
   // A fetch takes FSB blocks of 16 bytes, but never leaves its cache line.  With two banks, block address bit 0 is the
@@ -852,15 +896,27 @@ package lv_pkg;
     return {pc[VAW-1:6], pc[5:4] + {1'b0, p[PSW-1]}, p[2:0], 1'b0};
   endfunction
 
-  // Row and tag hashes of the tagged tables
+  // Bits of history of each tagged table: nearly a geometric row, the last one takes all
   function automatic int unsigned tg_len(input int unsigned t);
-    case (t)
-      0: return 8;
-      1: return 18;
-      2: return 36;
-      default: return 64;
+    logic l;
+    l = GHR_W > 96;
+    if (t >= TG_N - 1) return GHR_W;
+    case (8 * TG_N + t)
+      8 * 4 + 0: return 8;
+      8 * 4 + 1: return l ? 20 : 18;
+      8 * 4 + 2: return l ? 48 : 36;
+      8 * 5 + 0: return l ? 8 : 6;
+      8 * 5 + 1: return l ? 16 : 12;
+      8 * 5 + 2: return l ? 30 : 22;
+      8 * 5 + 3: return l ? 60 : 38;
+      8 * 6 + 0: return l ? 8 : 6;
+      8 * 6 + 1: return l ? 14 : 10;
+      8 * 6 + 2: return l ? 26 : 16;
+      8 * 6 + 3: return l ? 46 : 26;
+      default:   return l ? 80 : 42;
     endcase
   endfunction
+  // Row and tag hashes of the tagged tables
   function automatic logic [TG_IW-1:0] tg_fidx(input int unsigned t, input logic [GHR_W-1:0] h);
     logic [TG_IW-1:0] r;
     r = '0;
@@ -881,6 +937,52 @@ package lv_pkg;
       q[i%(TG_TW-1)] ^= h[i];
     end
     return r ^ {q, 1'b0};
+  endfunction
+  // ... of all tables
+  function automatic logic [TG_N-1:0][TG_IW-1:0] tg_fidxs(input logic [GHR_W-1:0] h);
+    for (int unsigned t = 0; t < TG_N; t++) tg_fidxs[t] = tg_fidx(t, h);
+  endfunction
+  function automatic logic [TG_N-1:0][TG_TW-1:0] tg_ftags(input logic [GHR_W-1:0] h);
+    for (int unsigned t = 0; t < TG_N; t++) tg_ftags[t] = tg_ftag(t, h);
+  endfunction
+  // The record that trains the direction tables, from that of the prediction and the outcome
+  function automatic bptrn_t mk_trn(input brinfo_t b, input logic taken, input vpc_t pc);
+    bptrn_t r;
+    r.valid = 1'b1;
+    r.taken = taken;
+    r.pc    = pc;
+    r.ctr   = b.ctr;
+    r.tfx   = tg_fidxs(hist_back(b.ghr, b.hb));
+    r.tft   = tg_ftags(b.ghr);
+    r.th    = b.th;
+    r.tc    = b.tc;
+    r.tu    = b.tu;
+    return r;
+  endfunction
+  // An entry counts if it has been useful, or if its counter is not one of the two in the middle.  Otherwise it is new, and
+  // counts as long as new entries predict better than the next shorter history (un).
+  function automatic logic tg_use(input logic u, input logic un, input logic [2:0] c);
+    return u | un | ((c != 3'd3) & (c != 3'd4));
+  endfunction
+  // Direction of a branch: the entry with the longest history that counts (v), without one the bimodal counter (b).
+  // Neighbours are joined first: three steps for 4 to 6 tables.  g: this part says taken, n: it says nothing.  Place 7 has the
+  // longest history, the place below the tables the counter.
+  function automatic logic tg_dir(input logic [TG_N-1:0] v, input logic [TG_N-1:0] c,
+                                  input logic b);
+    logic [7:0] g, n;
+    g = '0;
+    n = '1;
+    for (int t = 0; t < TG_N; t++) begin
+      g[8-TG_N+t] = v[t] & c[t];
+      n[8-TG_N+t] = ~v[t];
+    end
+    g[7-TG_N] = b;
+    for (int k = 4; k > 0; k = k / 2)
+    for (int i = 0; i < k; i++) begin
+      g[i] = g[2*i+1] | (n[2*i+1] & g[2*i]);
+      n[i] = n[2*i+1] & n[2*i];
+    end
+    return g[0];
   endfunction
 
   // --------------------------------------------------------------------------
@@ -1022,6 +1124,7 @@ package lv_pkg;
     logic [4:0] cause;
     logic tval_p2;  // fetch fault in second halfword
     logic bogus;  // prediction marker inside the instruction
+    logic late;  // the BTB does not have it, but if it is a conditional branch, it is predicted taken
     brinfo_t bi;
   } dec_t;
 

@@ -30,8 +30,8 @@
 // only: as long as the block cannot go on to F2, its address is issued again, so that in every
 // cycle the data are there to be taken.
 //
-// Redirects come from the back end (be_rd) and, with lower priority, from the check of direct jumps
-// before renaming (dc_rd).  A page fault, access fault or bus error goes through the buffer with
+// Redirects come from the back end (be_rd) and, with lower priority, from the check before renaming
+// (dc_rd): direct jumps, and branches that only the direction tables know (late).  A page fault, access fault or bus error goes through the buffer with
 // the instruction and only becomes an exception when that reaches the commit.  A pending interrupt
 // takes the place of the next instruction in the same way.  In debug mode every fetch gets the
 // program of the debug module instead of the cache.
@@ -117,6 +117,7 @@ module lv_frontend
   vpc_t f0_pc, f1_npc;
   logic f1_go, f1_adv, f2_done, f2_replay;
   bpmeta_t f2_meta;
+  logic    un;  // new entries of the direction tables count
   logic    arr_busy;
   logic push_rdy, push_near;
 
@@ -391,6 +392,7 @@ module lv_frontend
       .f2_two,
       .f2_off,
       .f2_meta,
+      .un,
       .upd      (bp_upd),
       .trn_i    (bp_trn),
       .btb_req,
@@ -620,6 +622,19 @@ module lv_frontend
     );
   end
 
+  // The direction tables know branches that the BTB does not have, for example the third taken one in a block of 16 bytes.  The
+  // rename stage has the target, as that of a direct jump, and follows such a branch if it is a conditional one.
+  logic [DW-1:0] late;
+  always_comb
+    for (int s = 0; s < DW; s++) begin
+      logic [TG_N-1:0] tv, tc;
+      for (int t = 0; t < TG_N; t++) begin
+        tv[t] = b_bi[s].th[t] & tg_use(b_bi[s].tu[t], un, b_bi[s].tc[t]);
+        tc[t] = b_bi[s].tc[t][2];
+      end
+      late[s] = BR_LATE & ~b_bi[s].taken & ~b_bi[s].btb_hit & tg_dir(tv, tc, b_bi[s].ctr[1]);
+    end
+
   always_comb begin
     o_v = b_v;
     for (int s = 0; s < DW; s++) begin
@@ -627,6 +642,7 @@ module lv_frontend
       o_d[s].pc    = b_pc[s];
       o_d[s].bi    = b_bi[s];
       o_d[s].bi.ty = dd[s].ty;
+      o_d[s].late  = late[s];
       o_d[s].bogus = b_bogus[s];
       if (b_flt[s] | (s == 0 && int_pend)) begin
         o_d[s]          = '0;

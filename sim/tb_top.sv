@@ -245,9 +245,9 @@ module tb_top import lv_pkg::*; (
   int   cyc;
   logic bplog;
   // bank 0 only
-  logic [4:0] bplost;        // branch predictor writes dropped because the write buffer is full: {bht, tage[3:0]}
-  assign bplost[4] = dut.u_fe.u_bpu.u_cw.v & dut.u_fe.u_bpu.u_cw.v1 & ~dut.u_fe.u_bpu.u_cw.pop;
-  for (genvar g = 0; g < 4; g++) begin : g_bplost assign bplost[g] = dut.u_fe.u_bpu.g_tw[g].u_w.v & dut.u_fe.u_bpu.g_tw[g].u_w.v1 & ~dut.u_fe.u_bpu.g_tw[g].u_w.pop; end
+  logic [TG_N:0] bplost;     // branch predictor writes dropped because the write buffer is full: {bht, tage[TG_N-1:0]}
+  assign bplost[TG_N] = dut.u_fe.u_bpu.u_cw.v & dut.u_fe.u_bpu.u_cw.v1 & ~dut.u_fe.u_bpu.u_cw.pop;
+  for (genvar g = 0; g < TG_N; g++) begin : g_bplost assign bplost[g] = dut.u_fe.u_bpu.g_tw[g].u_w.v & dut.u_fe.u_bpu.g_tw[g].u_w.v1 & ~dut.u_fe.u_bpu.g_tw[g].u_w.pop; end
   initial memlog = $test$plusargs("memlog") != 0;
   initial bplog = $test$plusargs("bplog") != 0;
   always_ff @(posedge clk) begin
@@ -256,9 +256,9 @@ module tb_top import lv_pkg::*; (
       if (dut.u_fe.u_bpu.f2_done) $display("%0d F2 pc%h tm%b ctr%b hit%b taken%b tgt%h ghr%h", cyc, dut.u_fe.u_bpu.f2_pc, dut.u_fe.u_bpu.tm[0], dut.u_fe.u_bpu.ctr[0], dut.u_fe.u_bpu.hit[0], dut.u_fe.u_bpu.taken, dut.u_fe.u_bpu.f2_meta.target, dut.u_fe.u_bpu.f2_ghr);
       if (|dut.u_fe.fix) $display("%0d FIX pc%h table taken%b off%0d next%h, right %b", cyc, dut.u_fe.u_bpu.f2_pc, dut.u_fe.u_bpu.f2_ntk, dut.u_fe.u_bpu.f2_noff, dut.u_fe.f1_pc, dut.u_fe.f2_sel);
       if (dut.u_fe.u_bpu.upd.valid) $display("%0d UPD inval%b way%b.%b pc%h ty%0d tgt%h", cyc, dut.u_fe.u_bpu.upd.inval, dut.u_fe.u_bpu.upd.way_v, dut.u_fe.u_bpu.upd.way, dut.u_fe.u_bpu.upd.pc, dut.u_fe.u_bpu.upd.ty, dut.u_fe.u_bpu.upd.target);
-      if (dut.u_fe.u_bpu.trn.valid) $display("%0d TRN pc%h taken%b misp%b ctr%b th%b tu%b tc%h wv%b lost%b ghr%h", cyc, dut.u_fe.u_bpu.trn.pc, dut.u_fe.u_bpu.trn.taken, |dut.br_misp,
-        dut.u_fe.u_bpu.trn.ctr, dut.u_fe.u_bpu.trn.th, dut.u_fe.u_bpu.trn.tu, dut.u_fe.u_bpu.trn.tc, dut.u_fe.u_bpu.wv, bplost & {dut.u_fe.u_bpu.cw_push, dut.u_fe.u_bpu.wv}, dut.u_fe.u_bpu.trn.ghr);
-      if (dut.u_fe.u_bpu.rd.valid) $display("%0d REDIR ghr_v%b ghr%h pre%h", cyc, dut.u_fe.u_bpu.rd.ghr_v, dut.u_fe.u_bpu.rd.ghr, dut.u_fe.u_bpu.rd.ghr_pre);
+      if (dut.u_fe.u_bpu.trn.valid) $display("%0d TRN pc%h taken%b misp%b ctr%b th%b tu%b tc%h wv%b lost%b tags%h", cyc, dut.u_fe.u_bpu.trn.pc, dut.u_fe.u_bpu.trn.taken, |dut.br_misp,
+        dut.u_fe.u_bpu.trn.ctr, dut.u_fe.u_bpu.trn.th, dut.u_fe.u_bpu.trn.tu, dut.u_fe.u_bpu.trn.tc, dut.u_fe.u_bpu.wv, bplost & {dut.u_fe.u_bpu.cw_push, dut.u_fe.u_bpu.wv}, dut.u_fe.u_bpu.trn.tft);
+      if (dut.u_fe.u_bpu.rd.valid) $display("%0d REDIR ghr_v%b ghr%h", cyc, dut.u_fe.u_bpu.rd.ghr_v, dut.u_fe.u_bpu.rd.ghr);
     end
     if (memlog && rst_n) begin
       for (int p = 0; p < NLP; p++) if (dut.u_lsu.m3_alive[p])

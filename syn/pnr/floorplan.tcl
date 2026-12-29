@@ -12,6 +12,8 @@ source $P/tracks_1.2.0.info
 # ---- memories
 proc put {name x y o} { set x [expr {round($x / 0.19) * 0.19}]; set y [expr {round($y / 1.4) * 1.4}]
   place_macro -macro_name [string map {\[ \\\[ \] \\\]} $name] -location "$x $y" -orientation $o -exact }
+set mems {}; foreach i [[ord::get_db_block] getInsts] { if {[[$i getMaster] isBlock]} { lappend mems [string map {\\ {}} [$i getName]] } }
+proc has {name} { expr {[lsearch -exact $::mems $name] >= 0} }                 ;# is there such a memory?
 source $opt(macros)
 foreach i [[ord::get_db_block] getInsts] { if {[[$i getMaster] isBlock] && ![$i isPlaced]} {
   puts "ERROR: no place for the memory [$i getName]: macros.tcl is for the default sizes of the core"; exit 1 } }
