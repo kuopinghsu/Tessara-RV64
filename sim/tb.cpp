@@ -426,7 +426,8 @@ int main(int argc, char** argv) {
     if (exit_code >= 0) done = true;
     if (fail) { done = true; }
     if (cyc >= maxc) { exit_why = "cycle limit"; done = true; }
-    if (cyc - lastc > 20000 + 200 * lat) { printf("no commit for %" PRIu64 " cycles, last pc %016" PRIx64 "\n", cyc - lastc, (uint64_t)t->c_pc[0]); fail = true; done = true; }
+    // FENCE.I may have to write the whole data cache back, 1024 lines, four at a time
+    if (cyc - lastc > 20000 + 200 * lat + 600 * wlat) { printf("no commit for %" PRIu64 " cycles, last pc %016" PRIx64 "\n", cyc - lastc, (uint64_t)t->c_pc[0]); fail = true; done = true; }
     if (stop_req) { exit_why = "interrupted"; done = true; }
     if (uart.seen) { if (send.empty()) { exit_code = 0; exit_why = "expected text"; done = true; } else if ((size_t)sent < send.size() && cyc >= send_at && uart.rx.size() < 8) { uart.rx.push_back(send[sent++]); send_at = cyc + 20000; } }
     if (use_stdin && (cyc & 0xfff) == 0) { uint8_t b[16]; int n = read(0, b, 16); for (int k = 0; k < n; k++) { if (b[k] == 0x1d) stop_req = 1; else uart.rx.push_back(b[k]); } }

@@ -11,8 +11,10 @@ def lab(): n[0] += 1; return "L%d" % n[0]
 XR = ["x%d" % i for i in range(12, 28)]
 NCV = list(range(32, 38)); NAP = list(range(48, 64))          # virtual pages that are not cached; that can be one page
 def page(): return R.choice(NCV if R.random() < .15 else NAP) if R.random() < .3 else R.randrange(NP)
-def never(i):                 # the same, but the branch always jumps over them: only a wrong path may use the old entry
-    E("lbu x29, %d(x7)" % (R.randrange(0, 32) * 64)); t = lab(); E("beqz x29, %s" % t)
+def never(i):                 # the same, but a branch or a jump always goes past them: only a wrong path may use the old entry.  The predictor may be
+    E("lbu x29, %d(x7)" % (R.randrange(0, 32) * 64)); t = lab()                      # right about a new branch, but not about a new jump
+    if R.random() < .5: E("beqz x29, %s" % t)
+    else: E("la x28, %s" % t); E("add x28, x28, x29"); E("jr x28")
     for _ in range(R.randrange(1, 4)): access(i if R.random() < .7 else page(), True)
     out.append(t + ":")
 def nap():                    # new entries for all 16: 64 KiB somewhere, or single pages in any order
