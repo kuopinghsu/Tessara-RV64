@@ -16,7 +16,8 @@
 // ============================================================================
 // lv_dcache : L1 data cache with post-commit write buffer
 //
-//   * 16 KiB, 4-way, 64-byte lines, VIPT, write-back, write-allocate
+//   * DC_WAYS ways of 4 KiB, one page each, with 64-byte lines: more ways and not more sets make it larger, so that a line has
+//     one place, whatever its virtual address is; VIPT, write-back, write-allocate, tree PLRU
 //   * non-blocking: NMSHR outstanding line fills, critical beat first; loads can take their data
 //     straight from a filling MSHR
 //   * WB_N x 16-byte coalescing write buffer; loads see it as an overlay; can be reduced to one
@@ -42,6 +43,9 @@
 // data of the right way at once, the lowest PTG_W bits of all tags are kept in flip-flops and
 // compared in M2: at most one way of a set matches, because a line replaces the one with the same
 // bits.  M3 compares the rest.
+//
+// With more ways every choice among them has more inputs.  So they are made one-hot, with AND-OR, and
+// the fill engine reads what it has to know about a set into registers before it chooses a victim.
 // ============================================================================
 module lv_dcache
   import lv_pkg::*;
@@ -118,7 +122,24 @@ module lv_dcache
   localparam int unsigned W  = DC_WAYS;
   localparam int unsigned WW = $clog2(W);
 
+  // way, binary and one-hot
+  function automatic logic [W-1:0] oh(input logic [WW-1:0] x);
+    oh = W'(1) << x;
+  endfunction
+  function automatic logic [WW-1:0] enc(input logic [W-1:0] x);
+    enc = '0;
+    for (int w = 0; w < W; w++) enc |= {WW{x[w]}} & WW'(w);
+  endfunction
+  // A set that is known one cycle before its row is read: two one-hot halves in registers, one AND for each set behind them.
+  function automatic logic [15:0] pre(input logic [SET_W-1:0] s);
+    pre = {8'd1 << s[5:3], 8'd1 << s[2:0]};
+  endfunction
+  function automatic logic [SETS-1:0] row(input logic [15:0] p);
+    for (int s = 0; s < SETS; s++) row[s] = p[8+s/8] & p[s%8];
+  endfunction
+
   // ==================================================================== state
+  // A line that leaves disappears from val and dirty one cycle after the decision: see M2.
   logic [W-1:0][SETS-1:0] val, dirty;
   logic [   W-1:0][SETS-1:0][PTG_W-1:0] ptg;  // lowest tag bits
   // tree PLRU in heap order: node 1 is the root, a set bit points to the upper half; bit 0 is not used
@@ -164,7 +185,7 @@ module lv_dcache
   logic [127:0] wdat[0:WB_N-1];
   logic [WW-1:0] wway[0:WB_N-1];
   logic [MSW-1:0] wmid[0:WB_N-1];
-  logic [WB_N-1:0] wown;  // the line has come for this store and must not leave before the store is written
+  logic [WB_N-1:0] wown;  // the line has come for this store, into wway, and must not leave before the store is written
   logic wkeep;  // the fill engine has met such a line and waits
   // A store for an entry that is just being written: the array takes mask and data in i1, so its bytes come too late.
   // Without a port for store addresses the store waits until the entry is free.  With the port loads start earlier, the
@@ -182,7 +203,9 @@ module lv_dcache
   logic [NEV-1:0] ev_v, ev_aw, ev_cb;
   logic [NEV-1:0][3:0] ev_got;
   logic [NEV-1:0][KEY_W-1:0] ev_key;  // known at once, the rest of the address only with the first beat
-  logic [PAW-1:6] ev_line[0:NEV-1];
+  logic [NEV-1:0][DTG_W-1:0] ev_tag;
+  logic [NEV-1:0] ev_st;  // cbo.clean: the line stays in the cache, in this way
+  logic [NEV-1:0][WW-1:0] ev_wy;
   logic [3:0][127:0] ev_dat[0:NEV-1];
   logic [EVW-1:0] evh, eva;  // the next one to be filled, the next one to be sent
 
@@ -334,19 +357,31 @@ module lv_dcache
   assign t_we = i1.fill & i1.last;
   logic [PAW-1:4]
       wa_p, wa_w, wa_0;  // write-buffer addresses of the operations in the array pipeline
-  logic [PAW-1:6] fa_1;
+  // The data that are written go to every way of every copy.  All selects of i1 are decoded one cycle before, so that only the
+  // AND-OR is left in front of so many memories.  What they select does not change in i0 and i1: only a store can still join
+  // its entry.
+  logic [W-1:0] i0_wo, i1_wo;  // way
+  logic [NMSHR-1:0][3:0] i1_fs;  // beat of a miss register that is written
+  logic [WB_N-1:0] i1_ws;  // entry of the write buffer that is written
+  logic [PAW-1:6] fa_0;
+  logic [PAW-1:12] fa_1;  // address of the line that is filled
   logic [WB_N-1:0][SET_W-1:0] wset;
-  logic [WB_N-1:0][PTG_W-1:0] wptg;
   assign wa_p = wadr[i1.p_e];
   assign wa_w = wadr[i1.w_e];
   assign wa_0 = wadr[i0.w_e];
-  assign fa_1 = mline[i1.m];
+  assign fa_0 = mline[i0.m];
+  assign i0_wo = oh(i0.w_v ? wway[i0.w_e] : i0.way);
+  always_ff @(posedge clk) begin
+    i1_wo <= i0_wo;
+    fa_1  <= fa_0[PAW-1:12];
+    for (int k = 0; k < NMSHR; k++) for (int b = 0; b < 4; b++) i1_fs[k][b] <= i0.fill & (i0.m == MSW'(k)) & (i0.beat == 2'(b));
+    for (int e = 0; e < WB_N; e++) i1_ws[e] <= i0.w_v & (i0.w_e == WB_W'(e));
+  end
   always_comb
     for (int e = 0; e < WB_N; e++) begin
       logic [PAW-1:4] t;
       t = wadr[e];
       wset[e] = t[11:6];
-      wptg[e] = t[12+:PTG_W];
     end
   assign t_iset = i1.p_v ? wa_p[11:6] : i1.f_v ? pf_line[11:6] : i1.set;
   always_comb
@@ -354,24 +389,30 @@ module lv_dcache
       t_set[c]         = m1_rd[c] ? m1_idx[c][11:6] : t_iset;
       tag_req[c].en    = m1_rd[c] | t_we | ((c == 0) & (i1.p_v | i1.f_v | (i1.ev & i1.first)));
       tag_req[c].we    = t_we;
-      tag_req[c].wmask = W'(1) << i1.way;
+      tag_req[c].wmask = i1_wo;
       tag_req[c].addr  = t_set[c];
       tag_req[c].wdata = {W{fa_1[PAW-1:12+PTG_W]}};
     end
 
   logic       [  W-1:0] d_we;
-  logic       [ WW-1:0] d_wy;
+  logic       [   15:0] d_ms;
+  logic       [  127:0] d_wd;
   dc_dat_rd_t [NLP-1:0] dq;
-  assign d_wy = i1.w_v ? wway[i1.w_e] : i1.way;
   always_comb begin
-    for (int w = 0; w < W; w++) d_we[w] = (i1.fill | i1.w_v) & (d_wy == WW'(w));
+    d_we = {W{i1.fill | i1.w_v}} & i1_wo;
+    d_ms = {16{i1.fill}};
+    d_wd = '0;
+    for (int k = 0; k < NMSHR; k++) for (int b = 0; b < 4; b++) d_wd |= {128{i1_fs[k][b]}} & mdat[k][b];
+    for (int e = 0; e < WB_N; e++) begin
+      d_ms |= {16{i1_ws[e]}} & wmsk[e];
+      d_wd |= {128{i1_ws[e]}} & wdat[e];
+    end
     for (int c = 0; c < NLP; c++) begin
       dat_req[c].we    = d_we;
       dat_req[c].addr  = m1_rd[c] ? m1_idx[c][11:4] : i1.w_v ? wa_w[11:4] : {i1.set, i1.beat};
-      dat_req[c].wmask = i1.fill ? '1 : wmsk[i1.w_e];
-      dat_req[c].wdata = i1.fill ? mdat[i1.m][i1.beat] : wdat[i1.w_e];
-      for (int w = 0; w < W; w++)
-      dat_req[c].en[w] = m1_rd[c] | d_we[w] | ((c == 0) & i1.ev & (i1.way == WW'(w)));
+      dat_req[c].wmask = d_ms;
+      dat_req[c].wdata = d_wd;
+      dat_req[c].en    = {W{m1_rd[c]}} | d_we | ({W{(c == 0) & i1.ev}} & i1_wo);
     end
   end
 
@@ -381,21 +422,20 @@ module lv_dcache
     dq <= dat_rd;
   end
 
-  logic [NLP-1:0][    W-1:0] v2;
-  logic [NLP-1:0]            m2_hi;
-  logic [NLP-1:0][SET_W-1:0] m2_set;
+  // Valid and low tag bits are read in M2, behind a register: in M1 the address comes late.  The arrays give the line that was
+  // there in M1, and M2 has to agree with them, so val changes one cycle late when a line leaves.  A line that comes is written
+  // in a slot without a load.
+  logic [NLP-1:0]       m2_hi;
+  logic [NLP-1:0][15:0] m2_set;
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
-      v2 <= '0;
-      m2_hi <= '0;
+      m2_hi  <= '0;
       m2_set <= '0;
-    end else begin
+    end else
       for (int c = 0; c < NLP; c++) begin
-        for (int w = 0; w < W; w++) v2[c][w] <= val[w][t_set[c]];
-        m2_hi[c] <= m1_idx[c][3];
+        m2_hi[c]  <= m1_idx[c][3];
+        m2_set[c] <= pre(t_set[c]);
       end
-      m2_set <= t_set;
-    end
 
   // ================================================================ M3 lookup
   logic [NLP-1:0][PAW-1:4]      cpa;
@@ -455,18 +495,26 @@ module lv_dcache
   always_ff @(posedge clk) begin
     cpa <= cpa_n;
   end
+  logic [NLP-1:0][W-1:0] hw_n;
+  always_comb
+    for (int c = 0; c < NLP; c++) begin
+      logic [SETS-1:0] r;
+      r = row(m2_set[c]);
+      for (int w = 0; w < W; w++) begin
+        logic [PTG_W:0] q;
+        q = '0;
+        for (int s = 0; s < SETS; s++) q |= {(PTG_W + 1) {r[s]}} & {val[w][s], ptg[w][s]};
+        hw_n[c][w] = q[PTG_W] & (q[PTG_W-1:0] == cpa_n[c][12+:PTG_W]);
+      end
+    end
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
       hw  <= '0;
       hwh <= '0;
-    end else
-      for (int c = 0; c < NLP; c++)
-        for (int w = 0; w < W; w++) begin
-          logic h;
-          h = v2[c][w] & (ptg[w][m2_set[c]] == cpa_n[c][12+:PTG_W]);
-          hw[c][w]  <= h;
-          hwh[c][w] <= {h & m2_hi[c], h & ~m2_hi[c]};
-        end
+    end else begin
+      hw <= hw_n;
+      for (int c = 0; c < NLP; c++) for (int w = 0; w < W; w++) hwh[c][w] <= {hw_n[c][w] & m2_hi[c], hw_n[c][w] & ~m2_hi[c]};
+    end
   always_comb
     for (int c = 0; c < NLP; c++)
       for (int w = 0; w < W; w++) ht[c][w] = hw[c][w] & (tq[c][w] == cpa[c][PAW-1:12+PTG_W]);
@@ -525,17 +573,17 @@ module lv_dcache
     end
 
   // write buffer probe result
-  logic                   p_hit;
-  logic [NLP-1:0][WW-1:0] hway;
-  logic                   p_kill;
+  logic p_hit;
   logic evict_now, evict_go;
-  logic [SET_W-1:0] evict_set;
-  logic [   WW-1:0] evict_way;
+  logic evict_q;  // one cycle later: fset and fway have the line, val has it for the last time
+  logic [SET_W-1:0] pset;  // set of the line in MSHR fm
+  logic [    W-1:0] vic;  // the way that this line takes, one-hot
   always_comb begin
-    hway = '0;
-    for (int c = 0; c < NLP; c++) for (int w = 0; w < W; w++) if (hw[c][w]) hway[c] = WW'(w);
-    p_kill = (evict_now && evict_set == cpa[0][11:6] && evict_way == hway[0]) | ~val[hway[0]][cpa[0][11:6]];
-    p_hit = (|ht[0]) & ~p_kill;
+    logic [W-1:0] v;
+    for (int w = 0; w < W; w++) v[w] = val[w][cpa[0][11:6]];
+    if (evict_q && fset == cpa[0][11:6]) v &= ~oh(fway);
+    // the late decision of this cycle comes last
+    p_hit = (|(ht[0] & v)) & ~(evict_now & (pset == cpa[0][11:6]) & (|(ht[0] & vic)));
   end
 
   // ========================================================= miss allocation
@@ -710,12 +758,16 @@ module lv_dcache
   assign ar_addr  = {mline[rq_m], mptr[rq_m], 4'b0};
 
   // ============================================================== fill engine
-  logic             fr_v;
-  logic [  MSW-1:0] fr_m;
-  logic [SET_W-1:0] pset;  // set of the line in MSHR fm
-  logic [  PAW-1:6] fa_r;
+  // A line takes the way with the same low tag bits if there is one, or else a free way, or else the one that the PLRU tree
+  // points to.  All that is known about the set is read into registers first (rv ... rt), in FE_TAG.  In FE_PICK they are read
+  // again in every cycle, together with the changes that the arrays take at the same time, so they always hold what the arrays
+  // hold.  The choice starts with registers, and it does not matter that a set has many ways.
+  logic fr_v;
+  logic [MSW-1:0] fr_m;
+  logic [SET_W-1:0] pset_n;
+  logic [15:0] psel;  // pset, see pre
+  logic [PAW-1:6] fa_r;
   assign fa_r = mline[fr_m];
-  logic [WW-1:0] pway, cway;
   logic pdirty, cany, ev_free, scan_ev;
   logic perr, pwait;
   logic [PTG_W-1:0] ptag;  // low tag bits of the line in MSHR fm
@@ -723,22 +775,51 @@ module lv_dcache
   logic [W-1:0] pown;  // way with a line that a store still needs, see wown.  As old as psm
   logic pkeep;
   logic [W-1:0] pev;  // way with a line that cbo.clean is still writing.  As old as psm
-  logic [W-1:0][PTG_W-1:0] ptq;  // low tag bits of the set, as old as psm
-  always_ff @(posedge clk)
+  logic [W-1:0] rv, rd;  // valid, dirty
+  logic [W-1:0] rp;  // PLRU tree
+  logic [W-1:0][PTG_W-1:0] rt;  // low tag bits
+  logic [W-1:0] ar_v, ar_d, ar_p;  // the same, as the arrays have them
+  logic [W-1:0][PTG_W-1:0] ar_t;
+  logic [W-1:0] rp_n;
+  logic rhold;
+  logic [W-1:0] cvic;  // way with a dirty line, for FENCE.I
+  logic [KEY_W-1:0] xkey;  // the line that goes to an evict buffer
+  logic [NLP-1:0] uv;  // PLRU updates, see below
+  logic [NLP-1:0][SET_W-1:0] us;
+  logic [NLP-1:0][W-1:0] un, ud;
+  always_comb begin
+    logic [SETS-1:0] r;
+    r = row(psel);
+    ar_p = '0;
+    for (int s = 0; s < SETS; s++) ar_p |= {W{r[s]}} & plru[s];
+    for (int w = 0; w < W; w++) begin
+      logic [PTG_W+1:0] q;
+      q = '0;
+      for (int s = 0; s < SETS; s++) q |= {(PTG_W + 2) {r[s]}} & {val[w][s], dirty[w][s], ptg[w][s]};
+      {ar_v[w], ar_d[w], ar_t[w]} = q;
+    end
+    rp_n = ar_p;
+    for (int c = 0; c < NLP; c++) if (uv[c] && us[c] == pset) rp_n = (rp_n & ~un[c]) | ud[c];
+  end
+  always_ff @(posedge clk) begin
     for (int w = 0; w < W; w++) begin
       logic [WB_N-1:0] t;
       logic [ NEV-1:0] u;
-      for (int k = 0; k < NEV; k++) u[k] = ev_v[k] & (ev_key[k] == {ptg[w][pset], pset});
-      pev[w] <= |u;
-      ptq[w] <= ptg[w][pset];
-      psm[w] <= val[w][pset] & (ptg[w][pset] == ptag);
-      // the line is in the cache, and no other one of the set has the same low tag bits
-      for (int e = 0; e < WB_N; e++) t[e] = wown[e] & (wset[e] == pset) & (wptg[e] == ptg[w][pset]);
+      psm[w] <= ar_v[w] & (ar_t[w] == ptag);
+      // the ways of these lines are known, so nobody has to look for their tags
+      for (int e = 0; e < WB_N; e++) t[e] = wown[e] & (wset[e] == pset) & (wway[e] == WW'(w));
       pown[w] <= |t;
+      for (int k = 0; k < NEV; k++) u[k] = ev_v[k] & ev_st[k] & (ev_key[k][SET_W-1:0] == pset) & (ev_wy[k] == WW'(w));
+      pev[w] <= |u;
     end
-  logic [NLP-1:0] uv;
-  logic [W-1:0] pl;
-  logic [WW:0] pn;  // node of the tree; unsigned: a signed index of WW bits would leave the vector
+    if (!rhold) begin
+      rv <= ar_v | ({W{t_we & (i1.set == pset)}} & i1_wo);
+      // FE_IDLE: the first cycle of FE_CSCAN has no set yet and goes on
+      rd <= (ar_d | ({W{i0.w_v & (wa_0[11:6] == pset)}} & i0_wo)) & {W{fst != FE_IDLE}};
+      rp <= rp_n;
+      rt <= ar_t;
+    end
+  end
   always_comb begin
     fr_v = 1'b0;
     fr_m = '0;
@@ -747,35 +828,52 @@ module lv_dcache
       fr_v = 1'b1;
       fr_m = MSW'(k);
     end
-    pl = plru[pset];
-    pn = 1;
-    for (int l = 0; l < WW; l++) pn = {pn[WW-1:0], pl[pn[WW-1:0]]};
-    pway = pn[WW-1:0];
-    for (int w = W - 1; w >= 0; w--) if (!val[w][pset]) pway = WW'(w);
-    for (int w = 0; w < W; w++)
-    if (psm[w]) pway = WW'(w);  // two lines with the same low tag bits cannot stay together
-    pdirty = val[pway][pset] & dirty[pway][pset];
-    cany   = 1'b0;
-    cway   = '0;
-    for (int w = 0; w < W; w++)
-    if (val[w][fset] & dirty[w][fset]) begin
-      cany = 1'b1;
-      cway = WW'(w);
-    end
+  end
+  always_comb begin
+    logic [W-1:0] ok, dt, x;
+    logic any;
+    logic [PTG_W-1:0] xt;
     ev_free = ~ev_v[evh];
+    dt = rv & rd;
+    any = |psm;
+    for (int w = 0; w < W; w++) begin
+      logic f, l;
+      f = ~rv[w];  // the lowest way that is free
+      for (int v = 0; v < w; v++) f &= rv[v];
+      l = &rv;
+      for (int n = 0; n < WW; n++) l &= rp[(1<<n)|(w>>(WW-n))] == 1'(w >> (WW - 1 - n));
+      vic[w] = psm[w] | (~any & (f | l));  // two lines with the same low tag bits cannot stay together
+      // pev: the line may have been written back by cbo.clean, which keeps it, and a store has changed it since.  The bus does
+      // not keep the order of two writes with different IDs, so the first one has to end before the line goes again.
+      ok[w] = ~pown[w] & (~dt[w] | (ev_free & ~pev[w]));
+      cvic[w] = dt[w] & ~(|(dt >> (w + 1)));
+    end
+    pdirty = |(vic & dt);
+    pkeep = |(vic & pown);
+    cany = |dt;
     scan_ev = (fst == FE_CSCAN) & ~i0.w_v & cany & ev_free;  // dirty bits are final without i0.w_v
     perr = merr[fm];
     // the previous fill of this set updates valid and PLRU state only when it
     // leaves the array pipeline
     // and a store marks its line dirty one cycle after it was scheduled
     pwait = ((i0.fill | i1.fill | i2.fill | i3.fill | uv[0]) & (pset == fset)) | i0.w_v;
-    pkeep = pown[pway];
-    // pev: the line may have been written back by cbo.clean, which keeps it, and a store has changed it since.  The bus does not
-    // keep the order of two writes with different IDs, so the first one has to end before the line goes again.
-    evict_now = (fst == FE_PICK) & ~perr & ~pwait & ~pkeep & (~pdirty | (ev_free & ~pev[pway]));
+    evict_now = (fst == FE_PICK) & ~perr & ~pwait & (|(vic & ok));
     evict_go = evict_now & pdirty;
-    evict_set = pset;
-    evict_way = pway;
+    x = (fst == FE_CSCAN) ? cvic : vic;
+    xt = '0;
+    for (int w = 0; w < W; w++) xt |= {PTG_W{x[w]}} & rt[w];
+    xkey = {xt, (fst == FE_CSCAN) ? fset : pset};
+  end
+  always_comb begin
+    // FENCE.I looks at one set in each cycle: the registers have the set fset while the next one, pset, is read.  A set with a
+    // dirty line stays there until the line is read, and is read once more behind it: it can have others.
+    rhold = (fst == FE_CSCAN) ? i0.w_v | cany : (fst == FE_CEV) & (fcnt == 2'd3);
+    case (fst)
+      FE_IDLE: pset_n = fr_v ? fa_r[11:6] : '0;
+      FE_CSCAN: pset_n = (i0.w_v | cany) ? fset : pset + 1'b1;
+      FE_CEV: pset_n = (fcnt == 2'd3) ? fset + 1'b1 : fset;
+      default: pset_n = pset;
+    endcase
   end
 
   always_ff @(posedge clk or negedge rst_n) begin
@@ -783,15 +881,20 @@ module lv_dcache
       fst <= FE_IDLE;
       fm <= '0;
       pset <= '0;
+      psel <= '0;
       ptag <= '0;
       fset <= '0;
       fway <= '0;
       fcnt <= '0;
       feb <= '0;
       wkeep <= 1'b0;
+      evict_q <= 1'b0;
       clean_done <= 1'b0;
     end else begin
       clean_done <= 1'b0;
+      evict_q <= evict_now;
+      pset <= pset_n;
+      psel <= pre(pset_n);
       case (fst)
         FE_IDLE:
         if (cst != CB_IDLE) begin
@@ -805,7 +908,6 @@ module lv_dcache
         end else if (fr_v) begin
           fst  <= FE_TAG;
           fm   <= fr_m;
-          pset <= fa_r[11:6];
           ptag <= fa_r[12+:PTG_W];
         end else if (clean_req && !clean_done && !(i0.fill | i1.fill)) begin  // a line of zeros is not dirty yet
           fst  <= FE_CSCAN;
@@ -819,7 +921,7 @@ module lv_dcache
           wkeep <= 1'b0;
           fcnt  <= '0;
           fset  <= pset;
-          fway  <= pway;
+          fway  <= enc(vic);
           feb   <= evh;
         end else if (pkeep) begin  // no store is written during FE_PICK: leave, and try again
           fst   <= FE_IDLE;
@@ -839,12 +941,12 @@ module lv_dcache
         if (i0.w_v | cany) begin
           if (scan_ev) begin
             fst  <= FE_CEV;
-            fway <= cway;
+            fway <= enc(cvic);
             feb  <= evh;
             fcnt <= '0;
           end
         end else begin
-          fset <= fset + 1'b1;
+          fset <= pset;
           if (&fset) fst <= FE_CWAIT;
         end
         FE_CEV:
@@ -860,6 +962,22 @@ module lv_dcache
       endcase
     end
   end
+`ifndef SYNTHESIS
+  // The registers against the arrays: the same choice without them.
+  always_ff @(posedge clk)
+    if (rst_n && fst == FE_PICK) begin
+      logic [WW-1:0] x;
+      logic [WW:0] n;
+      n = 1;
+      for (int l = 0; l < WW; l++) n = {n[WW-1:0], plru[pset][n[WW-1:0]]};
+      x = n[WW-1:0];
+      for (int w = W - 1; w >= 0; w--) if (!val[w][pset]) x = WW'(w);
+      for (int w = 0; w < W; w++) if (psm[w]) x = WW'(w);
+      a_vic :
+      assert (vic == oh(x) && (pwait || (pdirty == (val[x][pset] & dirty[x][pset]))))
+      else $error("wrong victim");
+    end
+`endif
 
   // ======================================================= operation on a line
   // It begins when the line is on its way neither in nor out: a fill that was requested before may bring old data, and
@@ -911,7 +1029,7 @@ module lv_dcache
         if (i3.f_v) begin
           cst <= CB_ACT;
           cb_hit <= |ht[0];
-          cb_way <= hway[0];
+          cb_way <= enc(hw[0]);
         end
         CB_ACT:
         if (cbz_again) cst <= CB_IDLE;
@@ -942,52 +1060,66 @@ module lv_dcache
 `endif
 
   // ================================================== valid / dirty / PLRU
-  logic [NLP-1:0][WW-1:0]    uw;
-  logic [NLP-1:0][SET_W-1:0] us;
+  // All changes come from registers.  A line that leaves goes one cycle late: evict_q, cb_q; fset, fway, pf_line and cb_way
+  // still have it then.
+  logic [NLP-1:0][W-1:0] uo;  // way that has been used, one-hot
+  logic [W-1:0][SETS-1:0] v_clr, v_set, d_clr, d_set;
+  logic scan_q, cb_q, cbi_q;
+  always_comb begin
+    for (int w = 0; w < W; w++) begin
+      logic [SETS-1:0] fs, cs;
+      fs = {SETS{fway == WW'(w)}} & (SETS'(1) << fset);
+      cs = {SETS{cb_way == WW'(w)}} & (SETS'(1) << pf_line[11:6]);
+      v_clr[w] = ({SETS{evict_q}} & fs) | ({SETS{cbi_q}} & cs);
+      d_clr[w] = ({SETS{evict_q | scan_q}} & fs) | ({SETS{cb_q}} & cs);
+      v_set[w] = {SETS{t_we & i1_wo[w]}} & (SETS'(1) << i1.set);
+      d_set[w] = ({SETS{mz[i1.m]}} & v_set[w]) | ({SETS{i0.w_v & i0_wo[w]}} & (SETS'(1) << wa_0[11:6]));
+    end
+    // nodes of the tree above the way: they have to point to the other half
+    un = '0;
+    ud = '0;
+    for (int c = 0; c < NLP; c++)
+      for (int n = 0; n < WW; n++)
+        for (int w = 0; w < W; w++) begin
+          un[c][(1<<n)|(w>>(WW-n))] |= uo[c][w];
+          ud[c][(1<<n)|(w>>(WW-n))] |= uo[c][w] & ~1'(w >> (WW - 1 - n));
+        end
+  end
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       val <= '0;
       dirty <= '0;
       ptg <= '0;
       plru <= '0;
+      scan_q <= 1'b0;
+      cb_q <= 1'b0;
+      cbi_q <= 1'b0;
       uv <= '0;
-      uw <= '0;
+      uo <= '0;
       us <= '0;
     end else begin
-      if (evict_now) begin
-        val[pway][pset]   <= 1'b0;
-        dirty[pway][pset] <= 1'b0;
-      end
-      if (scan_ev) dirty[cway][fset] <= 1'b0;
-      if (cb_end & cb_hit) begin
-        dirty[cb_way][pf_line[11:6]] <= 1'b0;
-        if (cb_inv) val[cb_way][pf_line[11:6]] <= 1'b0;
-      end
-      if (i0.w_v) dirty[wway[i0.w_e]][wa_0[11:6]] <= 1'b1;
-      if (i1.fill & i1.last) begin
-        val[i1.way][i1.set] <= 1'b1;
-        if (mz[i1.m]) dirty[i1.way][i1.set] <= 1'b1;
-        ptg[i1.way][i1.set] <= fa_1[12+:PTG_W];
-      end
+      scan_q <= scan_ev;
+      cb_q <= cb_end & cb_hit;
+      cbi_q <= cb_end & cb_hit & cb_inv;
+      val <= (val & ~v_clr) | v_set;
+      dirty <= (dirty & ~d_clr) | d_set;
+      if (t_we) ptg[i1.way][i1.set] <= fa_1[12+:PTG_W];
       for (int c = 0; c < NLP; c++) begin
         uv[c] <= m3_v[c] & (|ht[c]);
-        uw[c] <= hway[c];
+        uo[c] <= hw[c];
         us[c] <= cpa[c][11:6];
       end
       if (i3.p_v & (|ht[0])) uv[0] <= 1'b1;
       if (i3.fill) begin
         uv[0] <= i3.last;
-        uw[0] <= i3.way;
+        uo[0] <= oh(i3.way);
         us[0] <= i3.set;
       end
-      for (int c = 0; c < NLP; c++)
-      if (uv[c]) begin
-        logic [WW:0] n;
-        n = 1;
-        for (int l = 0; l < WW; l++) begin
-          plru[us[c]][n[WW-1:0]] <= ~uw[c][WW-1-l];
-          n = {n[WW-1:0], uw[c][WW-1-l]};
-        end
+      for (int s = 0; s < SETS; s++) begin
+        logic [W-1:0] p;
+        p = plru[s];
+        for (int c = 0; c < NLP; c++) if (uv[c] && us[c] == SET_W'(s)) p = (p & ~un[c]) | ud[c];
+        plru[s] <= p;
       end
     end
   end
@@ -1080,6 +1212,8 @@ module lv_dcache
     enq_rdy = (emany & SB_ON) ? (WJOIN | ~embusy) : efree;
     eix     = emany ? emi : efi;
   end
+  logic [WB_N-1:0] wlv;  // the line of this entry is the one that the fill engine would like to remove
+  always_comb for (int e = 0; e < WB_N; e++) wlv[e] = (wset[e] == pset) & (|(vic & oh(wway[e])));
   if (WJOIN) begin : g_join
     assign wjb = wjv | (enq_v & i2.w_v & em[i2.w_e]);
     always_ff @(posedge clk or negedge rst_n)
@@ -1091,7 +1225,7 @@ module lv_dcache
         wjv <= enq_v & i1.w_v & em[i1.w_e];
         for (int b = 0; b < 16; b++)
         wjm[b] <= enq_v & i1.w_v & em[i1.w_e] & (enq_pa[3] == b[3]) & enq_mask[b[2:0]];
-        wjl <= evict_now & i1.w_v & (wset[i1.w_e] == evict_set) & (wway[i1.w_e] == evict_way);
+        wjl <= evict_now & i1.w_v & wlv[i1.w_e];
       end
   end else begin : g_wait
     assign wjb = 1'b0;
@@ -1116,12 +1250,13 @@ module lv_dcache
       for (int e = 0; e < WB_N; e++)
       case (wst[e])
         W_WAITM:
-        if (!ms_v[wmid[e]]) begin
+        if (!ms_v[wmid[e]]) begin  // the last beat of the line is in i3
           wst[e]  <= W_VALID;
           wown[e] <= 1'b1;
+          wway[e] <= i3.way;
         end
         W_FULL:  if (!ms_full) wst[e] <= W_VALID;
-        W_HIT:   if (evict_now && wset[e] == evict_set && wway[e] == evict_way) wst[e] <= W_VALID;
+        W_HIT:   if (evict_now && wlv[e]) wst[e] <= W_VALID;
         default: ;
       endcase
       if (is_op.p_v) wst[is_op.p_e] <= W_PROBE;
@@ -1132,7 +1267,7 @@ module lv_dcache
       if (i3.p_v) begin
         if (p_hit) begin
           wst[i3.p_e]  <= W_HIT;
-          wway[i3.p_e] <= hway[0];
+          wway[i3.p_e] <= enc(hw[0]);
         end else if (|ht[0]) wst[i3.p_e] <= W_VALID;  // lost the line meanwhile
         // miss: decided in the next cycle
       end
@@ -1143,7 +1278,7 @@ module lv_dcache
       end
       if (i2.w_v) begin
         if (!wjb) wst[i2.w_e] <= W_IDLE;
-        else if (wjl || (evict_now && wset[i2.w_e] == evict_set && wway[i2.w_e] == evict_way))
+        else if (wjl || (evict_now && wlv[i2.w_e]))
           wst[i2.w_e] <= W_VALID;
         else wst[i2.w_e] <= W_HIT;
         wmsk[i2.w_e] <= wjm;  // and the bytes of this cycle, see below
@@ -1170,7 +1305,7 @@ module lv_dcache
     if (rst_n && evict_now)
       for (int e = 0; e < WB_N; e++)
       a_own :
-      assert (!(wown[e] && !wbad[e] && wset[e] == evict_set && wptg[e] == ptg[evict_way][evict_set]))
+      assert (!(wown[e] && !wbad[e] && wset[e] == pset && wadr[e][12+:PTG_W] == ptg[enc(vic)][pset]))
       else $error("a line leaves the cache before the store that has waited for it");
   end
 `endif
@@ -1187,7 +1322,7 @@ module lv_dcache
   logic [1:0] wbt;
   assign aw_valid = ev_v[eva] & (&ev_got[eva]) & ~ev_aw[eva] & ~w_act;
   assign aw_id    = eva;
-  assign aw_addr  = {ev_line[eva], 6'b0};
+  assign aw_addr  = {ev_tag[eva], ev_key[eva], 6'b0};
   assign w_valid  = w_act;
   assign w_data   = ev_dat[wk][wbt];
   assign w_last   = (wbt == 2'd3);
@@ -1204,7 +1339,9 @@ module lv_dcache
       w_act <= 1'b0;
       wk <= '0;
       wbt <= '0;
-      for (int k = 0; k < NEV; k++) ev_line[k] <= '0;
+      ev_tag <= '0;
+      ev_st <= '0;
+      ev_wy <= '0;
     end else begin
       cb_busy <= |(ev_v & ev_cb);
       if (evict_go | scan_ev | cb_ev) begin
@@ -1212,13 +1349,14 @@ module lv_dcache
         ev_v[evh] <= 1'b1;
         ev_aw[evh] <= 1'b0;
         ev_got[evh] <= '0;
-        // a line of FENCE.I (scan_ev) stays in the cache and nobody asks for it: whatever is written here only delays
-        ev_key[evh] <= cb_ev ? pf_line[6+:KEY_W] : {ptq[pway], pset};
+        ev_key[evh] <= cb_ev ? pf_line[6+:KEY_W] : xkey;
+        ev_st[evh] <= cb_ev & ~cb_inv;
+        ev_wy[evh] <= cb_way;
         evh <= evh + 1'b1;
       end
       if (i3.ev) begin
         ev_got[i3.eb][i3.beat] <= 1'b1;
-        if (i3.first) ev_line[i3.eb] <= {tq[0][i3.way], ptg[i3.way][i3.set], i3.set};
+        if (i3.first) ev_tag[i3.eb] <= tq[0][i3.way];
       end
       if (aw_valid && aw_ready) begin
         ev_aw[eva] <= 1'b1;
@@ -1243,16 +1381,16 @@ module lv_dcache
         for (int k = 0; k < NEV; k++)
         if (k != int'(eva))
           a_ww :
-          assert (!(ev_v[k] && ev_aw[k] && ev_line[k] == ev_line[eva]))
+          assert (!(ev_v[k] && ev_aw[k] && ev_tag[k] == ev_tag[eva] && ev_key[k] == ev_key[eva]))
           else $error("two writes of a line are open");
       // from the cycle on in which the address of an evict buffer is known; a request that has left before is in MS_WAIT by then
       for (int k = 0; k < NMSHR; k++)
       for (int e = 0; e < NEV; e++)
-      if (ms_v[k] && ev_v[e] && ev_got[e][0] && mline[k] == ev_line[e])
+      if (ms_v[k] && ev_v[e] && ev_got[e][0] && mline[k] == {ev_tag[e], ev_key[e]})
         a_rw :
         assert (mst[k] == MS_REQ && mdep[k][e])
         else $error("a line is read before its write has ended");
-      if (i3.ev && i3.first && cst != CB_EV && !clean_req)
+      if (i3.ev && i3.first)
         a_key :
         assert (ev_key[i3.eb] == {ptg[i3.way][i3.set], i3.set})
         else $error("wrong key of an evict buffer");
