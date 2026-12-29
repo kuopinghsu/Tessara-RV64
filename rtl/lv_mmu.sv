@@ -94,6 +94,7 @@ module lv_mmu
   stlbe_t [STLB_WAYS-1:0] srd;
   stlbe_t                 swd;
   logic                   swe;
+  logic l2h_q;
   logic   [          1:0] swp;  // round-robin way
   assign stlb_req.en    = swe | (st == S_L2RD);
   assign stlb_req.we    = swe;
@@ -103,7 +104,6 @@ module lv_mmu
   always_ff @(posedge clk) if (st == S_L2W) srd <= stlb_rd;
   assign swm = STLB_WAYS'(1) << swp;
   assign swe = (st == S_DONE) & r_fill & (r_ent.lvl == 2'd0) & ~r_ent.nap & ~r_ent.nc & ~stale & ~flush & ~l2h_q;
-  logic l2h_q;
   always_comb begin
     swd.tag = vpn[26:SW];
     swd.asid = cx.asid;

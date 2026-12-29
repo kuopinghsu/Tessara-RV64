@@ -5,3 +5,4 @@ syn/build/
 *.vcd
 obj_dir/
 .Xil/
+__pycache__/

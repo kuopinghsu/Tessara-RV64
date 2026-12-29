@@ -167,6 +167,9 @@ module lv_bpu
   // index bits are compared, to keep the F0 address path short).
   // After reset all rows are cleared through the same queue.
   logic tw_v, tw_go, tw_full, tw_q, cl_v;
+  logic cw_v, cw_go, cw_push;
+  logic  [       1:0] tw_way;
+  logic  [   BXW-1:0] tw_idx;
   // The next address is chosen last: the row is compared with that of every candidate before.
   // So is the permission to write, and the memories get their enable signals from selections of their own (lv_f0mux).
   logic [NT+3:0] tw_ok, cw_ok;  // the pending write may go if candidate i is chosen
@@ -230,8 +233,6 @@ module lv_bpu
       .d  (cw_c),
       .y  ({bht_req.wen, cw_go})
   );
-  logic  [       1:0] tw_way;
-  logic  [   BXW-1:0] tw_idx;
   logic  [BTB_IW-1:0] cl_idx;
   btbe_t              tw_e;
   lv_wrbuf #(
@@ -334,7 +335,6 @@ module lv_bpu
   // --------------------------------------------------------- bimodal counters
   logic [3:0] cw_mask;
   logic [1:0] cw_ctr, nctr;
-  logic cw_v, cw_go, cw_push;
   lv_wrbuf #(
       .AW(CXW),
       .DW(6)

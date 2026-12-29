@@ -261,13 +261,13 @@ module lv_dcache
     end
   end
   assign wb_empty = ~(|wv);
+  // Work left after the operations of this cycle, which are certain to go.
+  logic wmore;
+  assign wmore = (|(wcanw & (wcanw - 1'b1))) | (|(wcanp & (wcanp - 1'b1)));
   // Decided one cycle ahead.  While it is set nobody else uses the arrays, so a
   // fill or an eviction moves in every cycle and its last beat is known.
   assign arr_urg_n = pick_now | (cst == CB_PRB) | (fe_op & ~(arr_urgent & (fcnt == 2'd3) & (fst != FE_EV)))
                    | ((whigh | wb_drain) & (arr_urgent & ~fe_op ? wmore : ((|wcanw) | (|wcanp))));
-  // work left after the operations of this cycle, which are certain to go
-  logic wmore;
-  assign wmore = (|(wcanw & (wcanw - 1'b1))) | (|(wcanp & (wcanp - 1'b1)));
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) arr_urgent <= 1'b0;
     else arr_urgent <= arr_urg_n;
@@ -399,6 +399,9 @@ module lv_dcache
   logic [  NLP-1:0][NMSHR-1:0] mbq_n;  // the beat is there
   logic [NMSHR-1:0]            msv_n;  // state in the next cycle
   logic [WB_N-1:0] wal, wv_n;
+  logic emany;
+  logic [WB_W-1:0] efi;
+  logic [MSW-1:0] q_fid;
   logic [NLP-1:0][NMSHR-1:0][63:0] mdq;
   logic [NLP-1:0][ WB_N-1:0][ 1:0] wmh;  // address match and half of the 16 bytes
   always_comb begin
@@ -506,6 +509,9 @@ module lv_dcache
   logic                   p_hit;
   logic [NLP-1:0][WW-1:0] hway;
   logic                   p_kill;
+  logic evict_now, evict_go;
+  logic [SET_W-1:0] evict_set;
+  logic [   WW-1:0] evict_way;
   always_comb begin
     hway = '0;
     for (int c = 0; c < NLP; c++) for (int w = 0; w < W; w++) if (hw[c][w]) hway[c] = WW'(w);
@@ -520,7 +526,7 @@ module lv_dcache
   logic wq_v, pq_v;
   logic [PAW-1:4] wq_pa;
   logic q_match, q_free;
-  logic [MSW-1:0] q_mid, q_fid;
+  logic [MSW-1:0] q_mid;
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
       wq_v  <= 1'b0;
@@ -666,9 +672,6 @@ module lv_dcache
   assign fa_r = mline[fr_m];
   logic [WW-1:0] pway, cway;
   logic pdirty, cany, ev_free, ev_sel, scan_ev;
-  logic evict_now, evict_go;
-  logic [SET_W-1:0] evict_set;
-  logic [   WW-1:0] evict_way;
   logic perr, pwait;
   logic [PTG_W-1:0] ptag;  // low tag bits of the line in MSHR fm
   logic [    W-1:0] psm;  // way that has them already.  One cycle old: see FE_TAG and pwait
@@ -989,8 +992,8 @@ module lv_dcache
 
   // ============================================================= write buffer
   logic [WB_N-1:0] em;
-  logic emany, embusy, efree;
-  logic [WB_W-1:0] emi, efi, eix;
+  logic embusy, efree;
+  logic [WB_W-1:0] emi, eix;
   always_comb begin
     emany = 1'b0;
     embusy = 1'b0;
@@ -1091,12 +1094,12 @@ module lv_dcache
 
   // ============================================================ evict buffers
   logic awk, wk;
+  logic w_act;
   logic [1:0] wbt;
   assign awk      = ~(ev_v[0] & (&ev_got[0]) & ev_tok[0] & ~ev_aw[0]);
   assign aw_valid = (ev_v[awk] & (&ev_got[awk]) & ev_tok[awk] & ~ev_aw[awk]) & ~w_act;
   assign aw_id    = awk;
   assign aw_addr  = {ev_line[awk], 6'b0};
-  logic w_act;
   assign w_valid = w_act;
   assign w_data  = ev_dat[wk][wbt];
   assign w_last  = (wbt == 2'd3);

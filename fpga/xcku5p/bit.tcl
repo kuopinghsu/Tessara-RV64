@@ -1,9 +1,11 @@
 # Synthesis, placement and routing for the XCKU5P board; called by flow.tcl
 #   out: folder of the results, with the Vivado project in vivado/    mhz: clock of the core    defs: options of the core
-set part xcku5p-ffvb676-1-e
+set part xcku5p-ffvb676-2-i
 set full [expr {"LV_ISSUE=4" in $defs}]                  ;# this core nearly fills the FPGA: small is more important than fast
 boot
 create_project -force $name $out/vivado -part $part
+# The source manifests list the packages before their consumers.
+set_property source_mgmt_mode None [current_project]
 set_property target_language Verilog [current_project]
 set_property XPM_LIBRARIES {XPM_CDC XPM_MEMORY XPM_FIFO} [current_project]
 add_files -norecurse [concat [files $root/rtl] $root/rtl/lv_top.sv [files $here/rtl] $here/xcku5p/lv_xcku5p.sv]
@@ -23,7 +25,6 @@ create_ip -name jtag_axi -vendor xilinx.com -library ip -module_name jtag_axi_0
 set_property -dict [list CONFIG.PROTOCOL {0} CONFIG.M_HAS_BURST {1} CONFIG.M_AXI_DATA_WIDTH {64} CONFIG.M_AXI_ADDR_WIDTH {32} CONFIG.M_AXI_ID_WIDTH {1} \
   CONFIG.WR_TXN_QUEUE_LENGTH $q CONFIG.RD_TXN_QUEUE_LENGTH $q] [get_ips jtag_axi_0]
 generate_target all [get_ips]
-update_compile_order -fileset sources_1
 
 # The generation of the DDR4 PHY in opt_design fails now and then, because Vivado 2024.1 cannot read one of its own files, each time
 # another one.  The next try finds it.

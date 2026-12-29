@@ -1,15 +1,15 @@
 # Tessara-RV64 on an FPGA
 
-`fpga/` has a complete system for a board with an AMD Kintex UltraScale+ XCKU5P (`xcku5p-ffvb676-1-e`) and one DDR4 chip of 1 GiB: the
-core with one, two or four issues, DDR4 controller, UART, JTAG port for a debugger, timer, interrupt controller and a boot program. It
-needs only Vivado, on Windows (PowerShell) or Linux: Vivado also has the simulator and the RISC-V compiler.
+`fpga/` targets the Bochen KU5P development board (`xcku5p-ffvb676-2-i`). It provides a core with one, two or four issues,
+a 32-bit DDR4 interface, UART, a JTAG debug port, a timer, an interrupt controller and a boot program. Vivado includes the
+simulator and the RISC-V compiler on Windows (PowerShell) and Linux.
 
 ```powershell
 cd fpga
 make                    # list of the targets
 make sim ISSUE=2        # test the system in the simulator of Vivado, about 5 minutes
 make bit ISSUE=2        # bitstream build/xcku5p_i2/xcku5p_i2.bit;  ISSUE=1 and 4: build/xcku5p_i1/ and _i4/
-make prog ISSUE=2       # load it into the FPGA, over the JTAG connector J4
+make prog ISSUE=2       # load it into the FPGA over the DEBUG USB-C port
 make run ISSUE=2        # load the self test over the same cable, start it, show what it prints
 make run PROG=x.elf     # the same with another program; a binary needs ADDR=
 ```
@@ -19,7 +19,7 @@ core, `BTB= SQ= SB= ROB= OOO=` as for the simulator in the main Makefile, `VIVAD
 
 ## Results
 
-After placement and routing, for 100 MHz (Vivado 2024.1, speed grade -1):
+Earlier placement and routing results for the single-chip DDR4 target at 100 MHz (Vivado 2024.1, speed grade -1):
 
 | | 1 issue | 2 issues | 4 issues, smaller sizes | XCKU5P has |
 |---|--:|--:|--:|--:|
@@ -38,7 +38,7 @@ All of these numbers are from before Zicboz, Svpbmt, Svnapot, Zfa and Sscofpmf w
 only been simulated, with Verilator, and not built in Vivado. They add 1 to 2 % to the logic of the core, so **with 4 issues it is open whether the system still fits**: 99 % of
 the CLBs were in use before.
 
-The clock with the least slack is the 300 MHz of the DDR4 controller. A build takes about 35 minutes, with 4 issues an hour, and up to 15 GB
+In those builds, the clock with the least slack was the 300 MHz DDR4 controller clock. A build took about 35 minutes, with 4 issues an hour, and up to 15 GB
 of memory. Now and then Vivado cannot read one of its own files while it generates the DDR4 PHY; `make bit` then repeats this step.
 
 ### 4 issues
@@ -61,8 +61,8 @@ The speed is the geometric mean of seven small programs in the simulator, at the
 
 | Port | For | Cable |
 |------|-----|-------|
-| J4, the configuration port of the FPGA | `make prog`; `make run`: programs go directly into the DDR4, and their output comes back | the programmer of the board |
-| J2, pins 21 to 25 | a debugger such as OpenOCD or GDB, connected to the debug module of the core | any JTAG adapter with 3.3 V |
+| DEBUG USB-C | `make prog` and `make run` use the FPGA configuration JTAG port | onboard FT2232HQ |
+| J7 expansion header | OpenOCD or GDB accesses the core debug module | 3.3 V JTAG adapter |
 
 `make run` needs no debugger. It uses the *JTAG to AXI Master* of Vivado: it holds the core in reset, writes the program into the memory,
 writes the start address into a register, and lets the core run. The boot program then jumps to the program, and `make run` prints a copy
@@ -70,29 +70,28 @@ of what goes to the UART until the program ends (see *Test finisher* below) or C
 
 ## Connections
 
-UART and debugger are on the header J2, with 3.3 V. **J2 has no ground**: take it from J1 (pins 1 to 6, 13, 14) or J3 (pins 1 to 4). Do
-not connect 5 V signals or the supply of an adapter.
+The DEBUG USB-C port also provides the UART through the FT2232HQ (`uart_txd` on AA13, `uart_rxd` on Y13).
+Use the 3.3 V J7 signals below for the core debugger and connect the adapter ground to J7 pin 19 or 22.
 
-| J2 pin | FPGA | Signal | Connect with |
-|--------|------|--------|--------------|
-| 19 | AF15 | `uart_txd` | RXD of a USB serial adapter with 3.3 V |
-| 20 | AD15 | `uart_rxd` | TXD of the adapter |
-| 21 | AF13 | `jtag_tck` | TCK of a debug adapter |
-| 22 | AF14 | `jtag_tms` | TMS |
-| 23 | AE13 | `jtag_tdi` | TDI |
-| 24 | AE15 | `jtag_tdo` | TDO |
-| 25 | AD13 | `jtag_trst_n` | TRST, may stay open |
+| J7 pin | Schematic net | FPGA ball | Debug signal |
+|--------|---------------|-----------|--------------|
+| 23 | TTL_34 | D11 | TCK |
+| 24 | TTL_32 | J12 | TDO |
+| 25 | TTL_30 | J14 | TDI |
+| 26 | TTL_28 | F13 | TMS |
+
+CPU JTAG TRST is tied high in the FPGA. The TAP can be reset by holding TMS high for five TCK cycles.
 
 UART: 115200 baud, 8 data bits, no parity, 1 stop bit. The core samples TCK with its own clock, so TCK must not be faster than a twentieth of it:
 5 MHz with a core clock of 100 MHz. The instruction register has 5 bits, the IDCODE is `0x16464001`.
 
 | LED | Meaning |
 |-----|---------|
-| V1 | the DDR4 is ready |
-| V2 | blinks: the core is running |
-| V3 | on: the program has ended without an error; blinks: with an error |
+| LED1 (K10) | On when DDR4 is ready |
+| LED2 (K9) | Blinks while the core runs |
+| LED3 (J11) | On after a successful program exit, blinks after an error |
 
-The board has no reset button. `make prog` starts everything again, a debugger can reset the system with `ndmreset`, a program with the finisher.
+`make prog` restarts the system. A debugger can reset it with `ndmreset` and a program can reset it through the finisher.
 
 ## Programs
 
@@ -124,9 +123,11 @@ The addresses are the same as in the testbench (`sim/tb.cpp`), only the boot mem
 
 ## Clocks
 
-The oscillator of the board (100 MHz) feeds the DDR4 controller. Its user clock (300 MHz) feeds an MMCM, which makes the clock of the core. The AXI bus of
-the core has 128 bits and passes into the clock of the controller through an asynchronous FIFO. The settings of the DDR4 (one x16 chip,
-DDR4-2400, CL 17, CWL 12) are those of the test project of the board.
+The 100 MHz differential oscillator (T24/U24) feeds the DDR4 controller. Its 333.333 MHz user clock feeds an MMCM for the core clock.
+The core's 128-bit AXI bus crosses into the DDR4 domain through an asynchronous FIFO.
+The controller follows the vendor's AXI example for two x16 devices at DDR4-2666, CL 19 and CWL 14, with a 2 GiB geometry.
+Tessara maps the low 1 GiB of that geometry at `0x8000_0000`. The Rev C/D schematics list lower-density devices than the
+vendor manual and example. Check the fitted memory part before changing the controller geometry.
 
 `make bit` ends with an error if a clock is not met. The bitstream is written anyway, with `MHZ=` another clock can be tried.
 
@@ -162,4 +163,4 @@ start with X instead of the 0 of an FPGA, and `WIDTH'(x)` in an `assign` stateme
 `WIDTH` is a name. Synthesis does: the netlist of the double-precision multiply-add unit gave 20,000 correct results. An `assert property`
 with `and` makes the simulation slower and slower. The checks with one of the two are therefore ordinary code in the copies.
 
-**Not tested on a board yet**: the DDR4, the JTAG to AXI Master with `make run`, the UART loader, and a debugger on J2.
+Hardware validation is pending for DDR4 calibration, the JTAG to AXI Master with `make run`, the UART loader, and CPU debug on J7.

@@ -14,13 +14,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ============================================================================
-// lv_xcku5p : top level for the XCKU5P board (xcku5p-ffvb676-1-e, one DDR4 chip, 1 GiB, 16 bits)
+// lv_xcku5p : top level for the Bochen KU5P board (xcku5p-ffvb676-2-i, two x16 DDR4 devices)
 //
-//     100 MHz -> DDR4 controller -> ui_clk, 300 MHz -> MMCM -> clk, MHZ -> core and devices
+//     100 MHz -> DDR4 controller -> ui_clk, 333.333 MHz -> MMCM -> clk, MHZ -> core and devices
 //                     |  AXI, 128 bits              xpm_fifo_axif             |
 //                     +-------------------------------------------------------+
-//     JTAG port of the FPGA (J4) -> JTAG to AXI bridge -> lv_soc_load: loads and starts programs
-//     JTAG port of the core (J2) -> debug module of the core
+//     DEBUG USB port -> FPGA JTAG -> JTAG to AXI bridge -> lv_soc_load: loads and starts programs
+//     Expansion header J7 -> debug module of the core
 //
 // Contains what depends on the board and the FPGA: clocks, resets, pads, the DDR4 controller and
 // the bridge.  The system itself is lv_soc.  The DDR4 controller is Xilinx' DDR4 SDRAM IP
@@ -46,10 +46,10 @@ module lv_xcku5p
     output wire [ 0:0] c0_ddr4_ck_t,
     output wire [ 0:0] c0_ddr4_ck_c,
     output wire        c0_ddr4_reset_n,
-    inout  wire [ 1:0] c0_ddr4_dm_dbi_n,
-    inout  wire [15:0] c0_ddr4_dq,
-    inout  wire [ 1:0] c0_ddr4_dqs_c,
-    inout  wire [ 1:0] c0_ddr4_dqs_t,
+    inout  wire [ 3:0] c0_ddr4_dm_dbi_n,
+    inout  wire [31:0] c0_ddr4_dq,
+    inout  wire [ 3:0] c0_ddr4_dqs_c,
+    inout  wire [ 3:0] c0_ddr4_dqs_t,
     // UART, 3.3 V
     input  wire        uart_rxd,
     output wire        uart_txd,
@@ -57,27 +57,30 @@ module lv_xcku5p
     input  wire        jtag_tck,
     input  wire        jtag_tms,
     input  wire        jtag_tdi,
-    input  wire        jtag_trst_n,
     output wire        jtag_tdo,
-    // 0: on.  DDR4 is ready; the core runs (blinks); the program has ended (blinks: with an error)
-    output wire [ 2:0] led_n
+    // DDR4 ready, core running (blinks), program ended (blinks on error)
+    output wire [ 2:0] led
 );
   // ------------------------------------------------------------ clock of the core
-  // From 300 MHz: divided by 3, times M8/8, divided by O8/8.  Whole numbers if there are any, they have the least jitter.
+  // The 1000/3 MHz UI clock is divided by 4 before the 800-1500 MHz VCO.
+  // The multiplier and output divider use eighths. Prefer integer settings.
   function automatic int m8();
-    for (int m = 120; m >= 64; m = m - 8) if (m * 100 % MHZ == 0 && (m * 100 / MHZ) % 8 == 0) return m;
-    for (int m = 120; m >= 64; m = m - 1) if (m * 100 % MHZ == 0) return m;
+    if (MHZ < 10 || MHZ > 250) return 0;
+    for (int m = 144; m >= 77; m -= 8)
+      if (m * 250 % (24 * MHZ) == 0 && m * 250 / (3 * MHZ) <= 1024) return m;
+    for (int m = 144; m >= 77; m--)
+      if (m * 250 % (3 * MHZ) == 0 && m * 250 / (3 * MHZ) <= 1024) return m;
     return 0;
   endfunction
   localparam int M8 = m8();
-  localparam int O8 = M8 * 100 / MHZ;
-  if (M8 == 0 || MHZ < 10 || MHZ > 250) $error("the MMCM cannot make this clock, try another MHZ");
+  localparam int O8 = M8 ? M8 * 250 / (3 * MHZ) : 0;
+  if (M8 == 0) $error("the MMCM cannot make this clock, try another MHZ");
 
   wire ui_clk, ui_rst, clk, clk_mmcm, fb, locked;
   MMCME4_BASE #(
       .BANDWIDTH       ("OPTIMIZED"),
-      .CLKIN1_PERIOD   (3.332),
-      .DIVCLK_DIVIDE   (3),
+      .CLKIN1_PERIOD   (3.000),
+      .DIVCLK_DIVIDE   (4),
       .CLKFBOUT_MULT_F (M8 / 8.0),
       .CLKOUT0_DIVIDE_F(O8 / 8.0)
   ) u_mmcm (
@@ -141,7 +144,7 @@ module lv_xcku5p
       .jtag_tck,
       .jtag_tms,
       .jtag_tdi,
-      .jtag_trst_n,
+      .jtag_trst_n(1'b1),
       .jtag_tdo   (tdo),
       .jtag_tdo_oe(tdo_oe),
       .running,
@@ -151,7 +154,7 @@ module lv_xcku5p
   assign jtag_tdo = tdo_oe ? tdo : 1'bz;
   logic [26:0] blink = '0;
   always_ff @(posedge clk) blink <= blink + 27'd1;
-  assign led_n = ~{off & (~fail | blink[24]), running & blink[26], calib_s[1]};
+  assign led = {off & (~fail | blink[24]), running & blink[26], calib_s[1]};
 
   // ------------------------------------------------------------ loader, on the cable that also configures the FPGA
   jtag_axi_0 u_jtag_axi (
@@ -331,7 +334,7 @@ module lv_xcku5p
   assign mq.aw.addr = AW'(awaddr);
 
   // ------------------------------------------------------------ DDR4
-  // 8000_0000 is a multiple of its size, so the lower 30 bits are the address in the memory
+  // The SoC maps 1 GiB from 8000_0000. The vendor DDR4 geometry has 31 address bits.
   ddr4_0 u_ddr4 (
       .sys_rst                (1'b0),
       .c0_sys_clk_p,
@@ -357,7 +360,7 @@ module lv_xcku5p
       .c0_ddr4_ui_clk_sync_rst(ui_rst),
       .c0_ddr4_aresetn        (ddr_aresetn),
       .c0_ddr4_s_axi_awid     (mq.aw.id),
-      .c0_ddr4_s_axi_awaddr   (mq.aw.addr[29:0]),
+      .c0_ddr4_s_axi_awaddr   ({1'b0, mq.aw.addr[29:0]}),
       .c0_ddr4_s_axi_awlen    (mq.aw.len),
       .c0_ddr4_s_axi_awsize   (mq.aw.size),
       .c0_ddr4_s_axi_awburst  (mq.aw.burst),
@@ -377,7 +380,7 @@ module lv_xcku5p
       .c0_ddr4_s_axi_bresp    (ms.b.resp),
       .c0_ddr4_s_axi_bvalid   (ms.bvalid),
       .c0_ddr4_s_axi_arid     (mq.ar.id),
-      .c0_ddr4_s_axi_araddr   (mq.ar.addr[29:0]),
+      .c0_ddr4_s_axi_araddr   ({1'b0, mq.ar.addr[29:0]}),
       .c0_ddr4_s_axi_arlen    (mq.ar.len),
       .c0_ddr4_s_axi_arsize   (mq.ar.size),
       .c0_ddr4_s_axi_arburst  (mq.ar.burst),

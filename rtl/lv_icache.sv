@@ -103,6 +103,9 @@ module lv_icache
   logic [PAW-1:4] faddr[0:1];  // never faddr[i][a:b], see mline in lv_dcache.sv
   logic [3:0][127:0] fdata[0:1];
   logic lastinst;
+  logic aidx, alloc, pf_alloc;
+  logic cxl;
+  logic dem;  // buffer of the last demand miss
 
   // -------------------------------------------------------------------- arrays
   logic inst_v, inst_b;  // a beat of a complete line is written
@@ -279,7 +282,7 @@ module lv_icache
 `endif
 
   // ------------------------------------------------------------- miss handling
-  logic miss, afree, aidx, alloc;
+  logic miss, afree;
   logic [1:0] ffree;
   always_comb begin
     for (int k = 0; k < 2; k++) ffree[k] = (fst[k] == FB_IDLE) | (fst[k] == FB_DONE);
@@ -289,7 +292,7 @@ module lv_icache
     alloc = miss & afree;
   end
   // PMP is too late for the start of a miss.  The buffer is taken in any case and given back in the next cycle.
-  logic new_q, cxl, dem;  // dem: buffer of the last demand miss
+  logic new_q;
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) new_q <= 1'b0;
     else new_q <= alloc;
@@ -297,7 +300,7 @@ module lv_icache
   assign ev_miss = new_q & ~f2_deny;
 
   // next-line prefetch
-  logic pf_hit, pf_alloc;
+  logic pf_hit;
   assign pf_rd = (pfs == PF_READ) & ~inst_v;
   always_comb begin
     pf_hit = 1'b0;

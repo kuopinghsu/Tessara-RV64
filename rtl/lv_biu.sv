@@ -175,6 +175,10 @@ module lv_biu
 
   // ------------------------------------------------------------ writes
   logic uhi_q;
+  logic [PAW-1:0] uc_addr_q;
+  logic [    1:0] uc_size_q;
+  logic [   63:0] uc_wd_q;
+  logic [    7:0] uc_wm_q;
   // registered address slot, as for reads; the write data may be on the bus one cycle before it
   logic aw_v, aw_u, aw_can;
   logic [    PAW-1:0] aw_a;
@@ -223,10 +227,6 @@ module lv_biu
   assign d_bv  = bv_q & (bi_q[3:2] == AXID_D);
   assign d_bid = bi_q[0];
 
-  logic [PAW-1:0] uc_addr_q;
-  logic [    1:0] uc_size_q;
-  logic [   63:0] uc_wd_q;
-  logic [    7:0] uc_wm_q;
   logic           uc_rhi;
   // an uncached write waits until no line burst is using the write channel
   assign uc_ack = (uc_rd & ar_can) | (uc_wr & ~uw_aw & ~uw_w & ~d_wv & ~d_awv);

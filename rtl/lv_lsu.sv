@@ -452,6 +452,7 @@ module lv_lsu
   // ======================================================================= M1
   logic [NMP-1:0] m1_cn;  // base register is being cancelled
   logic [NLP-1:0] m1_isld;
+  logic [NLP-1:0] m3_ok;
   always_comb begin
     for (int p = 0; p < NMP; p++) begin
       m1[p] = m1b[p];
@@ -654,7 +655,7 @@ module lv_lsu
   // ======================================================================= M3
   logic [NLP-1:0] m3_pgm;  // the matching store is known to go to another page
   logic [NMP-1:0] m3_ca, m3_io, m3_pmx, m3_alive;
-  logic [NLP-1:0] m3_fwd, m3_cfl, m3_ok, m3_dep;
+  logic [NLP-1:0] m3_fwd, m3_cfl, m3_dep;
   logic [NLP-1:0][63:0] m3_dw, m3_res;
   // Physical memory protection.  Page table reads count as reads of supervisor mode, whatever the mode is by now.
   // A load that is not allowed counts as a miss, so nothing ever works with its data.
@@ -957,6 +958,7 @@ module lv_lsu
     end
 
   logic [LQ_N-1:0] lkl;
+  logic [LQ_N-1:0] lcm;
   logic [SQ_N-1:0] skl;
   logic [  LQ_W:0] lkn;
   // The tails follow a kill one cycle late; nothing is dispatched for some cycles after it.
@@ -985,7 +987,6 @@ module lv_lsu
   // instructions that commit and the search for their entries are two cycles.  In between the entries (lcm) still look
   // valid, but a kill must not count them: they leave at the head, not at the tail.
   logic [$clog2(DW+1)-1:0] lcn;
-  logic [        LQ_N-1:0] lcm;
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) lcn <= '0;
     else lcn <= ($clog2(DW + 1))'($countones(c_ld));
@@ -1332,6 +1333,7 @@ module lv_lsu
   // the result is registered: one extra cycle after a memory read
   logic [63:0] anew_q;
   logic        a_rdy;
+  logic cb_done;
   always_ff @(posedge clk) anew_q <= anew;
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) a_rdy <= 1'b0;
@@ -1386,7 +1388,7 @@ module lv_lsu
   // Cache-block operations: the machine above waits in AM_IDLE for the cache, cbo.zero after its commit at the head of the
   // queue.  All older stores have to be in the cache before, and younger ones come behind it, so the write buffer stays empty.
   // Without effect outside of the memory.
-  logic cb_req, cb_done, cb_busy;
+  logic cb_req, cb_busy;
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) cb_req <= 1'b0;
     else
@@ -1630,6 +1632,7 @@ module lv_lsu
     PT_WAIT
   } pt_e;
   pt_e            pst;
+  logic m4_err;
   logic [MSW-1:0] pmid;
   logic pmfull, pcfl;
   assign pt_go = pt_req & (pst == PT_IDLE) & ~pt_rsp;
@@ -1671,7 +1674,6 @@ module lv_lsu
         if (pcfl | (pmfull ? ~(&ms_v) : (~ms_v[pmid] | ms_beat[pmid][pt_pa[5:4]]))) pst <= PT_IDLE;
       endcase
     end
-  logic m4_err;
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) m4_err <= 1'b0;
     else m4_err <= dc_m3_err[0] | m3_deny[0];

@@ -1430,6 +1430,7 @@ module lv_core
   rob_t              cq_r;
   excrep_t           ex_csr;
   logic              cq_take;
+  logic [31:0] e0_csrinst;
   assign csr_go = x0_ok & (e0_p.fu == FU_CSR);
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
@@ -1451,7 +1452,6 @@ module lv_core
       cq_r   <= e0_r;
     end
   // the faulting instruction word is rebuilt for mtval
-  logic [31:0] e0_csrinst;
   logic [ 4:0] e0_csrrd;
   assign e0_csrinst = {e0_p.imm[11:0], e0_p.imm[16:12], e0_p.op[2:0], e0_csrrd, 7'h73};
   // architectural rd is kept by the ROB; the CSR at the head is entry 'head'
@@ -1672,6 +1672,7 @@ module lv_core
     else fd_done <= fd_act & fpif.div_done;
   assign fd_ins = fd_act & fd_done & ~fd_sch & ~fsr[3].v & ~is_killed(kill, fd_r);
   logic ncred;  // credit for the next cycle; pops count one cycle later
+  logic [2:0] f2i_cnt;
   always_comb begin
     logic [2:0] nint;
     fsr_n = '0;
@@ -1764,7 +1765,6 @@ module lv_core
     logic [63:0] d;
   } f2i_t;
   f2i_t [3:0] f2i;
-  logic [2:0] f2i_cnt;
   logic f2i_pop, f2i_take, f2i_push;
   // The oldest result is always in f2i[0], so that the bypass network does not wait for a selection.
   assign f2i_push = fsr[0].v & fsr[0].isint;
