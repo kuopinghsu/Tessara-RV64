@@ -987,6 +987,13 @@ module lv_dcache
       assert (vic == oh(x) && (pwait || (pdirty == (val[x][pset] & dirty[x][pset]))))
       else $error("wrong victim");
     end
+  // FENCE.I asks for the scan when all stores have been written, and none follows before its end: one that is written now could make a
+  // line dirty that the scan has already passed.
+  always_ff @(posedge clk)
+    if (rst_n && (fst == FE_CSCAN || fst == FE_CWAIT))
+      a_scan :
+      assert (wb_empty && !i0.w_v && !i1.w_v)
+      else $error("a store is written while FENCE.I looks for dirty lines");
 `endif
 
   // ======================================================= operation on a line
