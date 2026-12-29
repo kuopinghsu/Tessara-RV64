@@ -1358,6 +1358,7 @@ module lv_lsu
   logic [63:0] anew_q;
   logic        a_rdy;
   logic        cb_done;
+  logic cb_req, cb_busy;
   always_ff @(posedge clk) anew_q <= anew;
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) a_rdy <= 1'b0;
@@ -1406,13 +1407,14 @@ module lv_lsu
         AM_SCW:  if (m4[0].v && m4[0].k == K_INJ && m4[0].sc) ast <= AM_FIN;  // result is written
         default: ast <= AM_IDLE;  // AM_FIN: mark as performed
       endcase
+      // Behind a cache-block operation the program can see what a device has written, and then an SC has to fail
+      if (cb_req) rsv_v <= 1'b0;
     end
   end
 
   // Cache-block operations: the machine above waits in AM_IDLE for the cache, cbo.zero after its commit at the head of the
   // queue.  All older stores have to be in the cache before, and younger ones come behind it, so the write buffer stays empty.
   // Without effect outside of the memory.
-  logic cb_req, cb_busy;
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) cb_req <= 1'b0;
     else

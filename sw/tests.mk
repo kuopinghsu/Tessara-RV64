@@ -18,9 +18,11 @@ $(BUILD)/tests/dc_ways_%.elf: sw/tests/dc_ways.S sw/stress/link.ld
 $(BUILD)/tests/%.elf: sw/tests/%.S sw/stress/link.ld
 	@mkdir -p $(@D)
 	@$(CROSS)gcc -march=rv64gc_zba_zbb_zicsr_zifencei -mabi=lp64d -nostdlib -static -Tsw/stress/link.ld $< -o $@
+# conditions of the profile RVB23 that no other test looks at, see docs/architecture.md
+DIR_BIN  += $(foreach t,hints lrsc ptebits asid smode strap sstc,$(BUILD)/tests/$(t).elf)
 # these are not compared with Spike: it knows no bus errors, no caches and no memory types, and it may choose another one of two allowed translations
-DIR_OWN  := $(BUILD)/tests/bus_err.elf $(BUILD)/tests/superpage.elf $(BUILD)/tests/cbo.elf $(BUILD)/tests/svpbmt_own.elf
-$(BUILD)/tests/svpbmt_own.elf: sw/tests/svpbmt.S sw/stress/link.ld
+DIR_OWN  := $(BUILD)/tests/bus_err.elf $(BUILD)/tests/superpage.elf $(BUILD)/tests/cbo.elf $(BUILD)/tests/svpbmt_own.elf $(BUILD)/tests/lrsc_own.elf $(BUILD)/tests/asid_own.elf $(BUILD)/tests/patch.elf
+$(BUILD)/tests/svpbmt_own.elf $(BUILD)/tests/lrsc_own.elf $(BUILD)/tests/asid_own.elf: $(BUILD)/tests/%_own.elf: sw/tests/%.S sw/stress/link.ld
 	@mkdir -p $(@D)
 	@$(CROSS)gcc -march=rv64gc_zba_zbb_zicsr_zifencei -mabi=lp64d -nostdlib -static -DOWN -Tsw/stress/link.ld $< -o $@
 # lines that share a way of the D-cache, stores that meet an entry just being written, and both at once: what happens depends on the time that the memory needs

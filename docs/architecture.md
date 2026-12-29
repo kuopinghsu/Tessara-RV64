@@ -81,24 +81,107 @@ One source makes all widths. `lv_pkg` derives the other sizes from `LV_ISSUE`; e
 
 ## Profile RVB23
 
-The core has the mandatory extensions of the RISC-V profiles RVB23U64 and RVB23S64. One of them comes with a condition, in bold.
+The core has every mandatory extension of the RISC-V profiles RVB23U64 (what programs can use) and RVB23S64 (what a kernel can use). One of them, Zicclsm, needs
+firmware. The tables follow the text of the profile, one row for each extension. They say what the RTL does, in which files of `rtl/`, and which programs check it.
+This is the result of the project's own tests, no certification.
 
-| Extensions | In this core |
-|---|---|
-| RV64I, M, A, F, D, C, B (Zba, Zbb, Zbs), Zicsr, Zifencei, Zicond, Zcb, Zfa | complete |
-| Zimop, Zcmop, Zawrs, Zihintpause, Zihintntl, Zicbop | accepted, but nothing waits, and hints and prefetches have no effect |
-| Zicntr, Zihpm, Sscofpmf, Sscounterenw | `cycle`, `time`, `instret` and [eight counters for events](performance-counters.md). Beyond the profile: Smcntrpmf |
-| Zicbom, Zicboz, Zic64b | blocks of 64 bytes |
-| Za64rs, Ziccif, Ziccrse, Ziccamoa | a reservation covers 8 bytes; `lr`, `sc` and atomics work in all of the cached memory |
-| Zicclsm | **needs firmware:** a misaligned load or store traps, and M mode has to emulate it, as OpenSBI does; `make linux-test` checks this |
-| Zfhmin | complete, beyond the profile: loads, stores, moves and conversions of half-precision numbers, see "Half precision" below |
-| Zkt | the instructions of its list take the same time for all values; `sw/tests/zkt.S` measures this |
-| Ss1p13, Sstc, Ssu64xl, Sstvecd, Sstvala | complete |
-| Sv39, Svbare, Svade, Ssccptr, Svinval, Svnapot, Svpbmt | complete; Svnapot has pages of 64 KiB |
-| Smmpm, Smnpm, Ssnpm, and so Sspm and Supm | complete, beyond the profile: pointer masking with 0, 7 or 16 bits in M, S and U mode, see "Pointer masking" below |
+Names that end in `.S` are programs in `sw/tests` (`make directed`). "ISA" stands for the riscv-tests (`make isa`), "ACT" for the RISC-V architecture tests (`make archtest`),
+"random" for the random programs (`make stress`), "decode" for the comparison of the decoder with Spike (`make decode`). The [README](../README.md#verification) has the results.
 
-This list says what is in the RTL and passes the tests in the [README](../README.md#verification). It is no certification. The profile RVA23 needs
-more: vectors and the hypervisor extension.
+**RVB23U64, mandatory**
+
+| Extension | In this core | Files | Checked by |
+|---|---|---|---|
+| RV64I | complete, little-endian | `lv_decode`, `lv_exu`, `lv_lsu` | ISA, ACT, random, decode |
+| M | multiplications take 3 cycles, the time of a division depends on the operands | `lv_exu` | ISA, ACT, random |
+| A | Zalrsc and Zaamo | `lv_lsu` | ISA, ACT, random, `lrsc.S` |
+| F, D | all rounding modes and flags | `lv_fpu`, `lv_fp_*` | ISA, ACT, random, `make fpu` against SoftFloat |
+| C | complete, with the loads and stores of D | `lv_rvc` | ISA, ACT, random; decode takes all encodings of 16 bits |
+| B | Zba, Zbb, Zbs | `lv_exu` | ISA, ACT, random |
+| Zicsr | an address without a register raises an illegal instruction exception | `lv_csr` | ACT, `make csr`: all 4096 addresses in M, S and U mode |
+| Zicntr | `cycle`, `time`, `instret` | `lv_csr` | ACT, `instret.S`, `smode.S` |
+| Zihpm | [eight counters for events](performance-counters.md), the other 21 read zero | `lv_csr` | ACT, `hpm.S`, `pmu.S` |
+| Ziccif | an aligned instruction of 32 bits is fetched in one piece, also while a store changes it | `lv_icache` | `patch.S` |
+| Ziccrse | `lr` and `sc` work in all of the cached memory, and a loop of them ends, whatever the interrupts in between do | `lv_lsu` | `lrsc.S` |
+| Ziccamoa | all of Zaamo works in the cached memory. Memory that is not cached and devices give an access fault | `lv_lsu` | ISA, ACT, `svpbmt.S` |
+| Zicclsm | **needs firmware:** a misaligned load or store traps, and M mode has to emulate it, as OpenSBI does | `lv_lsu` | the trap: ISA, ACT; with OpenSBI: `make linux-test` |
+| Za64rs | a reservation covers 8 aligned bytes. An `sc` ends it, and so does a cache-block operation | `lv_lsu` | `lrsc.S` |
+| Zic64b | blocks of 64 bytes, the lines of both caches | `lv_pkg` | `cbo.S`, `cboz.S` |
+| Zicbom | complete | `lv_lsu`, `lv_dcache` | ACT, `cbo.S`, `cbo_err.S`, `cbo_evict.S`, random with a DMA device |
+| Zicboz | complete | `lv_lsu`, `lv_dcache` | ACT, `cboz.S`, random |
+| Zicbop | the prefetches have no effect. They never trap, whatever the address is | `lv_decode` | ACT, `hints.S` |
+| Zihintntl | the hints have no effect | `lv_decode` | ACT, `hints.S` |
+| Zihintpause | `pause` works like a `fence`: a loop that waits for a change in memory takes 13 to 15 cycles for each pass with it, and 2 to 5 without | `lv_decode` | ACT, `hints.S` |
+| Zawrs | `wrs.nto` and `wrs.sto` end at once, as if the wait had been cut short | `lv_decode` | `svinval.S`, random |
+| Zkt | the instructions of its list take the same time for all values | `lv_exu` | `zkt.S` measures it |
+| Zicond | complete | `lv_exu` | ACT, random |
+| Zimop, Zcmop | a `mop.r.n` or `mop.rr.n` writes zero, a `c.mop.n` does nothing | `lv_decode`, `lv_rvc` | ACT, random, decode |
+| Zcb | complete | `lv_rvc` | ACT, random, decode |
+| Zfa | complete, for F and D | `lv_fp_misc` | ACT, random, `make fpu` |
+
+**RVB23S64, mandatory** in addition
+
+| Extension | In this core | Files | Checked by |
+|---|---|---|---|
+| Zifencei | `fence.i` waits for all stores before it and empties the I-cache | `lv_core`, `lv_icache` | ISA, ACT, `patch.S` |
+| Ss1p13 | the registers, traps and interrupts of S mode in version 1.13 | `lv_csr`, `lv_rob` | ISA, ACT, `smode.S`, `strap.S`, `make csr` |
+| Svbare, Sv39 | the modes 0 and 8 of `satp`; a write with another mode has no effect. ASIDs have 16 bits | `lv_mmu`, `lv_tlb`, `lv_csr` | ISA, ACT, `asid.S`, `ptebits.S`, `superpage.S`, random |
+| Svade | an access to a page with A = 0, or a write with D = 0, is a page fault. The core never writes a page table | `lv_mmu` | ACT, `ptebits.S`, random |
+| Ssccptr | page tables can be anywhere in the main memory, also in the D-cache. Outside of it the walk ends with an access fault | `lv_mmu` | every program with Sv39, `ptebits.S` |
+| Sstvecd | direct and vectored; the base can be any multiple of 4 | `lv_csr` | `smode.S`, `strap.S` |
+| Sstvala | the address that failed, or the instruction if it is illegal | `lv_rob`, `lv_csr` | `strap.S`; lockstep compares it at every trap |
+| Sscounterenw | all 32 bits of `scounteren` can be written | `lv_csr` | `smode.S`, `hpm.S` |
+| Svpbmt | pages of the types NC and IO go past the cache | `lv_mmu`, `lv_lsu` | ACT, `svpbmt.S`, `ptebits.S`, random |
+| Svinval | `sfence.inval.ir` empties the TLBs, the other two do nothing | `lv_decode` | `svinval.S`, random |
+| Svnapot | pages of 64 KiB, the only size of the specification | `lv_mmu`, `lv_tlb` | ACT, `svnapot.S`, `ptebits.S`, random |
+| Sstc | the timer interrupt is pending exactly as long as `time` has reached `stimecmp` | `lv_csr` | `sstc.S`, Linux |
+| Sscofpmf | overflow interrupts, filters by mode and `scountovf`. Beyond the profile: Smcntrpmf | `lv_csr` | `hpm.S`, Linux |
+| Ssu64xl | `sstatus.UXL` is always 2 | `lv_csr` | `smode.S` |
+
+**What firmware has to do.** OpenSBI does all of this when the device tree lists the extensions:
+
+* emulate misaligned loads and stores (Zicclsm). Each of them costs a trap into M mode, so programs should avoid them
+* permit what is off after reset: Sstc and Svpbmt (`STCE` and `PBMTE` in `menvcfg`), Zicbom and Zicboz (`CBIE`, `CBCFE`, `CBZE`), the counters (`mcounteren`), and the
+  traps and interrupts for S mode (`medeleg`, `mideleg`)
+* choose the events of the counters: their registers belong to M mode, so a kernel asks for them through the SBI
+
+**Options that the core has**
+
+| Option | RVA23 | In this core | Files | Checked by |
+|---|---|---|---|---|
+| Zfhmin | yes | loads, stores, moves and conversions of half-precision numbers, see "Half precision" below | `lv_decode`, `lv_fp_misc`, `lv_lsu` | ACT, `zfhmin.S`, random, decode, `make fpu` |
+| Ssnpm, Sspm, Supm | Ssnpm, Supm | pointer masking with 0, 7 or 16 bits, see "Pointer masking" below. Beyond the profile: Smnpm, Smmpm | `lv_lsu`, `lv_csr` | `ptrmask.S`, random, `make csr`, Linux |
+| Ssstrict | no | every encoding and every CSR address without a function raises an illegal instruction exception, in every mode. The core has no instructions and no registers of its own | `lv_decode`, `lv_rvc`, `lv_csr` | decode, `make csr` |
+
+**Options that the core does not have.** The costs are estimates from reading the RTL, nothing of it has been built or measured. The second column says whether
+the profile RVA23 demands the option.
+
+| Option | RVA23 | Cost in the RTL | Worth adding? |
+|---|---|---|---|
+| Svvptc | no | small: a page fault that was found on a wrong path has to be forgotten when the path ends, in `lv_lsu` and `lv_frontend` | yes: Linux 6.12 then leaves out the fence behind each page that it adds, and here every fence empties all TLBs. See below |
+| Zbc | no | small: one more unit beside the multiplier | yes: CRC-32 in Linux, checksums and GCM in libraries |
+| Zkn, Zks | no | small to medium: AES, SHA-2, SM3, SM4 and permutations | yes for encryption, as long as there are no vectors |
+| Zkr | no | small, but it needs a physical source of noise | only in a chip that has one |
+| Zabha | no | small: smaller sizes in the unit for atomics | later: a future profile is meant to demand it. With a single core it saves only a few instructions |
+| Zacas, Ziccamoc | no | large: a third operand, and pairs of registers for 128 bits | as Zabha |
+| Zama16b | no | large: misaligned accesses in hardware, on the path with the least time left | as Zabha |
+| Zfh | no | medium: a third format in every unit | no: Zfhmin is enough for most programs |
+| Zfbfmin | no | small: conversions, beside those of Zfhmin | no: little software uses it without vectors |
+| V, Zvfhmin, Zvbb, Zvkt | yes | very large: registers, units and memory paths of their own | only for RVA23 |
+| Zvfh, Zvfbfmin, Zvfbfwma, Zvbc, Zvkng, Zvksg, Zvkg, Zvknc, Zvksc | no | need V first | only with V |
+| Zicfilp | no | small to medium: a state behind every indirect jump | when distributions are built with it. The instructions of such programs are hints here |
+| Zicfiss | no | medium: a stack pointer of its own, and a page type for which only its instructions may store | as Zicfilp: here the instructions at the beginning and the end of a function are those of Zimop and Zcmop, without an effect |
+| Sv48, Sv57 | no | medium: longer addresses in the program counter, the branch predictor and the TLBs | no: Sv39 has 256 GiB for each program. Linux finds out by itself which modes there are |
+| Svadu | no | medium: the page walk has to write | no: it only saves page faults, and Linux sets the bits itself |
+| Sdtrig | no | medium: comparisons for fetches, loads and stores | for debugging. The registers are there and say that there is no trigger |
+| Sha | yes | very large: a second stage of translation and a second set of registers | only for RVA23 or virtual machines |
+
+So five extensions that RVA23 demands are missing: V, Zvfhmin, Zvbb, Zvkt and Sha, which stands for several.
+
+**Svvptc** would promise that an access finds an entry of a page table that has become valid, without a fence and in a bounded time. The TLBs would allow it: they keep valid
+translations only, and a page walk sees every store that has been committed. But a load or store on a mispredicted path may find the empty entry, and its page fault stays in a register until the
+next trap, CSR write or `sfence.vma`. An access long after the entry has become valid can then still get this fault. `sw/tests/asid.S` checks that this happens at most once for an entry. The
+specification allows it without Svvptc, and a kernel that finds nothing wrong repeats the access. So the device tree must not list Svvptc.
 
 ## How the main mechanisms work
 
@@ -243,6 +326,7 @@ How they work:
 * The right to read is enough. A violation is reported as a page fault or access fault of a store, with the address from the register.
   Devices allow the operations, which have no effect there.
 * The I-cache is not affected. Code that came by DMA needs `cbo.inval` and then `fence.i`.
+* An operation ends the reservation of an earlier `lr`. Behind it a program can see what a device has written, and then the `sc` has to fail.
 * The prefetch instructions are hints and do nothing.
 
 `cbo.zero` fills a line with zeros and does not read it from memory:

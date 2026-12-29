@@ -180,7 +180,7 @@ made are in [docs/benchmarks.md](docs/benchmarks.md).
 | Decoders against Spike: 55 million encodings in 6 machine states, all compressed instructions | `make decode` | 57 million cases, no difference |
 | All 4096 CSR addresses in M, S and U mode | `make csr` | 16 of 16, 12 million instructions |
 | Floating-point units against SoftFloat | `make fpu FPU_N=10000000` | 10 million results, no difference |
-| Directed tests: bugs found with Linux, Zephyr, random programs, the architecture tests and a review; memory protection, also with random regions; cache operations; Svinval, Zawrs, Svnapot, Svpbmt; pointer masking; event counters and all kinds of events; instructions with constant time (Zkt); bus errors | `make directed` | 38 of 38, three of them with 7 more memory delays |
+| Directed tests: bugs found with Linux, Zephyr, random programs, the architecture tests and a review; memory protection, also with random regions; cache operations; Svinval, Zawrs, Svnapot, Svpbmt; pointer masking; what the profile RVB23 demands beyond the other suites; event counters and all kinds of events; instructions with constant time (Zkt); bus errors | `make directed` | 48 of 48, three of them with 7 more memory delays |
 | Debugger over JTAG: registers, memory, steps, breakpoints, reset, stopped clock; random programs stopped at any place | `make jtag` | 14 of 14 |
 | RISC-V architecture tests (riscv-arch-test, ACT4) | `make archtest` | 602 of 602, 7.3 million instructions; see below |
 | FreeRTOS, four programs | `make freertos` | 4 of 4, 14 million instructions |
@@ -201,6 +201,11 @@ interrupt, and failing `sc` instructions. Errors in exactly these values would n
 type of a page, so programs that depend on these, such as `sw/tests/cbo.S`, `hpm.S` and `svpbmt.S`, check their own results. What the specification leaves to
 the implementation is set in `sim/spike_tessara_rv64.h`. This file also corrects Spike where it differs from the text of the specification: an `sc` to a place without memory has to
 report the address after the pointer masking, not the one before it.
+
+**Profile RVB23.** The tables in [docs/architecture.md](docs/architecture.md#profile-rvb23) name the tests of every mandatory extension. For conditions that the suites leave out there are programs in
+`sw/tests`: `hints.S` (instructions without an effect), `lrsc.S` (reservations, also with a device that writes to them, and loops that have to come to an end), `patch.S` (instructions that change while they
+are fetched), `ptebits.S` (every bit of the page tables), `asid.S` (address spaces, fences, and entries that change without one), `smode.S` (registers of S mode), `strap.S` (its traps) and `sstc.S` (its timer).
+What Spike cannot follow runs in a second version of `lrsc.S` and `asid.S`, and in `patch.S`; these check their own results.
 
 **Architecture tests.** The expected results come from Spike, set up like Tessara-RV64 (`sw/archtest/ref.cpp`), not from the Sail model
 that the RISC-V project uses, so this is no official certification run. `sw/archtest/tessara_rv64.yaml` describes the core;
