@@ -2432,10 +2432,10 @@ module lv_core
     hpm_ev.one[EV_FDIV_BUSY] = fd_act;
     // memory
     hpm_ev.one[EV_LD_RETRY] = ev_ls.retry;
-    hpm_ev.one[EV_LD_WAIT_ST] = ev_ls.wait_st;
-    hpm_ev.one[EV_LD_WAIT_STA] = ev_ls.wait_sta;
+    hpm_ev.more[EVX_LD_WAIT_ST] = EVT_W'($countones(ev_ls.wait_st));
+    hpm_ev.more[EVX_LD_WAIT_STA] = EVT_W'($countones(ev_ls.wait_sta));
     hpm_ev.one[EV_MISS_WAIT] = ev_dcu.full;
-    hpm_ev.one[EV_DTLB_ST] = ev_ls.tlb_st;
+    hpm_ev.more[EVX_DTLB_ST] = EVT_W'(ev_ls.tlb_st);
     hpm_ev.one[EV_STLB_I] = ev_mm.l2i;
     hpm_ev.one[EV_STLB_D] = ev_mm.l2d;
     hpm_ev.one[EV_WALK_I] = ev_mm.wki;
@@ -2443,7 +2443,7 @@ module lv_core
     hpm_ev.one[EV_WALK_CYC] = ev_mm.walk;
     hpm_ev.one[EV_DC_MISS_ST] = ev_dcu.miss_st;
     hpm_ev.one[EV_DC_PF] = ev_dcu.pf;
-    hpm_ev.one[EV_DC_PF_USE] = ev_dcu.pf_use;
+    hpm_ev.more[EVX_DC_PF_USE] = EVT_W'($countones(ev_dcu.pf_use));
     hpm_ev.one[EV_DC_WB] = ev_bus.wr_d;
     hpm_ev.one[EV_SB_FULL] = ev_ls.sb_full;
     hpm_ev.one[EV_SB_JOIN] = ev_dcu.sb_join;
@@ -2469,7 +2469,7 @@ module lv_core
     hpm_ev.one[EV_PAGE_FAULT] = tr_v & ev_trap & ((ev_cause == EXC_IPAGE) | (ev_cause == EXC_LPAGE) | (ev_cause == EXC_SPAGE));
     hpm_ev.one[EV_AMO] = ev_ls.amo;
     hpm_ev.one[EV_SC_FAIL] = ev_ls.sc_fail;
-    hpm_ev.one[EV_FENCE] = ev_ls.fence;
+    hpm_ev.more[EVX_FENCE] = EVT_W'(ev_ls.fence);
     hpm_ev.one[EV_CSR] = x_csr & ~ex_csr.v;
     hpm_ev.one[EV_WFI_CYC] = wfi_idle;
     hpm_ev.one[EV_RESTART] = ev_rob.restart;
@@ -2477,7 +2477,7 @@ module lv_core
     hpm_ev.one[EV_FENCE_I] = fencei;
     hpm_ev.one[EV_XRET] = ev_xret;
     hpm_ev.one[EV_INT_WAIT] = int_pend;
-    hpm_ev.one[EV_CBO] = ev_ls.cbo;
+    hpm_ev.more[EVX_CBO] = EVT_W'(ev_ls.cbo);
   end
 
   // ==================================================================== trace

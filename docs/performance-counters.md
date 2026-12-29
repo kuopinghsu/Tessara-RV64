@@ -20,8 +20,6 @@ branches, the front end, the caches, the memory, or the width of the core.
 
 * If bit 63 was clear before the counter passed zero, interrupt 13 becomes pending. Software sets the counter to minus the number of events up to the next
   sample and clears the bit.
-* `DTLB_ST`, `FENCE` and `cbo.zero` in `CBO` are counted one per cycle. With 2 and 4 issues several of them can retire together: if a trap or a return follows at once, the last ones
-  count for the mode behind it. The total is right.
 * An event counts in the mode in which it has happened, but reaches the counter a few cycles later. If the last ones of a short program matter, put a `fence` and
   some instructions between the program and the stop of the counter, as the macro `settle` in `sw/tests/pmu.S` does.
 * Nothing counts in debug mode.

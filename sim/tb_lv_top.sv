@@ -61,7 +61,7 @@ module tb_top import lv_pkg::*; (
   assign dw    = 3'(DW);
   always_ff @(posedge clk)
     for (int k = 0; k < EVT_N; k++)
-      evs[k] <= !rst_n ? '0 : u_top.u_core.dbg ? evs[k] : evs[k] + 64'((k < EVT_M) ? u_top.u_core.hpm_ev.many[k%EVT_M] : EVT_W'(u_top.u_core.hpm_ev.one[(k < EVT_M) ? EVT_M : k]));
+      evs[k] <= !rst_n ? '0 : u_top.u_core.dbg ? evs[k] : evs[k] + 64'(evt_num(u_top.u_core.hpm_ev, EVT_S'(k)));
   lv_top u_top (
     .clk, .rst_n, .boot_pc, .dram_end, .mtime, .irq_msip, .irq_mtip, .irq_meip, .irq_seip, .wfi_idle,
     .dbg_rst_n, .jtag_tck, .jtag_tms, .jtag_tdi, .jtag_trst_n, .jtag_tdo, .jtag_tdo_oe(), .ndmreset, .dbg_clk_req,

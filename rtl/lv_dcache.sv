@@ -666,16 +666,6 @@ module lv_dcache
   // ps_pf[k][j]: the prefetcher has requested line ps_exp + j of stream k.  A line that was in the cache already does not count.
   logic [PS_N-1:0][PS_DEG-1:0] ps_pf;
   logic [PS_N-1:0] ps_use;
-  logic pf_use;
-  lv_ev_ser #(  // two loads of a cycle can reach the lines of two streams
-      .N(PS_N),
-      .W($clog2(PS_N * PS_DEG + 1))
-  ) u_use (
-      .clk,
-      .rst_n,
-      .x (ps_use),
-      .ev(pf_use)
-  );
   always_comb for (int k = 0; k < PS_N; k++) ps_use[k] = ps_hit[k] & ps_pf[k][0];
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) ps_pf <= '0;
@@ -697,7 +687,7 @@ module lv_dcache
           miss_st: ev_miss & wq_v,
           full: q_v & mq_full,
           pf: pf_alloc,
-          pf_use: pf_use,
+          pf_use: ps_use,
           sb_join: enq_v & enq_rdy & emany & SB_ON,
           evb_full: &ev_v
       };

@@ -1506,9 +1506,7 @@ module lv_lsu
   // retire in a cycle: one place for each remainder of their number.
   logic [LQ_N-1:0] lq_ms, lq_tm;
   logic [SQ_N-1:0] sq_tm;
-  logic [NLP-1:0] ld_wd, ld_wa;
   logic sc_bad;
-  logic ev_fen, ev_cbz, ev_tst, ev_wd, ev_wa;  // one at a time, see lv_ev_ser
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
       lq_ms  <= '0;
@@ -1539,66 +1537,18 @@ module lv_lsu
       ev_ls.tlb_ld[i%DW] |= lcm[i] & lq_tm[i];
     end
     for (int p = 0; p < NLP; p++) begin
-      ld_wd[p] = m4[p].v & (m4[p].k == K_LD) & m4_cfl[p];
-      ld_wa[p] = m4[p].v & (m4[p].k == K_LD) & m4_dep[p];
+      ev_ls.wait_st[p]  = m4[p].v & (m4[p].k == K_LD) & m4_cfl[p];
+      ev_ls.wait_sta[p] = m4[p].v & (m4[p].k == K_LD) & m4_dep[p];
     end
-    ev_ls.wait_st = ev_wd;
-    ev_ls.wait_sta = ev_wa;
-    ev_ls.tlb_st = ev_tst;
+    ev_ls.tlb_st = 3'($countones(scs & sq_tm & ~sq_lr));
     ev_ls.retry = |rpl_n;  // a grant in the last cycle
     ev_ls.sb_full = enq_blk;
     ev_ls.amo = (ast == AM_FIN) & ~h.cbo;
     ev_ls.sc_fail = sc_bad;
-    ev_ls.fence = ev_fen;
-    ev_ls.cbo      = ((ast == AM_FIN) & h.cbo) | ev_cbz;  // not both: one of h.cbo waits for all cbo.zero before it
+    ev_ls.fence = 3'($countones(scs & sq_fen));
+    // not both: one of h.cbo waits for all cbo.zero before it
+    ev_ls.cbo = 3'($countones(scs & sq_cbz)) | 3'((ast == AM_FIN) & h.cbo);
   end
-  lv_ev_ser #(
-      .N(NLP),
-      .W(LQ_W + 1)
-  ) u_ewd (
-      .clk,
-      .rst_n,
-      .x (ld_wd),
-      .ev(ev_wd)
-  );
-  lv_ev_ser #(
-      .N(NLP),
-      .W(LQ_W + 1)
-  ) u_ewa (
-      .clk,
-      .rst_n,
-      .x (ld_wa),
-      .ev(ev_wa)
-  );
-  // These count when they retire, like the other stores, but one per cycle: if several of them retire just before a trap or an
-  // xRET, the last ones are counted in the mode behind it.
-  lv_ev_ser #(
-      .N(SQ_N),
-      .W(SQ_W + 1)
-  ) u_efn (
-      .clk,
-      .rst_n,
-      .x (scs & sq_fen),
-      .ev(ev_fen)
-  );
-  lv_ev_ser #(
-      .N(SQ_N),
-      .W(SQ_W + 1)
-  ) u_ecz (
-      .clk,
-      .rst_n,
-      .x (scs & sq_cbz),
-      .ev(ev_cbz)
-  );
-  lv_ev_ser #(
-      .N(SQ_N),
-      .W(SQ_W + 1)
-  ) u_ets (
-      .clk,
-      .rst_n,
-      .x (scs & sq_tm & ~sq_lr),
-      .ev(ev_tst)
-  );
   assign drained  = (shd == scm) & (scn == '0) & wb_empty & uc_idle & ~cb_busy;
   assign fen_wait = |(sq_v & (sq_cm | scs) & sq_fen);
 

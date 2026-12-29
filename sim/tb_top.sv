@@ -152,7 +152,7 @@ module tb_top import lv_pkg::*; (
   // sums of all events, which tb.cpp compares with what it counts itself
   logic [EVT_N-1:0][EVT_W-1:0] ev_a;  // of this cycle
   always_comb
-    for (int k = 0; k < EVT_N; k++) ev_a[k] = (k < EVT_M) ? dut.hpm_ev.many[k%EVT_M] : EVT_W'(dut.hpm_ev.one[(k < EVT_M) ? EVT_M : k]);
+    for (int k = 0; k < EVT_N; k++) ev_a[k] = evt_num(dut.hpm_ev, EVT_S'(k));
   always_ff @(posedge clk)
     for (int k = 0; k < EVT_N; k++) evs[k] <= !rst_n ? '0 : dut.dbg ? evs[k] : evs[k] + 64'(ev_a[k]);
   // every counter again, straight from its definition.  What happens in cycle c is chosen with the registers of c + 1 and is in the

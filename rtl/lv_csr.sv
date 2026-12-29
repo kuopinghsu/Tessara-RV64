@@ -275,12 +275,6 @@ DW+1
   function automatic logic muted(input logic [2:0] md, input logic [1:0] m);
     return (m == PRV_M) ? md[2] : (m == PRV_S) ? md[1] : md[0];
   endfunction
-  function automatic logic [EVT_W-1:0] pick(input evt_t e, input logic [EVT_S-1:0] n);
-    logic [EVT_N-1:0] o;
-    o = '0;
-    o[EVT_N-1:EVT_M] = e.one;
-    return (n < EVT_S'(EVT_M)) ? e.many[n[$clog2(EVT_M)-1:0]] : EVT_W'(o[n]);
-  endfunction
   logic [HPM_N-1:0][63:0] hp_c;
   logic [HPM_N-1:0][64:0] hp_n;
   logic [HPM_N-1:0] hp_x;  // selected by the address of the CSR instruction, for all of its three groups
@@ -471,7 +465,11 @@ DW+1
       for (int i = 0; i < HPM_N; i++) begin
         logic of;  // an overflow in the cycle of the instruction comes behind it
         of = hp_of[i];
-        hp_a[i] <= pick(hpm_q, hp_sel[i]) & {EVT_W{hpm_on & ~hp_ih[i] & ~muted(hp_md[i], prv_q)}};
+        hp_a[i] <= evt_num(
+            hpm_q, hp_sel[i]
+        ) & {EVT_W{hpm_on & ~hp_ih[i] & ~muted(
+            hp_md[i], prv_q
+        )}};
         hp_c[i] <= hp_n[i][63:0];
         if (we && ex_addr[11:5] == 7'b0011001 && hp_x[i]) begin
           of = wv[63];

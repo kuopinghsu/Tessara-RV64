@@ -799,6 +799,36 @@ again:
   exact 3, 5
   exact 4, 6                           # and the ecall
   exact 5, 7                           # and the ways to S mode and back
+  # An event counts in the mode of its instruction, also if the last ones retire together and a trap follows at once.  Counters in pairs: one does not
+  # count in M mode, the other only in M mode.  A new translation for each store, and divisions that let nothing retire before all of them are ready
+  .macro modes op:vararg
+  mode  1
+  li    a5, -1
+  li    a6, 3
+  .rept 12
+  divu  a5, a5, a6
+  .endr
+  .rept 8
+  \op
+  .endr
+  machine
+  .endm
+  li    t0, 1 << 7
+  csrs  0x30a, t0                      # menvcfg.CBZE: cbo.zero in S mode
+  la    a4, spare
+  li    a0, VPAG + 300 * 4096
+  li    a2, 4096 + 64
+  start (1<<62)|102, (3<<60)|102, (1<<62)|110, (3<<60)|110, (1<<62)|68, (3<<60)|68
+  modes fence
+  modes .insn i 0x0f, 2, x0, a4, 4     # cbo.zero
+  modes sd a5, 8(a0); add a0, a0, a2
+  stop
+  exact 3, 8
+  exact 4, 1                           # the one of stop
+  exact 5, 8
+  exact 6, 0
+  exact 7, 8
+  exact 8, 0
   csrw  satp, x0
   sfence.vma
   next

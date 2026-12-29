@@ -283,14 +283,16 @@ package lv_pkg;
   `define LV_HPM_N 8
 `endif
   localparam int unsigned HPM_N = `LV_HPM_N;
-  // Events: mhpmevent has EVT_S bits to choose one of EVT_N.  Those below EVT_M can count several in a cycle, the others one: where more
-  // can happen together, lv_ev_ser hands them on one after the other.  The numbers are documented in docs/performance-counters.md and used by
-  // the device tree and by programs: do not change them.
+  // Events: mhpmevent has EVT_S bits to choose one of EVT_N.  Those below EVT_M and the EVT_X in evt_x can count several in a cycle,
+  // the others one.  The numbers are documented in docs/performance-counters.md and used by the device tree and by programs: do not
+  // change them.
   localparam int unsigned EVT_S = 7;
   localparam int unsigned EVT_N = 1 << EVT_S;
   localparam int unsigned EVT_M = 32;
+  localparam int unsigned EVT_X = 6;
   localparam int unsigned EVT_W = (BUS_RD_N > 15) ? 5 : 4;  // the largest ones: reads on the bus, instructions that start (8)
   typedef struct packed {
+    logic [EVT_X-1:0][EVT_W-1:0] more;  // see evt_x
     logic [EVT_N-1:EVT_M]        one;
     logic [EVT_M-1:0][EVT_W-1:0] many;
   } evt_t;
@@ -399,6 +401,28 @@ package lv_pkg;
   EV_XRET = 108,  // MRET and SRET
   EV_INT_WAIT = 109,  // cycles in which an interrupt waits until it is taken
   EV_CBO = 110;  // cache-block operations
+  // Events from EVT_M on that can happen several times in a cycle: their places in evt_t.more, where evt_t.one stays 0
+  localparam int unsigned EVX_LD_WAIT_ST = 0, EVX_LD_WAIT_STA = 1, EVX_DTLB_ST = 2, EVX_DC_PF_USE = 3, EVX_FENCE = 4, EVX_CBO = 5;
+  function automatic logic [EVT_S-1:0] evt_x(input int unsigned k);
+    case (k)
+      EVX_LD_WAIT_ST: return EVT_S'(EV_LD_WAIT_ST);
+      EVX_LD_WAIT_STA: return EVT_S'(EV_LD_WAIT_STA);
+      EVX_DTLB_ST: return EVT_S'(EV_DTLB_ST);
+      EVX_DC_PF_USE: return EVT_S'(EV_DC_PF_USE);
+      EVX_FENCE: return EVT_S'(EV_FENCE);
+      default: return EVT_S'(EV_CBO);
+    endcase
+  endfunction
+  // how often event n has happened
+  function automatic logic [EVT_W-1:0] evt_num(input evt_t e, input logic [EVT_S-1:0] n);
+    logic [EVT_N-1:0] o;
+    logic [EVT_W-1:0] r;
+    o = '0;
+    o[EVT_N-1:EVT_M] = e.one;
+    r = (n < EVT_S'(EVT_M)) ? e.many[n[$clog2(EVT_M)-1:0]] : EVT_W'(o[n]);
+    for (int unsigned k = 0; k < EVT_X; k++) if (n == evt_x(k)) r = r | e.more[k];
+    return r;
+  endfunction
   // What the units report for them, see the end of lv_core.sv.  All of it comes from flip-flops or has little logic behind them.
   typedef struct packed {  // front end
     logic fetch, pf, ic_wait, ic_nobuf, ib_full, tlb, tlb_wait, fix;
@@ -409,11 +433,14 @@ package lv_pkg;
   } ev_rob_t;
   typedef struct packed {  // load/store unit
     logic [DW-1:0] ld_miss, ld_fwd, tlb_ld;  // of the loads that retire
-    logic tlb_st, retry, wait_st, wait_sta, sb_full, amo, sc_fail, fence, cbo;
+    logic [2:0] tlb_st, fence, cbo;  // of the stores, FENCE and cache-block operations that retire
+    logic [NLP-1:0] wait_st, wait_sta;  // of the loads in M4
+    logic retry, sb_full, amo, sc_fail;
   } ev_ls_t;
   typedef struct packed {  // data cache
     logic [NMSHR-1:0] ms;  // miss registers in use
-    logic miss_st, full, pf, pf_use, sb_join, evb_full;
+    logic [PS_N-1:0] pf_use;  // streams whose next line the program has reached
+    logic miss_st, full, pf, sb_join, evb_full;
   } ev_dc_t;
   typedef struct packed {  // page table walker
     logic l2i, l2d, wki, wkd, walk;
