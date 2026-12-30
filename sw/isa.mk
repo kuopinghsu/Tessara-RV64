@@ -1,5 +1,5 @@
 # RISC-V ISA tests (sources: riscv-tests, unpacked in build/dl)
-TESTS  := $(BUILD)/dl/riscv-tests/src
+TESTS  := $(DL)/riscv-tests/src
 ISA_P  := rv64ui rv64um rv64ua rv64uf rv64ud rv64uc rv64mi rv64si rv64uzba rv64uzbb rv64uzbs
 ISA_V  := rv64ui rv64um rv64ua rv64uf rv64ud rv64uc rv64uzba rv64uzbb rv64uzbs
 isa_s   = $(patsubst $(TESTS)/isa/%.S,$(BUILD)/isa/$(1)/%,$(foreach d,$(2),$(wildcard $(TESTS)/isa/$(d)/*.S)))
@@ -8,7 +8,7 @@ isa_s   = $(patsubst $(TESTS)/isa/%.S,$(BUILD)/isa/$(1)/%,$(foreach d,$(2),$(wil
 ISA_NA  := $(BUILD)/isa/p/rv64ui/ma_data $(BUILD)/isa/v/rv64ui/ma_data
 ISA_BIN := $(filter-out $(ISA_NA),$(call isa_s,p,$(ISA_P)) $(call isa_s,v,$(ISA_V)))
 ISA_CF := -march=rv64gc_zba_zbb_zbs_zicond_zicsr_zifencei -mabi=lp64d -static -mcmodel=medany -fvisibility=hidden \
-          -nostdlib -nostartfiles -Wl,--no-warn-rwx-segments -I$(TESTS)/isa/macros/scalar
+          -nostdlib -nostartfiles -Wl,--no-warn-rwx-segments -I$(TESTS)/isa/macros/scalar $(BAREMETAL_CPPFLAGS)
 
 $(BUILD)/isa/p/%: $(TESTS)/isa/%.S
 	@mkdir -p $(@D)

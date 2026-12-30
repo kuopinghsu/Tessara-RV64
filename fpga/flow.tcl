@@ -115,7 +115,9 @@ switch $step {
     close $f
     say "compile: $defs, $mhz MHz"
     run xvlog -nolog -sv --relax -f compile.f              ;# the core uses some signals before their declaration
-    run xelab -nolog -timescale 1ns/1ps -O3 -debug off tb_soc -s tb_soc
+    # Vivado 2024.1 on Windows can fail compiling generated C with parallel elaboration.
+    set elab_threads [expr {$::tcl_platform(platform) eq "windows" ? "off" : "auto"}]
+    run xelab -nolog -timescale 1ns/1ps -O3 --mt $elab_threads -debug off tb_soc -s tb_soc
     say "simulate, the parts of the test at the same time"
     set parts {1 2 3 4 5 6}
     foreach p $parts {                                ;# each in a folder of its own, with a copy of the program xelab has made

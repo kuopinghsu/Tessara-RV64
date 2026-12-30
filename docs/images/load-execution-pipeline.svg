@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="211" viewBox="0 0 760 211">
+  <rect x="1" y="1" width="758" height="209" rx="5" fill="#F3F6F8" stroke="#CBD5DC"/>
+  <g fill="#FFFFFF" stroke="#ABBAC4">
+    <rect x="16" y="25" width="132" height="119" rx="4"/>
+    <rect x="165" y="25" width="132" height="119" rx="4"/>
+    <rect x="314" y="25" width="132" height="119" rx="4"/>
+    <rect x="463" y="25" width="132" height="119" rx="4"/>
+    <rect x="612" y="25" width="132" height="119" rx="4"/>
+  </g>
+  <g fill="#DCE8ED">
+    <rect x="17" y="26" width="130" height="28" rx="3"/>
+    <rect x="166" y="26" width="130" height="28" rx="3"/>
+    <rect x="315" y="26" width="130" height="28" rx="3"/>
+    <rect x="464" y="26" width="130" height="28" rx="3"/>
+    <rect x="613" y="26" width="130" height="28" rx="3"/>
+  </g>
+  <g fill="none" stroke="#12607A" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M149 86h14m-4-4 4 4-4 4m139-4h14m-4-4 4 4-4 4m139-4h14m-4-4 4 4-4 4m139-4h14m-4-4 4 4-4 4"/>
+    <path d="M231 144v24h298v-24"/>
+  </g>
+  <g font-family="Noto Sans, Helvetica, sans-serif" font-size="17" font-weight="bold" text-anchor="middle" fill="#122A39">
+    <text x="82" y="46">RR</text>
+    <text x="231" y="46">M1</text>
+    <text x="380" y="46">M2</text>
+    <text x="529" y="46">M3</text>
+    <text x="678" y="46">M4</text>
+  </g>
+  <g font-family="Noto Sans, Helvetica, sans-serif" font-size="14" text-anchor="middle" fill="#202B35">
+    <text x="82" y="81">Read base</text>
+    <text x="82" y="101">register</text>
+    <text x="231" y="78">Generate address</text>
+    <text x="231" y="98">Drive array index</text>
+    <text x="231" y="118">Wake consumers</text>
+    <text x="380" y="78">Translate address</text>
+    <text x="380" y="98">Read SRAM</text>
+    <text x="380" y="118">Find older stores</text>
+    <text x="529" y="78">Check full tag</text>
+    <text x="529" y="98">Select source</text>
+    <text x="529" y="118">Align and bypass</text>
+    <text x="678" y="78">Write back hit</text>
+    <text x="678" y="98">or record cause</text>
+    <text x="678" y="118">of retry</text>
+  </g>
+  <text x="380" y="190" font-family="Noto Sans, Helvetica, sans-serif" font-size="14"
+        text-anchor="middle" fill="#12607A">Consumers wake before the load hit is confirmed</text>
+</svg>

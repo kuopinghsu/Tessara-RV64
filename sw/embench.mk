@@ -2,7 +2,7 @@
 # github.com/embench/embench-iot in build/dl/embench-iot; its history has both versions.  EMB_VER=2.0: 19 programs with integers
 # (the last commit so far); EMB_VER=1.0: 19 programs, 4 of them with floating point.  EMB_SETS: which compiler flags,
 # -O2 as on the reference platform, and the two other sets of CoreMark.
-EMB_SRC     ?= $(BUILD)/dl/embench-iot
+EMB_SRC     ?= $(DL)/embench-iot
 EMB_VER     ?= 2.0
 EMB_SETS    ?= o2
 EMB_ARGS    ?= --cosim
@@ -21,7 +21,7 @@ EMB_F_o2    := -O2
 # tuning for generic-ooo copies small blocks with misaligned accesses, even with -mstrict-align; the core leaves them to an exception
 # handler, and there is none here.  The P600 series is out of order, too, and has the same rule
 EMB_F_o3    := $(subst generic-ooo,sifive-p600-series,$(CM_F_o3))
-EMB_LINK    := $(CROSS)gcc $(CM_BASE) -static -nostartfiles -Wl,--gc-sections,--no-warn-rwx-segments -T sw/bench/embench/link.ld
+EMB_LINK    := $(CROSS)gcc $(CM_BASE) $(NEWLIB_FLAGS) -static -nostartfiles -Wl,--gc-sections,--no-warn-rwx-segments -T sw/bench/embench/link.ld
 EMB_PORT    := sw/bench/crt.S sw/bench/rt.c sw/bench/embench/boardsupport.c
 EMB_DEP     := $(EMB_S)/ok $(EMB_PORT) sw/bench/embench/link.ld sw/embench.mk sw/coremark.mk
 $(EMB_S)/ok:
@@ -35,7 +35,7 @@ $(EMB_OUT)/$(1)/$(2).elf: $(EMB_DEP)
 endef
 $(foreach s,o2 o3,$(foreach p,$(EMB_P_$(EMB_VER)),$(eval $(call emb_rule,$(s),$(p)))))
 # Clang compiles the programs, everything else and the link are those of GCC
-EMB_INC     := $(RV)/riscv64-unknown-elf/include
+EMB_INC     ?= $(RV)/riscv64-unknown-elf/include
 define emb_clang
 $(EMB_OUT)/clang/$(1).elf: $(EMB_DEP)
 	@mkdir -p $$(@D)/$(1)

@@ -1,0 +1,736 @@
+= Tessara-RV64: 64-bit RISC-V Processor Technical Datasheet
+:doctype: article
+:lang: en
+:pdf-theme: tessara-datasheet-theme.yml
+:product-date: December 2026
+:revdate: {product-date}
+:title-page:
+:toc:
+:toc-title: Table of contents
+:toclevels: 1
+:outlinelevels: 2
+:project-url: https://github.com/kuopinghsu/Tessara-RV64
+:repo: {project-url}/blob/main
+:description: Architecture, configuration, interfaces, benchmarks, and integration reference for the Tessara-RV64 processor core.
+:sectnums:
+:sectnumlevels: 1
+:table-stripes: even
+:table-grid: rows
+:table-frame: none
+:table-caption!:
+
+[[overview]]
+== Processor overview
+
+Tessara-RV64 is a synthesizable, little-endian, single-hart SystemVerilog processor with register renaming, selectable issue order and in-order retirement. One RTL source tree supports one-, two- and four-wide configurations. The four-wide default can issue up to eight operations per cycle across its execution ports.
+
+[cols="2,5",options="header"]
+|===
+| System property | Specification
+| Instruction set | RV64GC, mandatory RVB23U64 and RVB23S64 extensions, plus Zfhmin and optional features described in <<isa>>. Zicclsm depends on firmware.
+| Privilege and addressing | Machine, supervisor and user modes. Sv39, 16-bit ASIDs, 40-bit physical addresses and physical memory protection.
+| On-core memory hierarchy | 32 KiB instruction cache, 16 or 32 KiB default data cache, separate first-level TLBs and a shared second-level TLB.
+| SoC interfaces | One 128-bit AXI4 master, external synchronous SRAM interfaces on `lv_core`, interrupts, timer and RISC-V JTAG debug.
+| Implementation | ASIC reference flow with Nangate45 and FreePDK45. FPGA reference system for the Bochen KU5P board. RTL under Apache License, Version 2.0.
+|===
+
+=== Design boundaries
+
+`lv_core` contains the processor pipeline, privilege state, execution units and memory controllers. Its cache, predictor and second-level TLB arrays use external SRAM ports. `lv_top` instantiates those SRAM macros and adds the JTAG debug module. The surrounding SoC provides the AXI4 interconnect, memory, reset, timer and interrupt sources.
+
+Configuration and interface tables describe the current source defaults. Benchmark tables, layout figures and FPGA resource counts identify the configurations and conditions of the reported runs.
+
+<<<
+
+[[isa]]
+== ISA and privileged architecture
+
+[cols="1,3",options="header"]
+|===
+| RVB23U64 group | Implementation
+| Base and arithmetic | RV64I, M, A (Zalrsc and Zaamo), F, D, C and B (Zba, Zbb, Zbs). The integrated FPU implements standard rounding modes and exception flags.
+| CSRs and counters | Zicsr, Zicntr and Zihpm. Eight event counters are implemented by default. Unimplemented event counters read as zero.
+| Memory and atomics | Ziccif, Ziccrse, Ziccamoa, Za64rs, Zic64b and Zicclsm. LR/SC reserves eight aligned bytes. Atomic operations are supported in cacheable memory. Misaligned ordinary loads and stores trap for firmware emulation.
+| Cache-block operations | Zicbom and Zicboz. Zicbop prefetch hints are accepted without hardware action.
+| Hints and waiting | Zihintntl hints are accepted without hardware action. Zihintpause behaves like a fence. Zawrs waits can complete immediately.
+| Other extensions | Zkt, Zicond, Zimop, Zcmop, Zcb and Zfa.
+|===
+
+[cols="1,3",options="header"]
+|===
+| RVB23S64 addition | Implementation
+| Supervisor execution | Zifencei, Ss1p13, Sstvecd, Sstvala, Sscounterenw and Ssu64xl. Direct and vectored traps are supported. User XLEN is 64 bits.
+| Address translation | Svbare and Sv39. Svade faults on unset accessed or dirty bits. Ssccptr permits cached page tables. Svpbmt supports noncacheable and I/O page types. Svnapot supports 64 KiB contiguous mappings.
+| Invalidation | Svinval is implemented with a full TLB flush at `sfence.inval.ir`. `fence.i` drains earlier stores and invalidates the instruction cache.
+| Timer and profiling | Sstc compares `time` with `stimecmp`. Sscofpmf provides overflow interrupts and privilege filters. Smcntrpmf extends filtering to cycle and instruction counts.
+|===
+
+=== Optional features and integration limits
+
+Zfhmin supports half-precision loads, stores, moves and conversions. Pointer masking supports 0, 7 or 16 high bits through the supported M-, S- and U-mode controls. Ssstrict raises illegal-instruction exceptions for unimplemented encodings and CSR addresses.
+
+The memory hierarchy has no L2 cache or hardware cache coherence. The vector and hypervisor extensions, Smepmp, hardware debug triggers and watchpoints are outside the implemented feature set. Firmware must handle misaligned access traps, including the half-precision cases described in <<integration>>.
+
+See the {repo}/docs/architecture.md#profile-rvb23[extension-by-extension reference] for RTL modules and test coverage.
+
+<<<
+
+[[addressing]]
+== Address translation and protection
+
+[cols="17,43",options="header"]
+|===
+| Software-visible mechanism | Rules
+| `satp` modes | Bare (mode 0) and Sv39 (mode 8). A write selecting an unsupported mode leaves `satp` unchanged. Sv39 uses 16-bit ASIDs.
+| Virtual address and pages | Sv39 requires canonical 39-bit virtual addresses. Noncanonical addresses fault. The translation supports 4 KiB base pages, 2 MiB and 1 GiB superpages, and 64 KiB Svnapot mappings.
+| Page-table access | The hardware walker can read page tables resident in cacheable main memory, including the D-cache. The core does not update PTEs. An access with A clear, or a write with D clear, raises a page fault under Svade.
+| Translation invalidation | `sfence.vma` flushes the TLBs. Under Svinval, `sfence.inval.ir` performs the flush; the other two Svinval operations have no hardware action.
+| Page memory types | Under Svpbmt, NC and IO mappings bypass the caches. Platform I/O below `0x8000_0000` is strongly ordered and cannot be used for instruction fetch.
+| Physical memory protection | TOR and NAPOT regions in multiples of 4 KiB. The first matching entry governs access. Locked entries also apply to M-mode accesses and remain locked until reset. Updating PMP empties the TLBs.
+|===
+
+=== Exceptions and bus responses
+
+Instruction fetch, load, LR, uncached load and page-table read failures can produce access faults. An atomic operation that receives a bus error raises a store access fault without modifying memory. The core does not retain a cache line returned with a read error. See <<axi>> for the distinct reporting behavior of committed stores and writebacks.
+
+Misaligned ordinary memory accesses trap for software emulation. Use standard RISC-V ordering operations around DMA and device interactions. `fence.i` waits for previous stores and flushes the I-cache, including when software changes its own instructions.
+
+=== Pointer masking
+
+The applicable `PMM` field of `mseccfg`, `menvcfg` or `senvcfg` selects no masking, seven ignored high bits or 16 ignored high bits. The remaining address must still be valid. Masking applies to data, atomic and cache operations, with privilege and `MPRV`/`MXR` rules. Instruction fetch, page-table walks and fence operands use unmasked addresses. `mtval` and `stval` report the address after applicable masking.
+
+<<<
+
+[[microarchitecture]]
+== Microarchitecture
+
+.Default four-wide pipeline and execution organization
+image::images/microarchitecture.svg[Block diagram of the fetch and prediction logic, rename and dispatch, execution queues, and retirement,pdfwidth=100%]
+
+[cols="1,4",options="header"]
+|===
+| Stage | Operation
+| F0 / F1 / F2 | Generate the next PC, access the I-cache and predictor SRAMs, look up the ITLB, compare tags and steer fetched halfwords into the instruction buffer.
+| D / RN | Expand compressed instructions, decode, rename architectural registers and allocate branch checkpoints.
+| DS | Allocate reorder buffer, issue queue and load/store queue entries in program order.
+| IS / RR | Wake eligible operations, select the oldest ready operation in each queue, read physical registers and forward results.
+| EX | Execute integer ALU and branch operations. Start multiply, divide and floating-point operations.
+| M1–M4 | Generate addresses, translate through the DTLB, access SRAM, compare tags, forward store data and write back loads.
+| Retirement | Commit in order, report synchronous exceptions precisely, handle interrupts and enqueue committed stores for the data cache.
+|===
+
+Default hit latencies are one cycle for integer ALU operations and three cycles for load to use. Integer multiply and `cpop` take three cycles. Floating-point operation latencies are listed in <<timing>>. Divide and square root use iterative units.
+
+<<<
+
+[[frontend-design]]
+== Fetch and branch prediction design
+
+=== Fetch timing and redirect sources
+
+The front end accesses the I-cache, branch target buffer (BTB) and direction predictor in parallel. The one- and two-wide cores read a 16-byte block. The four-wide core reads two adjacent 16-byte blocks from separate banks, stopping at a predicted taken branch or the cache-line boundary. The instruction buffer tracks halfword validity and instruction boundaries, including a 32-bit instruction that begins in the last halfword of a fetch.
+
+[cols="13,67",options="header"]
+|===
+| Stage | Data path and control
+| F0 | Select the next fetch PC and drive the SRAM addresses and predictor indexes. Prepare the candidate addresses and hashes before the late, one-hot PC selection.
+| F1 | Access the arrays and ITLB. The default 64-entry next-block table uses flip-flops to return an early candidate before the SRAM-backed prediction arrives.
+| F2 | Register array outputs, compare I-cache tags and push valid halfwords. Form the full BTB and TAGE prediction. Correcting the F1 next block costs one bubble in this path.
+| Decode / rename | Expand compressed instructions. Redirect for a direct jump missing from the BTB or, with late redirection enabled, a conditional branch predicted taken by the direction tables.
+| Execute | Resolve the branch and restore its checkpoint on a misprediction. If two branches mispredict in the same cycle, the older branch controls recovery.
+|===
+
+=== Predictor state and training
+
+* *Next-block table and BTB.* The early table remembers previously followed taken targets. The two-way BTB stores the target and position of up to two branches per 16-byte block. A pending BTB write receives a slot after at most 16 cycles of conflict with fetch.
+* *Direction prediction.* The longest matching TAGE history supplies the direction, subject to the weak-new-entry policy, with the base counters as fallback. Default training follows checkpoint release order. A misprediction can allocate longer-history entries. Recent-write tracking lets repeated loop iterations update the latest value of a counter.
+* *Return-address stack.* Branch recovery restores the speculative stack position and top entry. A full restart restores the committed stack when `LV_RAS_COPY` is enabled.
+
+One- and two-wide builds use tagged histories of 8, 18, 36 and 64 bits. The four-wide default uses 8, 14, 26, 46, 80 and 128 bits. The row lookup begins with an older history so that SRAM access starts on time. Tag comparison in F2 includes the newer branch information.
+
+[.fine-print]
+RTL references {repo}/rtl/lv_frontend.sv[lv_frontend], {repo}/rtl/lv_bpu.sv[lv_bpu], {repo}/rtl/lv_icache.sv[lv_icache] and {repo}/rtl/lv_ibuf.sv[lv_ibuf].
+
+<<<
+
+[[retirement-design]]
+== Rename, dispatch and retirement design
+
+=== State ownership
+
+Rename translates integer and floating-point operands through separate map tables. For a destination, it takes a tag from the appropriate circular free list and records the physical tag being replaced. If a younger instruction in the same rename group consumes that destination, rename gives it the new tag immediately. The replaced tag returns to the free list at retirement.
+
+Dispatch allocates reorder-buffer, issue-queue and load/store-queue entries in program order. It accepts a consecutive prefix of a group when only some slots have resources. An instruction can wait in the issue queue after dispatch without changing its position in the reorder buffer.
+
+[cols="20,42,38",options="header"]
+|===
+| State | Speculative copy | Commit or recovery behavior
+| Register mappings | Integer and FP rename maps identify the latest physical result for each architectural register. | A second pair of maps follows retirement. Full recovery restores the committed maps.
+| Register allocation | Circular free lists hand out physical tags. A checkpoint saves the read pointers. | Retirement reclaims superseded tags. Restoring the checkpoint pointers recovers younger allocations after a branch redirect.
+| Branch checkpoints | Allocated for conditional branches and JALR. They preserve rename and predictor recovery state. | Checkpoints release in program order. In the four-wide core, an additional correctly predicted branch can release without training when checkpoint space is low.
+| Reorder buffer | Each entry tracks age, completion status and the PC, register and flag data needed at retirement. | Only a completed prefix can retire. The oldest pending exception is recorded with its cause and fault value.
+| Load/store queues | Allocated at dispatch. Store address and store data become ready independently. | A committed store moves toward the D-cache write buffer or uncached path. Recovery preserves stores that have already committed.
+|===
+
+=== Two recovery paths
+
+* *Branch misprediction.* Recover at resolution without waiting for the branch to reach the reorder-buffer head. Restore its checkpoint, redirect fetch to the resolved target and invalidate younger work by age. Older work remains live.
+* *Architectural event.* A trap, interrupt, return from trap, serializing instruction or memory-order replay waits for the retirement boundary. The reorder buffer records the event in cycle _c_, flushes the pipeline and updates architectural state in _c_ + 1, then redirects fetch in _c_ + 2. This path uses the committed rename state.
+
+[.fine-print]
+RTL references {repo}/rtl/lv_rename.sv[lv_rename], {repo}/rtl/lv_rob.sv[lv_rob], {repo}/rtl/lv_csr.sv[lv_csr] and {repo}/rtl/lv_core.sv[lv_core].
+
+<<<
+
+[[issue-design]]
+== Issue and execution datapaths
+
+=== Selection, wakeup and bypass
+
+Integer queues select their oldest ready entries independently. Memory and FP queues have separate grants. The core distributes instructions among integer queues according to operation class and queue occupancy. Readiness follows the producer's physical tag. Register-file bypass supplies results already on their way to writeback.
+
+ALU consumers wake when their producer is selected. Load consumers wake in M1, before the hit is known. They carry a load-dependency vector (`ldv`) with separate bits for each load port. A miss cancels only the dependent operations. Their issue-queue entries are retained while speculation is outstanding so that those operations can issue again.
+
+[cols="21,37,42",options="header"]
+|===
+| Unit | Datapath | Issue or completion constraint
+| Integer ALU and branch | One ALU per integer queue. Branch execution compares actual direction and target with the prediction. | One ALU result per queue per cycle. The four-wide core resolves up to two branches in queues 0 and 1.
+| Multiply and population count | The pipelined integer multiplier and `cpop` path take three cycles. | Multiplier and divider attach to queue 0, 1 or 2 for the one-, two- or four-wide core respectively.
+| Integer divide | Radix-4 iterative divider skips leading zeros. | One divide at a time. Operands affect latency, and the result stays available until accepted.
+| Floating-point pipelines | Separate single- and double-precision FMA paths, plus conversion and simple-operation pipelines. | Issue reserves the return cycle for a fixed-latency operation. An operation waits if another result already owns that cycle.
+| FP divide and square root | Iterative unit behind `lv_fpu_if`. | Completion uses a done/take handshake. A flush can cancel an in-flight operation.
+|===
+
+=== In-order comparison mode
+
+With `LV_OOO=0`, the core considers the oldest offers across queues and starts an operation only if older operations have already started or are issued with it. The mode caps issue at the configured rename width and disables the dedicated store-address port. If an unconfirmed load misses, younger operations that inherited its dependency return to their queues. This mode retains the existing rename and pipeline machinery.
+
+[.fine-print]
+RTL references {repo}/rtl/lv_iq.sv[lv_iq], {repo}/rtl/lv_exu.sv[lv_exu], {repo}/rtl/lv_rf.sv[lv_rf] and {repo}/rtl/lv_fpu.sv[lv_fpu]. See <<timing>> for configurable FP latencies.
+
+<<<
+
+[[lsu-design]]
+== Load, store and replay design
+
+.Load pipeline and speculative wakeup
+image::images/load-execution-pipeline.svg[Load pipeline from register read through M1 address generation and speculative wakeup, M2 translation and SRAM, M3 result selection, and M4 writeback or replay,pdfwidth=100%]
+
+[cols="16,26,38",options="header"]
+|===
+| Port | Selection | Responsibilities
+| Load port 0 | Oldest eligible queue operation for the port. | Handles general memory issue, load replays, page-table reads and internal atomic work. Reports load exceptions.
+| Load port 1 | Youngest ready load, selected in parallel with port 0. | Overlaps independent loads. Exceptional loads and loads that lose miss allocation retry on port 0.
+| Store-address port | Oldest ready store-address operation in the four-wide default. | Translates and checks store addresses and checks the load queue for ordering violations. It does not read the D-cache arrays. The narrower defaults use port 0.
+|===
+
+=== Forwarding and ordering
+
+Store addresses and data travel independently. M2 searches older store entries using the page offset and prepares candidates. M3 confirms the physical page, byte coverage and readiness. A qualifying store can forward as its data enter the store queue if `LV_FWD_EARLY` is enabled. A conflict without forwardable data causes the load to wait. The default `LV_FWD_SKIP` path can retry a false page-offset match and pass the store after confirming that the physical pages differ.
+
+Loads may execute ahead of unresolved stores. If a younger load consumed stale data, the core requests a memory-order replay. The dependence predictor (`LV_DEP_N`, 64 entries by default) records the distance to the older store so a future instance can wait for its address. Port 0 also handles retries for TLB refills, cache lines and miss registers.
+
+Atomics, cache maintenance and device loads observe oldest-instruction rules. Device stores become visible through the committed store path. A fence occupies a store-queue entry and holds younger loads until earlier stores satisfy its ordering point.
+
+[.fine-print]
+RTL reference {repo}/rtl/lv_lsu.sv[lv_lsu]. The stage diagram shows the nominal load-hit path; stalls and retries extend it.
+
+<<<
+
+[[cache-design]]
+== Cache arrays, refill and eviction design
+
+The D-cache is virtually indexed and physically tagged, with write-back and write-allocate. Keeping each way at 4 KiB lets the array index come from the untranslated page offset. Capacity changes add ways while keeping the set index inside that offset. Each load port has its own replica of the tag and data arrays. Every array write updates all replicas.
+
+[cols="16,35,39",options="header"]
+|===
+| Operation | Resources | Design behavior
+| Load hit | DTLB, low-tag and valid flip-flops, tag/data SRAM, and byte-forward paths. | M2 compares the low tag bits and prepares a one-hot way selection. M3 verifies the remaining physical tag bits while selecting and aligning the data.
+| Miss or line already filling | D-cache miss status holding register (MSHR) and AXI read ID. | A miss allocates an entry if the line is not already in flight. Arriving beats can supply waiting loads before the full line is installed in the array. A cached read uses critical-beat-first WRAP bursts.
+| Victim selection | Per-set tree pseudo-LRU, valid and dirty state and low-tag match. | Fill first uses a way with matching low tag bits, otherwise a free or eligible replacement way. A line acquired by a waiting committed store is protected until its write goes through.
+| Dirty line eviction | Separate eviction buffers and AXI write channels. | The buffer keeps the line until the write response. A refill cannot overtake an outstanding writeback of the same line.
+| Committed store | 16-byte coalescing write-buffer entries and byte masks. | Stores can merge by 16-byte block. Loads see the committed bytes as an overlay while the write buffer drains to the arrays.
+| Prefetch | Stream state, tag probe and free MSHRs. | The default four-stream prefetcher looks ahead by up to six lines. It stays within pages already accessed and leaves a configurable reserve of miss registers for demand traffic.
+|===
+
+=== Array arbitration
+
+The array pipeline advances every cycle. At issue, the arbiter assigns available slots to loads, fill and eviction beats, write-buffer work or prefetch probes. Evictions and probes use replica 0. Urgent background work can delay an incoming load. A fill waiting for an eviction buffer does not itself make the arrays unavailable to loads.
+
+The I-cache uses a separate fill path and its own AXI read ID range. AXI can return different IDs out of order. The bus interface uses IDs to steer beats to the correct fill record and orders transactions to the same cache line. See <<axi>> for the port and burst contract.
+
+[.fine-print]
+RTL references {repo}/rtl/lv_dcache.sv[lv_dcache], {repo}/rtl/lv_icache.sv[lv_icache] and {repo}/rtl/lv_biu.sv[lv_biu].
+
+<<<
+
+[[mmu-design]]
+== Translation and protection datapaths
+
+The front end and load/store unit have independent, fully associative first-level TLBs. Entries record the ASID and global bit. Each active memory pipeline has a data-side lookup port. A first-level lookup reports a hit only if its address and permission checks pass. A permission failure therefore takes the miss path so that a fresh walk can confirm the fault.
+
+[cols="18,33,39",options="header"]
+|===
+| State or phase | Input and ownership | Output and transition
+| First-level lookup | Fetch or LSU supplies virtual address, access type and privilege context. | A hit supplies the translated page and memory type. The physical address then goes through protection and region checks.
+| Miss arbitration | The shared MMU handles one miss at a time and selects a pending data-side request before an instruction-side request. | Latch the virtual page, access type and VM context before reading the shared TLB.
+| Shared TLB read | Read the four-way, SRAM-backed second-level TLB. Valid bits are held separately in flip-flops. | A matching entry can refill the requester. Shared entries are for cacheable 4 KiB pages. Other page sizes and uncached translations use only the first level.
+| Page-table walk | Start at the Sv39 root PPN. Read PTEs through the LSU and D-cache using port 0. | Follow valid nonleaf PTEs for up to three levels. A leaf checks its format, alignment, permissions and A/D bits. Protection or bus failures on the page-table read are reported as access faults.
+| Refill or fault | The walker completes for the requesting side. | The first-level TLB searches for overlapping entries, then replaces them with the new translation. A flush discards an in-flight walk result.
+|===
+
+=== Why translation and protection are separate
+
+TLBs cache address translations and page attributes. PMP checks the resulting physical address independently, including for untranslated accesses and page-table reads. The page walker reads cacheable physical memory and never sets PTE accessed or dirty bits. This lets supervisor software manage A/D state through Svade faults.
+
+Fetch generates the I-cache index before translation completes. The LSU uses the same technique for D-cache addressing and store-queue candidate search. Physical tag and permission checks qualify the outcome before architectural completion. See <<addressing>> for the software-visible fault and invalidation rules.
+
+[.fine-print]
+RTL references {repo}/rtl/lv_tlb.sv[lv_tlb], {repo}/rtl/lv_mmu.sv[lv_mmu] and {repo}/rtl/lv_pmp.sv[lv_pmp].
+
+<<<
+
+[[timing-design]]
+== RTL partitioning and timing strategy
+
+=== Keep late decisions off wide datapaths
+
+[cols="23,38,39",options="header"]
+|===
+| Design point | Implementation | Constraint for RTL changes
+| SRAM boundaries | Array addresses leave the first gates of a stage and SRAM outputs feed registers directly. | Preserve the read capture boundary. If a stage cannot consume the result, reissue the address at the interface.
+| Front-end fanout | Each SRAM group selects its complete next-PC and hash candidates locally through `lv_f0mux`. | Preserve local one-hot selects when integrating memory macros or retiming next-PC paths.
+| Dispatch resource tracking | Free-space counts are registered. Candidate queue tails and allocation outcomes are prepared before the late accept decision. | An entry freed in the current cycle becomes available the next cycle. Preserve the distinction between an early prepared slot and a valid dispatched operation.
+| Physical register files | The ASIC implementation uses 16-register by 16-bit tiles and one-hot read/write structures. Placement organizes the tiles as arrays. | Avoid a common high-fanout select across all tiles. Simulate with `DEFS=+define+LV_RF_TILES` to exercise the tiled implementation.
+| Load bypass | M3 prepares the data result in parallel with hit confirmation. A late miss cancels dependent issue and gates architectural writeback. | Keep the hit signal out of the long bypass datapath. Preserve the load-dependency and cancellation bookkeeping when adding execution queues.
+| Retire and recovery | Commit and full flush are registered together. Branch recovery identifies younger work by age. | Preserve the age boundary across queues and the distinction between speculative, completing and committed operations.
+|===
+
+=== Checks tied to the partition
+
+* `a_early` checks that dispatch's early tag comparisons agree with actual wakeup. `a_tail` checks the prepared queue-pointer updates.
+* `a_fm`, `a_ms` and `a_wm` check early LSU and D-cache comparisons against direct comparisons. The testbench checks for multiple matching D-cache ways.
+* Register-file assertions enforce write-port exclusivity. Lockstep simulation compares architectural retirement with Spike, and the ASIC comparison checks sampled internal states between synthesis and layout.
+
+Changing issue width, array dimensions or floorplan changes physical fanout and timing. Use the placement and extracted timing results for the actual variant rather than extrapolating the historical estimates.
+
+[.fine-print]
+Design notes in the {repo}/docs/architecture.md#rules-that-keep-the-clock-fast[architecture reference]. Implementation entry points are in <<asic-flow>>.
+
+<<<
+
+
+[[configuration]]
+== Core configurations
+
+[cols="4,^1,^1,^1",options="header"]
+|===
+| Default | ISSUE=1 | ISSUE=2 | ISSUE=4
+| Decode, rename and retire per cycle | 1 | 2 | 4
+| Maximum execution issues per cycle | 3 | 5 | 8
+| Fetch bytes per cycle | 16 | 16 | 32
+| Integer issue queues and ALUs | 1 | 2 | 4
+| Branches resolved per cycle | 1 | 1 | 2
+| Reorder buffer entries | 32 | 64 | 128
+| Integer / floating-point physical registers | 64 / 64 | 96 / 64 | 128 / 64
+| Rename checkpoints | 8 | 16 | 32
+| Memory / floating-point issue queue entries | 8 / 8 | 12 / 12 | 24 / 12
+| Load queue entries / load ports | 16 / 1 | 32 / 2 | 32 / 2
+| Dedicated store-address ports | 0 | 0 | 1
+| BTB entries / tagged TAGE tables | 1,024 / 4 | 1,024 / 4 | 2,048 / 6
+| Instruction / data cache (KiB) | 32 / 16 | 32 / 16 | 32 / 32
+|===
+
+=== Build parameters
+
+[cols="12,20,38",options="header"]
+|===
+| Make option | RTL define | Accepted values
+| `ISSUE` | `LV_ISSUE` | 1, 2, 4. Default 4.
+| `OOO` | `LV_OOO` | 0 for in-order issue, 1 for out-of-order issue. Default 1.
+| `ROB` | `LV_ROB_N` | Power of two, 4 to 256 and at least twice `ISSUE`.
+| `BTB` | `LV_BTB_N` | 0 disables the BTB. Otherwise, a power of two from 64 to 16,384.
+| `SQ` | `LV_SQ_N` | Power of two, at least 4 and twice `ISSUE`. The default is 16.
+| `SB` | `LV_SB_N` | 0 disables the store buffer. Otherwise, a power of two from 2 to 64. Default 8.
+| `DC` | `LV_DC_WAYS` | 16, 32 or 64 KiB, mapped to 4, 8 or 16 ways.
+|===
+
+Use the same configuration in the simulator, SRAM wrapper and implementation flow. The ASIC floorplans support selected SRAM shapes, and the FPGA four-wide build applies its own size reductions.
+
+<<<
+
+[[advanced]]
+== Advanced RTL parameters
+
+Defaults separated by slashes correspond to `ISSUE=1`, `ISSUE=2` and `ISSUE=4`. Define these values for the full SystemVerilog compilation. Parameter and port types are in {repo}/rtl/lv_pkg.sv[`lv_pkg.sv`].
+
+[cols="24,16,40",options="header"]
+|===
+| Macro | Default | Definition and constraints
+| `LV_NPI`, `LV_NPF` | 64/96/128, 64 | Physical register counts. Multiples of 16 from 48 to 128.
+| `LV_NSNAP`, `LV_LQ_N` | 8/16/32, 16/32/32 | Checkpoints and load queue entries. Powers of two. Checkpoints ≥ 4, load queue ≥ 8 and ≥ twice the issue width.
+| `LV_IQ_INT`, `LV_IQ_MEM`, `LV_IQ_FP` | 12, 8/12/24, 8/12/12 | Entries in each integer, memory and floating-point issue queue.
+| `LV_IQ_INT_E`, `LV_IQ_MEM_E`, `LV_IQ_FP_E` | 1/2/1, 1/2/2, 1/2/2 | Number of instructions each queue can accept per cycle.
+| `LV_NLP`, `LV_NSP` | 1/2/2, 0/0/1 | Load ports and dedicated store-address port. In-order issue disables the dedicated store port.
+| `LV_NB_N`, `LV_TG_N`, `LV_GHR_W` | 64, 4/4/6, 64/64/128 | Next-block table entries (power of two), tagged predictor tables (4–6) and history length (32–256 bits).
+| `LV_TG_AGE`, `LV_BR_LATE` | 4, 1 | Predictor useful-entry aging (0–8) and late redirection from decode.
+| `LV_TRN_ORD`, `LV_TRN_LAST`, `LV_RAS_COPY` | 1, 2, 1 | In-order predictor training, remembered writes (0–4) and committed return-stack copy.
+| `LV_IC_WAYS`, `LV_DC_WAYS` | 8, 4/4/8 | Cache associativity. I-cache ways are a power of two. D-cache takes 4, 8 or 16 ways. Each way is 4 KiB.
+| `LV_MSHR_N`, `LV_EV_N` | 8, 4 | Data-cache miss registers (4, 8 or 16) and evict buffers (2 or 4). With 16 miss registers, AXI IDs widen to five bits.
+| `LV_PS_N`, `LV_PS_DEG`, `LV_PS_FREE` | 4, 6, 2 | D-cache prefetch streams (power of two, ≥ 2), look-ahead (1–15 lines) and free miss registers required before prefetch.
+| `LV_IC_FB_N`, `LV_IC_PF_N` | 2, 1 | I-cache fill buffers (2 or 4) and prefetch distance (at most one fewer).
+| `LV_PMP_N`, `LV_HPM_N` | 16, 8 | Writable PMP entries (1–64) and event counters (1–29).
+| `LV_RF_LUTRAM`, `LV_MUL_DSP` | 0, 0 | Set to 1 in FPGA builds to use LUT RAM for the register files or DSPs for integer multipliers.
+|===
+
+Changing `LV_BTB_N` or `LV_IC_WAYS` can require corresponding changes to `lv_top` and the SRAM definitions. Keep cache ways within the untranslated 4 KiB page offset. See <<timing>> for the floating-point latency parameters and the {repo}/docs/interfaces.md#options[complete parameter notes] for tuning details.
+
+<<<
+
+[[memory]]
+== Memory hierarchy and SRAM ports
+
+[cols="12,38",options="header"]
+|===
+| Structure | Organization
+| Instruction cache | 32 KiB, 8-way set associative, 64-byte lines, two fill buffers and next-line prefetch. Four-wide fetch uses two 16-byte banks.
+| Data cache | Write-back, 64-byte lines, 4/4/8 ways, eight miss registers and four eviction buffers. A four-stream prefetcher runs ahead by up to six lines by default.
+| Load and store buffers | Load queue depth follows the issue width. 16 store queue entries are followed by an eight-entry, 16-byte-per-entry coalescing buffer.
+| Translation | Sv39 with 4 KiB, 2 MiB and 1 GiB pages, plus 64 KiB Svnapot. 16-entry ITLB, 32-entry DTLB and a shared 512-entry, four-way second-level TLB.
+| Physical protection | 16 PMP entries by default, with 4 KiB minimum region granularity. Fetch and memory ports have protection checks.
+|===
+
+=== Default four-wide logical arrays
+
+`lv_core` drives `sram_<name>_req` and receives `sram_<name>_rd`. `lv_top` wraps those ports with OpenRAM-compatible macros. Counts include banks and load-port copies where indicated.
+
+[cols="122,100,130,90,290",options="header"]
+|===
+| Array | Count | Words × bits | Type | Write mask / organization
+| `ic_tag` | 1 | 64 × 224 | 1RW | Per way, 28 bits per group.
+| `ic_dat` | 2 × 8 | 128 × 128 | 1RW | Full word. One array per bank and way.
+| `dc_tag` | 2 × 2 | 64 × 80 | 1RW | Per way, 20 bits per group. One copy per load port.
+| `dc_dat` | 2 × 8 | 256 × 128 | 1RW | Per byte. One copy per load port.
+| `stlb` | 1 | 128 × 280 | 1RW | Per way, 70 bits per group.
+| `btb` | 2 × 2 | 512 × 59 | 1R1W | Full word. Indexed by bank and way.
+| `bht` | 2 | 2,048 × 8 | 1R1W | Per two-bit counter. One per bank.
+| `tage` | 2 × 6 | 512 × 16 | 1R1W | Full word. Indexed by bank and tagged table.
+|===
+
+One- and two-wide configurations use one instruction bank, eight `ic_dat` arrays of 256 × 128 bits, two BTB arrays, one BHT array and four TAGE arrays. With a 16 KiB data cache each load-port copy uses one tag array and four data arrays.
+
+<<<
+
+[[timing]]
+== SRAM and execution timing
+
+.Read timing at the logical SRAM interface
+image::images/sram-read-timing.svg[Timing waveform showing request sampling at rising edge n and data capture at rising edge n plus two,pdfwidth=100%]
+
+The macro samples the inputs at the rising clock edge. Read data from a request in cycle _n_ must be valid at the capture edge of cycle _n_ + 2. The core registers the result directly. The waveform shows the functional timing contract. Physical setup, hold and clock limits depend on the selected implementation.
+
+[cols="23,77",options="header"]
+|===
+| Interface rule | Requirement
+| 1RW | `en` with `we=0` initiates a read. `en` with `we=1` writes only enabled mask groups. Data returned after a write is unused.
+| 1R1W | A read and write can occur in the same cycle at different addresses. The core avoids a read and write to the same word.
+| D-cache copies | Writes update both copies together with matching address, data and masks. Reads and these writes are mutually exclusive. A suitable dual-RW macro can replace the two copies.
+| Initialization | Data arrays require no reset. Core flip-flops track validity. The BTB is cleared by the core during approximately the first 1,000 cycles after reset.
+|===
+
+=== Floating-point unit contract
+
+[cols="22,^10,^10,28",options="header"]
+|===
+| Operation class | Single | Double | RTL parameters
+| Add, subtract, multiply and FMA | 4 | 5 | `LV_FP_LAT_FMA_S`, `LV_FP_LAT_FMA_D`
+| Conversion | 3 | 3 | `LV_FP_LAT_CONV_S`, `LV_FP_LAT_CONV_D`
+| Compare, classify, min/max and moves | 2 | 2 | `LV_FP_LAT_MISC_S`, `LV_FP_LAT_MISC_D`
+| Divide and square root | Variable | Variable | `div_done` / take handshake
+|===
+
+Set each fixed latency to 2–8 cycles. A request at _t_ returns `rsp_data` and `rsp_flags` at _t_ + _L_ − 1. Fixed-latency units have no stall input. Divide results remain valid until taken. `div_kill` cancels a divide. Single and half precision use 64-bit NaN boxing.
+
+<<<
+
+[[axi]]
+== AXI4 memory interface
+
+The core provides one AXI4 master with a 128-bit data bus, a 40-bit address bus and four ID bits by default. Four 16-byte beats form a 64-byte cache line. With 16 D-cache miss registers the bus uses five ID bits.
+
+[cols="24,33,63",options="header"]
+|===
+| AXI ID | Traffic | Transfer contract
+| 0–3, 12–15 | D-cache line reads | Four beats, WRAP burst, critical beat first. IDs identify miss registers. D-cache line writes use IDs 0–3 for evict buffers.
+| 4–7 | I-cache line reads | Four beats, WRAP burst. IDs identify fill buffers.
+| 8 | Uncached reads/writes | Naturally aligned single beats. Accept access sizes of 1, 2, 4 or 8 bytes, including Svpbmt accesses within the DRAM aperture.
+|===
+
+At most one read and one write are open per ID. Different IDs may complete out of order, and independent reads and writes may pass each other. The default supports 11 outstanding reads and five outstanding writes. `SLVERR` or `DECERR` on a read raises an access fault for the affected read. Write responses do not report errors architecturally. A store whose cache-line read allocation fails can be lost without a trap.
+
+=== Channel signals
+
+The names below omit the common `m_` prefix. Directions are relative to `lv_core` or `lv_top`. Each channel transfers on a rising edge when its VALID and READY are both asserted. The sender holds its payload stable until the transfer.
+
+[cols="1.3,2.2,4.5",options="header"]
+|===
+| Channel | Output from core | Input to core
+| Read address (AR) | `arvalid`, `araddr` (40), `arid` (4 or 5), `arlen` (8), `arsize` (3), `arburst` (2) | `arready`
+| Read data (R) | `rready` | `rvalid`, `rdata` (128), `rid` (4 or 5), `rresp` (2), `rlast`
+| Write address (AW) | `awvalid`, `awaddr` (40), `awid` (4 or 5), `awlen` (8), `awsize` (3), `awburst` (2) | `awready`
+| Write data (W) | `wvalid`, `wdata` (128), `wstrb` (16), `wlast` | `wready`
+| Write response (B) | `bready` | `bvalid`, `bid` (4 or 5), `bresp` (2)
+|===
+
+A line read sets `arlen=3`, `arsize=4` and `arburst=WRAP`. For a request starting at offset `0x20` of a line, the associated beats are at offsets `0x20`, `0x30`, `0x00` and `0x10`. The fourth beat asserts `rlast`. Line writes use `awburst=INCR`, `awlen=3` and `awsize=4`. Uncached accesses use `INCR` with length zero.
+
+<<<
+
+[[control]]
+== Clock, reset, interrupts and debug
+
+[cols="2,4",options="header"]
+|===
+| Signal group | SoC connection
+| `clk`, `rst_n`, `dbg_rst_n` | Core clock, active-low core reset and separate active-low debug power-on reset. Honor `ndmreset` when generating system/core reset.
+| `boot_pc`, `dram_end` | 40-bit reset fetch address and first address above main memory. Keep the reset fetch address inside executable memory.
+| `mtime` | 64-bit time counter input for `time` and the Sstc timer comparison.
+| `irq_msip`, `irq_mtip`, `irq_meip`, `irq_seip` | Level-sensitive software, timer and external interrupts. The core uses two-flop synchronizers.
+| `wfi_idle`, `dbg_clk_req` | WFI idle status and asynchronous debug clock request. Gate the clock only when no bus transfer is active and the debug clock request is low.
+| `jtag_tck`, `jtag_tms`, `jtag_tdi`, `jtag_trst_n`, `jtag_tdo`, `jtag_tdo_oe` | JTAG TAP signals. Connect output enable as required by the board or pad interface.
+| `dbg_req`, `dbg_rsp` | Debug request and response structures on `lv_core`. `lv_top` connects them to `lv_dbg` and exposes JTAG instead.
+| `trace*`, `perf` | Optional commit, trap, store and event instrumentation on the core. `lv_top` omits the trace ports.
+|===
+
+=== Debug interface behavior
+
+The integrated one-hart module follows the RISC-V External Debug Specification 1.0. It supports halt requests, single stepping, software breakpoints and register access. A halted hart can execute code in the four-word program buffer to access memory with normal core address and protection checks. Performance counters stop in debug mode. The external `mtime` source keeps running.
+
+JTAG TCK is sampled against the core clock. Keep TCK high for at least four core clocks and low for more than four plus the pad, cable and probe delays. Restore the core clock at least three core cycles before the next TCK edge after `dbg_clk_req`. The reference target uses a TCK rate at most one twentieth of the core clock.
+
+The JTAG/debug power-on reset is independent of core reset. Keep the debug reset deasserted during a debugger-requested core reset if the debug session should remain connected.
+
+<<<
+
+[[integration]]
+== SoC integration and firmware
+
+.Logical core-to-SoC interfaces
+image::images/soc-integration.svg[Diagram showing Tessara-RV64 connected to SRAM, AXI4, clock and reset, and system control,pdfwidth=93%]
+
+=== Integration sequence
+
+. Compile `rtl/files.f` in order. Use `lv_core` for custom SRAMs or add `rtl/lv_top.sv` for the OpenRAM-compatible wrapper. Define `SYNTHESIS` for synthesis and set the `LV_*` options globally.
+. Match SRAM banking, write masks, read timing and port types to <<memory>> and <<timing>>. Replace or adapt the reference macros when changing shapes.
+. Connect AXI to the interconnect and verify WRAP bursts, ID ordering, byte strobes, response errors and back pressure. Address space below `0x8000_0000` is strongly ordered uncached I/O. Memory from this base up to `dram_end` is cacheable by default. Addresses beyond the aperture fault.
+. Connect boot memory, reset control, interrupt controller, timer and debug. Keep the core clock running during bus activity. Interrupts, debug requests and timer ticks used by Sstc must restart a gated core clock.
+. Describe implemented extensions, memory and devices in the device tree or equivalent firmware description. The simulated UART, interrupt controllers, DMA and DDR5 controller are testbench models. Use SoC peripherals or the FPGA reference implementations where applicable.
+. Validate reset entry, instruction fetch, memory operations, timer and interrupts, external debug, and a software workload in the intended configuration.
+
+=== Firmware and coherency
+
+After reset, all PMP entries are off, so machine-mode firmware must grant S/U-mode memory access before transferring control. Firmware configures `medeleg` and `mideleg`, enables supervisor timer and Svpbmt support in `menvcfg`, and configures counter and cache-block access for lower privilege levels. Ordinary misaligned accesses trap for firmware or kernel emulation. Keep half-precision data naturally aligned and consult the {repo}/docs/architecture.md#limits[OpenSBI/Linux compatibility notes] before supporting misaligned `flh` or `fsh`.
+
+DMA is noncoherent. Use cache clean, flush or invalidate operations with suitable ordering and ownership transitions, or place shared buffers in noncacheable mappings. Exercise real DMA traffic during SoC verification.
+
+<<<
+
+[[benchmarks]]
+== Benchmark matrix
+
+Reported RTL simulation with Verilator and GCC 15.2. The fixed memory model starts read data after 60 cycles and supplies one 16-byte beat per cycle. The historical matrix uses four D-cache miss registers, and its four-wide configuration uses 16 KiB D-cache and shares the store-address port. CoreMark uses the 2K dataset and ten iterations.
+
+[cols="235,>125,>100,>100,>100",options="header"]
+|===
+| Workload | Instructions | 1-wide IPC | 2-wide IPC | 4-wide IPC
+| CoreMark `-O2` | 2,980,778 | 0.98 | 1.74 | 2.45
+| CoreMark `-O3` | 2,814,539 | 0.98 | 1.71 | 2.38
+| Dhrystone | 144,519 | 0.99 | 1.80 | 2.56
+| median | 3,995 | 0.74 | 1.07 | 1.43
+| multiply | 23,611 | 1.00 | 1.99 | 3.44
+| qsort | 122,911 | 0.54 | 0.67 | 0.74
+| rsort | 146,578 | 0.94 | 1.68 | 1.94
+| towers | 3,246 | 0.89 | 1.28 | 1.19
+| vvadd | 2,411 | 0.99 | 1.96 | 3.77
+| memcpy | 5,515 | 0.40 | 0.49 | 0.48
+| mm | 24,480 | 1.00 | 1.52 | 1.55
+| spmv | 28,797 | 0.82 | 1.38 | 1.67
+|===
+
+[cols="365,>100,>100,>100",options="header"]
+|===
+| Reported metric | 1-wide | 2-wide | 4-wide
+| CoreMark/MHz, GCC `-O2` | 3.28 | 5.84 | 8.23
+| CoreMark/MHz, tuned GCC `-O3` | 3.47 | 6.07 | 8.46
+| CoreMark/MHz, Clang | 4.34 | 7.39 | 10.50
+| Dhrystone DMIPS/MHz | 1.96 | 3.55 | 5.05
+| Embench-IoT 2.0, Cortex-M4 = 1.00 | 1.52 | 2.58 | 3.68
+| 12-program speed, 2-wide = 1.00 | 0.62 | 1.00 | 1.27
+| Linux boot and self-test IPC | 0.56 | 0.73 | 0.83
+|===
+
+[.fine-print]
+CoreMark scores are simulation results below the benchmark's required minimum elapsed run time. Dhrystone uses the repository's Zbb-optimized library routines. Embench and the 12-program speed are equal-frequency geometric means. See the {repo}/docs/benchmarks.md[benchmark report] for workload, toolchain and configuration notes.
+
+<<<
+
+[[memory-performance]]
+== Memory performance and profiling
+
+The two-wide DDR5-4800B experiments compare the fixed-latency model with a DDR5 controller model as the core clock varies. Throughput below is in bytes per core cycle. The clock sweep explores memory sensitivity at hypothetical core clocks.
+
+.Reported DDR5 load-to-use latency for the two-wide core
+image::images/ddr5-latency.svg[Bar chart showing 74 cycles for fixed latency and 50, 72, 126 and 180 cycles for DDR5 at 600 MHz, 1 GHz, 2 GHz and 3 GHz,pdfwidth=100%]
+
+[cols="23,>10,>10,>10,>10,>10",options="header"]
+|===
+| Bytes per cycle | Fixed | 600 MHz | 1 GHz | 2 GHz | 3 GHz
+| Read | 3.16 | 4.04 | 3.42 | 2.04 | 1.46
+| Write | 1.72 | 2.21 | 1.95 | 1.19 | 0.85
+| `memcpy` | 1.20 | 1.32 | 1.00 | 0.61 | 0.43
+|===
+
+At equal clock frequency, the geometric mean speedup from out-of-order issue was 6%, 30% and 48% for one-, two- and four-wide configurations respectively. CoreMark benefitted more than memory-bound workloads. In the DDR5 sweep, `memcpy`, `spmv` and `rsort` were more sensitive to memory latency than CoreMark.
+
+=== Performance monitoring
+
+The default PMU exposes eight 64-bit `mhpmcounter` registers and 105 selectable events. `mhpmevent` selects the event and filters by privilege mode. `mcountinhibit` controls counting, and `scountovf` exposes overflow status to permitted S-mode software. Configured overflows can raise interrupt 13.
+
+Measure `cycle` and `instret` with dispatch slot, branch and cache-miss events to distinguish execution throughput from front-end, branch and memory bottlenecks. For event numbers, SBI configuration and Linux `perf` usage, see the {repo}/docs/performance-counters.md[PMU reference].
+
+<<<
+
+[[asic-flow]]
+== ASIC synthesis and place-and-route
+
+Use GNU Make and Docker with Linux containers on Linux, Windows or macOS. Set `PDK` to the Nangate45 platform directory from OpenROAD-flow-scripts. The repository includes the reference OpenRAM macro files under `syn/lib`.
+
+[source,shell]
+----
+make -C syn tools
+make syn-check
+make synth ISSUE=2
+make pnr ISSUE=2 FROM=netlist TO=drc
+make compare ISSUE=2
+----
+
+Synthesis converts SystemVerilog with sv2v, elaborates and maps with Yosys, and extracts timing and cell sizing using the Nangate45 library. SRAM macros remain black boxes with Liberty timing models. Synthesis produces `syn/build/synth_i2/netlist.json`, `sized.txt` and `timing.txt`.
+
+[cols="17,43",options="header"]
+|===
+| Place-and-route steps | Tool work and outputs
+| `netlist` | Convert the sized synthesis netlist to a layout netlist with the SRAM macros and cell library.
+| `floorplan`, `place` | Set die outline, pins, power grid and macro placement. Place and legalize standard cells and register-file arrays.
+| `opt`, `cts` | Buffer and repair long wires, build and balance the clock tree, and repair setup/hold timing.
+| `pull`, `limits` | Move timing-critical cells closer and repair paths, loads and SRAM clock limits.
+| `groute`, `route` | Run global and detailed routing with OpenROAD.
+| `finish` | Extract parasitics, check timing and write DEF, SPEF and the final Verilog netlist.
+| `gds`, `drc` | Stream out GDS and run KLayout FreePDK45 device, wiring and antenna checks.
+|===
+
+Default layout results are in `syn/build/pnr_i2` for `ISSUE=2`. Use `FROM` and `TO` to resume at a step with its prerequisite output. `PERIOD_PS` defaults to 1,667 ps and `MEM` controls per-container memory. Global routing needs roughly 10 GB. `make compare` compares the layout and synthesis netlists under sampled internal states. Use `make -C syn sram` and `make -C syn lib` when changing macro shapes.
+
+See the {repo}/docs/layout.md[ASIC layout guide] for container setup, SRAM characterization and per-stage options.
+
+<<<
+
+[[asic-results]]
+== ASIC characterization and constraints
+
+.Historical placement for the one-, two- and four-wide implementations at a common scale
+image::floorplan.png[Reference floorplans showing standard cell placement and SRAM macro locations for the three core widths,pdfwidth=72%,align=center]
+
+[cols="31,>10,>10,>10",options="header"]
+|===
+| Nangate45 reference estimate | 1-wide | 2-wide | 4-wide
+| Estimated frequency (MHz) | 612 | 620 | 608
+| CoreMark `-O2` at that frequency | 2,010 | 3,620 | 5,000
+| CoreMark power at 600 MHz (mW) | 642 | 895 | 1,408
+| Die area (mm²) | 3.88 | 5.00 | 8.49
+| Standard cell area (mm²) | 0.91 | 1.27 | 1.97
+| SRAM macro area (mm²) | 2.07 | 2.53 | 3.79
+| CoreMark per mW at 600 MHz | 3.06 | 3.92 | 3.51
+|===
+
+These are typical-corner (1.1 V, 25 °C), post-CTS, pre-route estimates. The runs used a 16 KiB D-cache at every width and predate some ISA and load/store additions. Power comes from CoreMark gate-simulation activity and modeled SRAM energy. The reference platform is for research. Production qualification requires implementation-specific timing, physical verification and characterization.
+
+=== SRAM clock duty cycle
+
+The reference OpenRAM macros precharge during the high phase and start access on the falling edge. The nominal high phase is 600 ps (580 ps for four-wide). The slowest macro needs about 0.95 ns from the falling edge. Verify clock phase, load and setup/hold at the target corner.
+
+<<<
+
+[[fpga]]
+== FPGA reference system
+
+The Bochen KU5P target uses the Xilinx `xcku5p-ffvb676-2-i`. The reference system includes a 32-bit DDR4 interface, timer, interrupt controller, UART, JTAG debug and boot firmware. The core's 128-bit AXI4 interface crosses to the DDR4 controller through an asynchronous FIFO.
+
+[source,shell]
+----
+make fpga-sim ISSUE=2
+make fpga ISSUE=2
+make fpga-prog ISSUE=2
+make fpga-run ISSUE=2 PROG=program.elf
+----
+
+Run these targets with Vivado on Linux or Windows. The two-wide bitstream is `fpga/build/xcku5p_i2/xcku5p_i2.bit`. `MHZ` sets the core clock and `DC` sets data-cache capacity. The FPGA target defaults to a 16 KiB D-cache. The four-wide FPGA build reduces queue, register and checkpoint sizes, miss registers and eviction buffers, and shares the store-address port.
+
+[cols="3,>1,>1,>1",options="header"]
+|===
+| Earlier implementation at 100 MHz | 1-wide | 2-wide | 4-wide, reduced
+| System LUTs | 83,566 | 144,385 | 179,377
+| LUT utilization | 39% | 67% | 83%
+| CLB utilization | 63% | 94% | 99%
+| 36 Kb block RAMs | 78 | 86 | 101.5
+| DSP slices | 30 | 30 | 30
+|===
+
+[.fine-print]
+These Vivado 2024.1 measurements predate several current RTL features. The four-wide build needs current place-and-route verification. DDR4 calibration, hardware programming/loader paths and board debug also require hardware validation.
+
+[cols="33,67",options="header"]
+|===
+| Address | FPGA SoC mapping
+| `0x0010_0000` / `0x0010_1000` | Test finisher and system information.
+| `0x0200_0000` / `0x0c00_0000` | CLINT and PLIC. The UART is PLIC source 10.
+| `0x1000_0000` | 16550-compatible UART, 115200 baud, 8N1.
+| `0x8000_0000` / `0xc000_0000` | 1 GiB mapped DDR4 and 32 KiB boot memory.
+|===
+
+Use the board DEBUG USB-C port for FPGA programming and the J7 header for core debug with OpenOCD/GDB. At a 100 MHz core clock the documented TCK limit is 5 MHz. See the {repo}/docs/fpga.md[FPGA guide] for pin assignments, board variants and loading procedures.
+
+<<<
+
+[[validation]]
+== Verification and bring-up checklist
+
+=== Reference verification
+
+[cols="17,43",options="header"]
+|===
+| Target | Coverage
+| `make sim`, `make sim-run` | Build and run the Verilator simulator. Add `--cosim` to compare instruction retirement with Spike. Windows uses the shared Docker image.
+| `make isa`, `make archtest` | ISA and architecture suites. The architecture tests use the project's configured Spike reference and document their deviations from the official test flow.
+| `make directed`, `make stress` | Directed corner cases and randomized instruction, memory, trap and interrupt sequences.
+| `make fpu`, `make csr`, `make jtag` | SoftFloat comparisons, CSR checks and debug tests.
+| `make linux-test COSIM=1` | Boot the Linux reference image, run its self-test and power off with instruction comparison enabled.
+| `make fpga-sim`, `make compare` | Exercise the Vivado SoC model or compare layout and synthesis netlists respectively.
+|===
+
+=== Integrator acceptance points
+
+* Record the RTL revision, core and SRAM configuration, memory map, reset and clock design, tool versions and deviations from the reference build.
+* Test SRAM masks and all banks, contention, reset initialization and read capture. Verify AXI back pressure, bursts, out-of-order completion by ID, uncached accesses and error handling.
+* Verify trap delegation, page faults and address-space changes, interrupts, PMP regions, noncoherent DMA and timer wake-up from WFI.
+* Exercise halt, single-step, program-buffer access and reset through JTAG. Memory access through the program buffer requires a halted hart.
+* Re-run workload benchmarks with the production firmware, memory latency, cache configuration and compiler. For ASIC or FPGA closure, verify the implementation timing and constraints at the intended clocks and corners.
+
+=== Source references
+
+[cols="33,87",frame=none,grid=rows]
+|===
+| {repo}/docs/architecture.md[Architecture] / {repo}/docs/interfaces.md[Interfaces] | ISA coverage, pipeline, RTL options, SRAM, FPU and external ports.
+| {repo}/docs/benchmarks.md[Benchmarks] / {repo}/docs/performance-counters.md[PMU] | Workload metrics, power, area, event IDs and profiling techniques.
+| {repo}/docs/layout.md[ASIC layout] / {repo}/docs/fpga.md[FPGA] | Tool flows, implementation results, board wiring and timing.
+| {repo}/README.md[Project README] / {repo}/LICENSE[License] | Build environment, reported verification and licensing.
+|===

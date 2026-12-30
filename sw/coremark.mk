@@ -1,7 +1,8 @@
-# CoreMark (EEMBC), 2K performance run.  Sources: build/dl/coremark.  The copy used so far
+# CoreMark (EEMBC), 2K performance run. Sources: build/dl/coremark or the Windows Docker image. The copy used for the reference results
 # has two edits in core_main.c, both outside of the timed part: no error for runs below
 # 10 seconds, and one more output line.  The port is in sw/bench/coremark.
-CM_SRC   ?= $(BUILD)/dl/coremark
+CM_LOCAL := $(DL)/coremark
+CM_SRC   ?= $(if $(wildcard $(CM_LOCAL)),$(CM_LOCAL),$(or $(CM_BUNDLED_SRC),$(CM_LOCAL)))
 CM_ITER  ?= 10
 CM_OUT   := $(BUILD)/coremark
 CM_BASE  := -march=rv64gc_zba_zbb_zbs_zicond_zicsr_zifencei -mabi=lp64d -mcmodel=medany
@@ -13,9 +14,9 @@ CM_F_o3  := -O3 -mtune=generic-ooo -funroll-loops -finline-functions -finline-li
 define cm_rule
 $(CM_OUT)/coremark_$(1)_$(CM_ITER).elf: $(CM_C) $(CM_SRC)/coremark.h sw/bench/coremark/core_portme.h sw/bench/crt.S sw/bench/rt.c sw/coremark.mk
 	@mkdir -p $(CM_OUT)
-	@$(CROSS)gcc $(CM_BASE) -O2 -fno-builtin -fno-tree-loop-distribute-patterns -w -c sw/bench/rt.c -o $(CM_OUT)/rt_$(1).o
+	@$(CROSS)gcc $(CM_BASE) $(BAREMETAL_CPPFLAGS) -O2 -fno-builtin -fno-tree-loop-distribute-patterns -w -c sw/bench/rt.c -o $(CM_OUT)/rt_$(1).o
 	@$(CROSS)gcc $(CM_BASE) $(CM_F_$(1)) -fno-common -fno-builtin-printf -w -static -nostdlib -nostartfiles -Wl,--no-warn-rwx-segments -DITERATIONS=$(CM_ITER) \
-	  -DCOMPILER_FLAGS='"$(CM_F_$(1))"' -I$(TESTS)/env -I$(CM_SRC) -Isw/bench/coremark -T$(BSRC)/common/test.ld sw/bench/crt.S $(CM_C) $(CM_OUT)/rt_$(1).o -lgcc -o $$@
+	  -DCOMPILER_FLAGS='"$(CM_F_$(1))"' $(BAREMETAL_CPPFLAGS) -I$(TESTS)/env -I$(CM_SRC) -Isw/bench/coremark -T$(BSRC)/common/test.ld sw/bench/crt.S $(CM_C) $(CM_OUT)/rt_$(1).o -lgcc -o $$@
 endef
 $(foreach s,$(CM_SETS),$(eval $(call cm_rule,$(s))))
 # The third set is for Clang with the RISC-V target, which the one of Xcode does not have.  CLANG=path for another one, CLANG= to
@@ -26,7 +27,7 @@ CM_CLANG   := $(CLANG) --target=riscv64-unknown-elf $(CM_BASE) $(CM_F_clang) -ff
 CM_CL_O    := $(CM_OUT)/clang_$(CM_ITER)
 $(CM_OUT)/coremark_clang_$(CM_ITER).elf: $(CM_C) $(CM_SRC)/coremark.h sw/bench/coremark/core_portme.h sw/bench/crt.S sw/bench/rt.c sw/coremark.mk
 	@mkdir -p $(CM_CL_O)
-	@$(CROSS)gcc $(CM_BASE) -O2 -fno-builtin -fno-tree-loop-distribute-patterns -w -c sw/bench/rt.c -o $(CM_CL_O)/rt.o
+	@$(CROSS)gcc $(CM_BASE) $(BAREMETAL_CPPFLAGS) -O2 -fno-builtin -fno-tree-loop-distribute-patterns -w -c sw/bench/rt.c -o $(CM_CL_O)/rt.o
 	@for c in $(CM_C); do $(CM_CLANG) -DITERATIONS=$(CM_ITER) -DCOMPILER_FLAGS='"$(CM_F_clang)"' -I$(TESTS)/env -I$(CM_SRC) -Isw/bench/coremark \
 	  -c $$c -o $(CM_CL_O)/$$(basename $$c .c).o || exit 1; done
 	@$(CROSS)gcc $(CM_BASE) -static -nostdlib -nostartfiles -Wl,--no-warn-rwx-segments -I$(TESTS)/env -T$(BSRC)/common/test.ld sw/bench/crt.S \

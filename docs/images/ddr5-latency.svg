@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="263" viewBox="0 0 760 263">
+  <rect x="1" y="1" width="758" height="261" rx="5" fill="#F3F6F8" stroke="#CBD5DC"/>
+  <g fill="none" stroke="#CBD5DC" stroke-width="1">
+    <path d="M104 38v180m144-180v180m144-180v180m144-180v180m144-180v180"/>
+  </g>
+  <g font-family="Noto Sans, Helvetica, Arial, sans-serif" font-size="14" text-anchor="end" fill="#122A39">
+    <text x="94" y="65">Fixed</text>
+    <text x="94" y="100">600 MHz</text>
+    <text x="94" y="135">1 GHz</text>
+    <text x="94" y="170">2 GHz</text>
+    <text x="94" y="205">3 GHz</text>
+  </g>
+  <rect x="104" y="48" width="213.12" height="23" fill="#697D8D"/>
+  <g fill="#12607A">
+    <rect x="104" y="83" width="144" height="23"/>
+    <rect x="104" y="118" width="207.36" height="23"/>
+    <rect x="104" y="153" width="362.88" height="23"/>
+    <rect x="104" y="188" width="518.4" height="23"/>
+  </g>
+  <g font-family="Noto Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#122A39">
+    <text x="325" y="65">74</text>
+    <text x="256" y="100">50</text>
+    <text x="320" y="135">72</text>
+    <text x="475" y="170">126</text>
+    <text x="631" y="205">180</text>
+  </g>
+  <g font-family="Noto Sans, Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#435869">
+    <text x="104" y="236">0</text>
+    <text x="248" y="236">50</text>
+    <text x="392" y="236">100</text>
+    <text x="536" y="236">150</text>
+    <text x="680" y="236">200</text>
+    <text x="392" y="253">Core cycles</text>
+  </g>
+</svg>

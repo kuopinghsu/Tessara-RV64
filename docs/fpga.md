@@ -99,6 +99,13 @@ CPU JTAG TRST is tied high in the FPGA. The TAP can be reset by holding TMS high
 UART: 115200 baud, 8 data bits, no parity, 1 stop bit. The core samples TCK with its own clock, so TCK must not be faster than a twentieth of it:
 5 MHz with a core clock of 100 MHz. The instruction register has 5 bits, the IDCODE is `0x16464001`.
 
+The [board timing constraints](../fpga/xcku5p/timing.xdc) budget ten core cycles for each TCK half-cycle. They assume TMS and TDI arrive
+0 to 10 ns after falling TCK at the FPGA pins and reserve 10 ns of setup and 2 ns of hold for the probe sampling TDO on rising TCK.
+These are integration budgets for the probe, cable, and board delays. UART and LED paths use maximum datapath delays because they have
+no external sampling clock. The DDR4 IP supplies the memory interface timing, and the board constraints identify `RESET_n` as asynchronous.
+Vivado lists the J7 and UART inputs under `partial_input_delay` because their paths into the synchronizers have a maximum delay and no
+clock-relative hold requirement.
+
 | LED | Meaning |
 |-----|---------|
 | LED1 (K10) | On when DDR4 is ready |

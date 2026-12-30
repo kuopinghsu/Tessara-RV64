@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="248" viewBox="0 0 760 248">
+  <rect x="1" y="1" width="758" height="246" rx="5" fill="#F3F6F8" stroke="#CBD5DC"/>
+  <g fill="none" stroke="#91A5B3" stroke-width="1" stroke-dasharray="4 5">
+    <path d="M201 45v164M389 45v164M577 45v164"/>
+  </g>
+  <g font-family="Noto Sans, Helvetica, Arial, sans-serif" font-size="15" fill="#122A39" text-anchor="middle">
+    <text x="201" y="29">Edge n</text>
+    <text x="389" y="29">Edge n + 1</text>
+    <text x="577" y="29">Edge n + 2</text>
+  </g>
+  <g font-family="Noto Sans, Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#122A39">
+    <text x="24" y="83">Clock</text>
+    <text x="24" y="132">Read request</text>
+    <text x="24" y="185">Read data</text>
+  </g>
+  <path d="M143 89H201V63H295V89H389V63H483V89H577V63H671V89H734"
+        fill="none" stroke="#12607A" stroke-width="2.5" stroke-linejoin="round"/>
+  <g fill="#DCE8ED" stroke="#12607A" stroke-width="1.6">
+    <path d="M170 128l13-13h98l13 13-13 13h-98Z"/>
+    <path d="M507 181l13-13h106l13 13-13 13H520Z"/>
+  </g>
+  <g fill="none" stroke="#91A5B3" stroke-width="1.4">
+    <path d="M143 128h27m124 0h440M143 181h364m132 0h95"/>
+  </g>
+  <g font-family="Noto Sans, Helvetica, Arial, sans-serif" font-size="13" fill="#122A39" text-anchor="middle">
+    <text x="232" y="133">Address A</text>
+    <text x="573" y="186">Data for A</text>
+    <text x="201" y="225">Macro samples request</text>
+    <text x="577" y="225">Core captures data</text>
+  </g>
+  <g fill="#12607A">
+    <circle cx="201" cy="141" r="3.5"/>
+    <circle cx="577" cy="194" r="3.5"/>
+  </g>
+</svg>

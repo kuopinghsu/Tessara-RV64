@@ -2,11 +2,14 @@
 SYNDIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 ROOT   := $(abspath $(SYNDIR)/..)
 BUILD  := $(SYNDIR)/build
-# Windows (PowerShell, cmd): the targets run in a Linux container, see windows.mk
-ifeq ($(OS),Windows_NT)
-include $(SYNDIR)/windows.mk
+include $(ROOT)/docker/common.mk
+.DEFAULT_GOAL := help
+
+ifneq ($(SYN_NATIVE),1)
+include $(SYNDIR)/docker.mk
 else
-RTL    := $(addprefix $(ROOT)/rtl/,$(shell cat $(ROOT)/rtl/files.f) lv_top.sv)
+RTL    ?= $(ROOT)/rtl
+RTL_SOURCES := $(addprefix $(RTL)/,$(shell cat $(RTL)/files.f) lv_top.sv)
 
 # The core: ISSUE=1, 2 or 4 instructions per cycle, 4 without it, and the options BTB= SQ= SB= ROB= OOO= DC= as in the main Makefile (docs/benchmarks.md).
 # Every core has its own results: build/synth_i4 and build/pnr_i4 for the default one, build/synth_i1, build/pnr_i2_r32 ... for the others
@@ -45,7 +48,7 @@ check:
 tools:
 	docker image inspect $(IMAGE) > /dev/null 2>&1 || docker pull $(IMAGE)
 	docker build -t tessara-rv64-tools $(ROOT)/linux
-	docker build --platform linux/amd64 -t tessara-rv64-sv2v $(SYNDIR)/docker/sv2v
+	$(call docker-build,sv2v,--platform linux/amd64)
 sram:
 	JOBS=$(JOBS) bash $(SYNDIR)/openram/run.sh $(MACROS)
 sram-status:
@@ -55,8 +58,9 @@ lib:
 
 # timing.txt is the last file of the synthesis.  It runs again after a change of the RTL; make -B synth after one of the scripts
 synth: $(SYN)/timing.txt
-$(SYN)/timing.txt: $(RTL)
-	OUT=$(SYN) SRAM=$(SRAM) bash $(SYNDIR)/synth.sh $(PS) $(JOBS)
+	@printf 'Synthesis complete (ISSUE=%s). Results are ready in %s\n' '$(ISSUE)' '$(patsubst $(ROOT)/%,%,$(SYN))'
+$(SYN)/timing.txt: $(RTL_SOURCES)
+	OUT=$(SYN) SRAM=$(SRAM) RTL=$(RTL) bash $(SYNDIR)/synth.sh $(PS) $(JOBS)
 pnr: $(if $(filter netlist,$(FROM)),$(SYN)/timing.txt)
 	SYN=$(SYN) OUT=$(OUT) SRAM=$(SRAM) bash $(SYNDIR)/pnr/pnr.sh $(FROM) $(TO)
 compare:

@@ -17,9 +17,8 @@ make -C syn compare ISSUE=4    # does the layout still have the function of the 
 `ISSUE` is 1, 2 or 4 (default) and part of the names of the results, `syn/build/synth_i1`, `syn/build/pnr_i2` and so on, so the three cores do not
 overwrite each other. The options `BTB=`, `SQ=`, `SB=`, `ROB=`, `OOO=` and `DC=` work in the same way (`synth_i4_r64`), as long as the memories
 stay those of the default sizes; the floorplan stops if one of them has no place. Only the data cache may have 16 or 32 KiB: the floorplan counts its ways in the
-netlist, and with 8 ways the die is higher and has more rows of memories (`h8` in `core.tcl`). No layout has been made with 8 ways. `make synth`, `make pnr` and `make compare` in the main folder do the same
-(not on Windows outside WSL2, where only `make -C syn` works).
-The targets call `syn/synth.sh` and `syn/pnr/pnr.sh`, which also run without make:
+netlist, and with 8 ways the die is higher and has more rows of memories (`h8` in `core.tcl`). No layout has been made with 8 ways. `make synth`, `make pnr` and `make compare` in the main folder do the same on all three hosts.
+With bash, Python 3, a C++17 compiler and Docker installed locally, the underlying scripts also run directly:
 
 ```bash
 ISSUE=2 syn/synth.sh 500 4             # clock period in ps, parallel jobs
@@ -43,20 +42,19 @@ longer. If Docker still runs out of memory, it stops the layout before any other
 
 ## Computers
 
-The scripts need bash, make, Python 3, a C++17 compiler and Docker; everything else runs in containers, sv2v as well (image `tessara-rv64-sv2v`,
-built from `syn/docker/sv2v`). `make -C syn check` looks for all of it, tries a container, and says where to get what is missing.
-`make -C syn tools` gets the Docker images.
+The host needs GNU Make and a local Docker engine running Linux containers. `make -C syn tools` builds the `syn` stage of `docker/Dockerfile` and prepares the tool images.
+The runner uses the local Docker socket to start Yosys, sv2v, OpenROAD and KLayout containers. `make syn-check` checks the library, SRAM macros, images and bind mounts.
 
 | System | What to do |
 |--------|------------|
-| macOS | the command line tools (`xcode-select --install`) and Docker Desktop or OrbStack |
-| Linux | `apt install make g++ python3` or the same of another distribution, and Docker. The containers run as the user, so all files belong to the user; `DOCKER_USER=` changes that. On ARM, the image of sv2v needs Docker's emulation of x86 (`docker run --privileged --rm tonistiigi/binfmt --install amd64`), or `SV2V=` with a program for ARM |
-| Windows, PowerShell or cmd | Docker Desktop and a `make` for Windows (`winget install ezwinports.make`), nothing else. `make -C syn ...` starts the same make in a Linux container, image `tessara-rv64-make` (`syn/docker/make`, built by itself), which starts the tool containers through Docker Desktop (`syn/windows.mk`). The Nangate45 platform goes to `%USERPROFILE%\opt\nangate`, or `PDK=` with a Windows path; `SYN`, `OUT` and `SRAM` have to lie in the project. Docker Desktop gets its memory from `.wslconfig` (`memory=16GB`). Files on a Windows drive are slower for the containers than files in WSL. Ctrl-C stops make, but a tool container that runs at that moment goes on to its end: `docker ps` shows it |
-| Windows, WSL2 | a Linux distribution, and there the same as on Linux. Docker Desktop needs its WSL integration for that distribution. The project belongs into a folder of WSL such as `~/lv64`; on a Windows drive (`/mnt/c`) it runs much slower |
-| Windows, Git Bash | does not work for the scripts themselves, they say so and stop; `make -C syn` from Git Bash works as from PowerShell |
+| macOS | GNU Make and Docker Desktop or OrbStack. Share the project and Nangate45 paths with the engine. On Apple Silicon the sv2v image uses Docker's `linux/amd64` emulation. |
+| Linux | GNU Make and Docker with access to `/var/run/docker.sock`. Use `DOCKER_SOCKET=` for a rootless engine with a different socket. On ARM the sv2v image needs `linux/amd64` emulation. |
+| Windows, PowerShell or cmd | Docker Desktop and GNU Make (`winget install ezwinports.make`). Keep the project on a Windows drive and run Docker Desktop in Linux container mode. Set Docker's WSL2 memory limit in `.wslconfig` if needed, for example `memory=16GB`. |
 
-`.gitattributes` keeps the Unix line ends of the scripts, also in a copy that Git for Windows has made. The path of the project must not contain spaces.
-Tried so far: macOS on ARM, and Linux on ARM (Debian 12). WSL2 has not been tried, nor Linux on x86.
+Copy the `flow/platforms/nangate45` directory from OpenROAD-flow-scripts to `~/opt/nangate` on Linux or macOS, or `%USERPROFILE%\opt\nangate` on Windows. Use `PDK=` to select another location. Keep the project and ASIC paths free of spaces. Custom output directories outside the project must already exist so Docker can bind-mount them.
+
+Use `SYN_NATIVE=1` on Linux, macOS or WSL2 to run the orchestration scripts on the host, for example when using a host-native `SV2V` executable. With Docker Desktop in WSL2, enable integration for the distribution.
+On Windows, Ctrl-C can leave a tool container running until its step ends. `docker ps` shows those containers.
 
 ## Steps
 

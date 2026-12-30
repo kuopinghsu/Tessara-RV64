@@ -59,7 +59,8 @@ JTAG_RND   := $(foreach s,$(JTAG_SEEDS),$(BUILD)/tests/rnd_$(s).elf)
 $(JTAG_RND): $(BUILD)/tests/rnd_%.elf: sw/stress/gen.py sw/stress/link.ld
 	@mkdir -p $(@D)
 	@python3 sw/stress/gen.py $* > $(@:.elf=.S)
-	@$(CROSS)gcc -march=rv64gc_zba_zbb_zbs_zicond_zicsr_zifencei_zcb_zimop_zcmop_zawrs_zfa_zfhmin_zicbom_zicboz_sstc_svinval -mabi=lp64d -mcmodel=medany -nostdlib -static -Wl,--no-warn-rwx-segments -Tsw/stress/link.ld $(@:.elf=.S) -o $@
+	@$(CROSS)gcc -march=rv64gc -Wa,-march=rv64gc_zba_zbb_zbs_zicond_zicsr_zifencei_zcb_zimop_zcmop_zawrs_zfa_zfhmin_zicbom_zicboz_sstc_svinval \
+	  -mabi=lp64d -mcmodel=medany -nostdlib -static -Wl,--no-warn-rwx-segments -Tsw/stress/link.ld $(@:.elf=.S) -o $@
 jtag: $(SIM) $(BUILD)/tests/jtag.elf $(JTAG_RND)
 	@JOBS=$(JOBS) python3 sim/jtag_test.py $(SIM) $(BUILD)/tests $(JTAG_RND)
 .PHONY: jtag

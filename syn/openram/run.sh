@@ -8,6 +8,7 @@
 # PROF: options for Python, such as "-m cProfile -o prof"
 set -e -o pipefail
 . "$(dirname "$0")/../env.sh"; OPENRAM=${OPENRAM:-$HOME/opt/OpenRAM}; OUT=$(absolute "${OUT:-$ROOT/syn/build/openram}"); RUNS=${RUNS:-2.4:1.2:10 2.4:1.2:60 1.667:0.6:10 1.667:0.66:10}
+[ -d "$OPENRAM/compiler" ] || { echo "OpenRAM source tree missing at $OPENRAM. Set OPENRAM to its checkout directory." >&2; exit 1; }
 docker image inspect tessara-rv64-openram > /dev/null 2>&1 || docker build -t tessara-rv64-openram "$ROOT/syn/openram"
 layout() {
   mkdir -p "$OUT/$1"; rm -f "$OUT/$1/$1.v"                                      # its last file: tells that a macro is finished

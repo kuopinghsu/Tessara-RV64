@@ -2563,7 +2563,7 @@ module lv_core
   if (SQ_N < 4 || SQ_N < 2 * DW || SQ_N != 2 ** SQ_W) begin : g_e2
     $error("LV_SQ_N has to be a power of two, at least 4 and twice LV_ISSUE");
   end
-  if (DEP_N < 8 || DEP_N > 512 || DEP_N != 2 ** DEP_W) begin : g_e19
+  if (DEP_N < 8 || DEP_N > 512 || DEP_N != 2 ** DEP_W) begin : g_invalid_dependence_table_size
     $error("LV_DEP_N has to be 0 or a power of two from 8 to 512");
   end
   if (ROB_N < 4 || ROB_N < 2 * DW || ROB_N > 256 || ROB_N != 2 ** ROB_W) begin : g_e6

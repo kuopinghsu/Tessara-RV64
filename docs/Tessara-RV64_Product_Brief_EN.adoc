@@ -1,0 +1,240 @@
+= Tessara-RV64
+:doctype: article
+:lang: en
+:pdf-theme: tessara-theme.yml
+:imagesdir: images
+:sectnums!:
+:toc!:
+:icons: font
+:table-stripes: even
+:table-grid: rows
+:table-frame: none
+:table-caption!:
+:figure-caption!:
+:description: Tessara-RV64 64-bit superscalar RISC-V CPU IP product brief.
+:product-date: December 2026
+
+[.product-subtitle]
+64-bit Superscalar RISC-V Processor IP
+
+Tessara-RV64 is a synthesizable, configurable RV64 processor core with out-of-order execution and in-order retirement.
+The core supports RV64GC and the mandatory RVB23 extensions, subject to firmware support for misaligned accesses.
+The default configuration is four-wide, with narrower configurations available from the same SystemVerilog RTL.
+
+[discrete]
+=== Key features
+
+[cols="1a,1a",frame=none,grid=none,stripes=none]
+|===
+| *Superscalar execution* +
+Up to four instructions renamed, dispatched and retired per cycle; up to eight execution issues per cycle.
+| *Branch prediction* +
+TAGE direction predictor, 2,048-entry BTB and 16-entry return-address stack (four-wide).
+
+| *Out-of-order scheduling* +
+128-entry reorder buffer, physical register renaming and speculative wakeup in the four-wide configuration.
+| *Memory subsystem* +
+32 KiB instruction cache, 32 KiB data cache, two load ports and a dedicated store-address port (four-wide).
+
+| *Privileged architecture* +
+M/S/U modes, Sv39 MMU, 16-entry physical memory protection and hardware performance counters.
+| *System integration* +
+128-bit AXI4 master, external SRAM interfaces and RISC-V JTAG debug.
+|===
+
+[discrete]
+=== Configuration summary
+
+[cols="4,^1,^1,^1",options="header"]
+|===
+| Parameter | 1-wide | 2-wide | 4-wide
+| *Rename / retire width* | 1 | 2 | 4
+| *Maximum execution issues / cycle* | 3 | 5 | 8
+| *Reorder buffer entries* | 32 | 64 | 128
+| *Integer physical registers* | 64 | 96 | 128
+| *Load ports* | 1 | 2 | 2
+| *Branch target buffer entries* | 1,024 | 1,024 | 2,048
+|===
+
+[discrete]
+=== Availability and scope
+
+Open-source SystemVerilog RTL under the Apache License, Version 2.0.
+Intended for embedded Linux systems, custom single-core SoCs, FPGA prototyping and architecture evaluation.
+Single-core design; hardware cache coherence, vector extension and hypervisor support are not implemented.
+
+<<<
+
+== Microarchitecture
+
+[.section-subtitle]
+Default four-wide configuration
+
+=== Core organization
+
+image::microarchitecture.svg[Core organization,pdfwidth=100%,align=center]
+
+[.fine-print]
+Simplified functional diagram. Memory accesses use the D-cache, DTLB and shared L2 TLB.
+
+=== Pipeline stages
+
+[cols="1,3"]
+|===
+| *F0 / F1 / F2* | Next PC, SRAM access, ITLB lookup, tag comparison and full branch prediction.
+| *D / RN / DS* | Instruction expansion and decode; rename, checkpoints, dispatch and queue allocation.
+| *IS / RR* | Speculative wakeup, selection, physical register read and forwarding.
+| *EX* | Integer ALU and branch resolution; multiply and floating-point execution.
+| *M1-M4* | Address generation, DTLB and SRAM access, tag comparison, forwarding and writeback.
+|===
+
+=== Execution latencies and integrated FPU
+
+ALU: 1 cycle; load-to-use: 3 cycles; integer multiply: 3 cycles.
+Integrated FPU: FMA 4 cycles (single), 5 cycles (double); iterative divide/square root.
+Internal RTL interface supports configurable FPU latency.
+
+<<<
+
+== Memory and system interfaces
+
+[.section-subtitle]
+Cache organization, memory protection and SoC integration requirements.
+
+=== Memory subsystem
+
+[cols="1.1,2.9"]
+|===
+| *Instruction cache* | 32 KiB; 8-way; 64-byte lines; next-line prefetch; 32-byte fetch in four-wide.
+| *Data cache* | 32 KiB; 8-way; 64-byte lines; write-back; 8 outstanding misses; 4-stream prefetcher (four-wide defaults).
+| *Load/store queues* | 32-entry load queue, 16-entry store queue and 8 x 16-byte coalescing store buffer (four-wide).
+| *Address translation* | Sv39 with 16-bit ASIDs; 16-entry ITLB; 32-entry DTLB; 512-entry shared L2 TLB.
+| *Physical protection* | 16 PMP entries with 4 KiB minimum region granularity.
+| *Cache maintenance* | Zicbom and Zicboz; software-managed DMA cache maintenance; no hardware coherency.
+|===
+
+=== SoC integration
+
+image::soc-integration.svg[SoC integration,pdfwidth=86%,align=center]
+
+[.fine-print]
+Logical interface view (not directional); see the RTL interface specification for signal definitions.
+
+[cols="1.1,2.9"]
+|===
+| *AXI4 memory bus* | 128-bit data, 40-bit address, 4-bit ID; cache-line bursts of four 16-byte beats.
+| *SRAM interface* | Synchronous 1RW and 1R1W arrays; per-group write masks; memory output registered by the core.
+| *Debug and control* | JTAG halt, single-step, software breakpoints, register and memory access; IRQ and timer inputs.
+| *Clock and reset* | Core reset, debug reset, clock control and WFI idle indication for system power management.
+|===
+
+=== Integration considerations
+
+Memory arrays are supplied by the integrator.
+Timing must meet the SRAM interface contract.
+AXI read faults are reported; write-error propagation is limited in the current implementation.
+Refer to https://github.com/kuopinghsu/Tessara-RV64/blob/main/docs/interfaces.md[interfaces.md] for restrictions.
+
+<<<
+
+== Performance, power and area
+
+[.section-subtitle]
+Default configurations; repository-reported simulation and implementation results.
+
+=== 45 nm implementation estimates
+
+[cols="4,^1,^1,^1",options="header"]
+|===
+| Metric | 1-wide | 2-wide | 4-wide
+| *Estimated frequency (MHz)* | 612 | 620 | 608
+| *CoreMark/MHz (-O2)* | 3.28 | 5.84 | 8.23
+| *CoreMark at estimated frequency* | 2,010 | 3,620 | 5,000
+| *Power at 600 MHz (mW)* | 642 | 895 | 1,408
+| *Die area (mm²)* | 3.88 | 5.00 | 8.49
+| *Standard cell area (mm²)* | 0.91 | 1.27 | 1.97
+| *SRAM macro area (mm²)* | 2.07 | 2.53 | 3.79
+| *CoreMark/mW at 600 MHz* | 3.06 | 3.92 | 3.51
+| *Energy per CoreMark iteration (µJ)* | 326 | 255 | 285
+|===
+
+[.fine-print]
+Nangate45 / FreePDK45, typical corner, 1.1 V, 25°C.
+Post-CTS, pre-route estimates; no sign-off or silicon measurement.
+CoreMark: GCC -O2, 10 iterations in RTL simulation.
+Power estimated under CoreMark activity.
+Layouts use a 16 KiB data cache at every width and predate several ISA and load/store updates.
+
+=== RTL benchmark results
+
+[cols="4,^1,^1,^1",options="header"]
+|===
+| Metric | 1-wide | 2-wide | 4-wide
+| *CoreMark/MHz (-O3, tuned)* | 3.47 | 6.07 | 8.46
+| *Embench-IoT 2.0 (Cortex-M4 = 1)* | 1.52 | 2.58 | 3.68
+| *12-program speed (2-wide = 1)* | 0.62 | 1.00 | 1.27
+| *Linux boot and self-test IPC* | 0.56 | 0.73 | 0.83
+|===
+
+[.fine-print]
+The 12-program speed and Embench ratios are measured at equal clock frequency.
+CoreMark scores are non-official: simulation does not meet the required minimum benchmark run time.
+Four-wide at 100 iterations: 8.49 CoreMark/MHz (-O2), 8.71 (-O3).
+
+=== Configuration selection
+
+The two-wide configuration provides the highest CoreMark per mW and lowest estimated energy per iteration among the three evaluated designs.
+Four-wide delivers the highest single-thread throughput; one-wide has the smallest estimated die area.
+Results depend on workload and memory latency.
+
+<<<
+
+== Verification and implementation
+
+[.section-subtitle]
+Functional validation, reference platforms and development deliverables.
+
+=== Functional verification
+
+[cols="1.4,2.6"]
+|===
+| *RISC-V ISA tests* | 324 / 324; four memory timings.
+| *Architecture tests (ACT4)* | 602 / 602; Spike reference and project-specific adjustments.¹
+| *Random stress testing* | 1,200 / 1,200; 41 million instructions; traps, memory and interrupt scenarios.
+| *FP verification* | 10 million results compared against SoftFloat; no differences reported.
+| *Linux 6.12* | Boot and self-test; 102.9 million retired instructions compared with Spike.
+| *FreeRTOS / Zephyr* | 4 / 4 programs; 24 / 24 tests.
+| *JTAG debug* | 14 / 14 tests.
+|===
+
+[.fine-print]
+¹ Results are not an official RISC-V certification.
+RVB23 mandatory extensions are implemented with firmware support for Zicclsm (misaligned load/store emulation).
+Several hints are accepted without hardware action.
+
+=== FPGA implementation
+
+[cols="4,^1,^1,^1",options="header"]
+|===
+| XCKU5P, 100 MHz | 1-wide | 2-wide | 4-wide²
+| *System LUTs* | 83,566 | 144,385 | 179,377
+| *LUT utilization* | 39% | 67% | 83%
+| *Block RAMs (36 Kb)* | 78 | 86 | 101.5
+| *DSP slices* | 30 | 30 | 30
+|===
+
+[.fine-print]
+² Earlier Vivado 2024.1 placement and routing results, before additional RVB23 extensions.
+Four-wide uses reduced queue sizes and still requires current-board P&R verification.
+Reference system includes DDR4, UART, timer and interrupt controller.
+
+=== Deliverables and development flow
+
+SystemVerilog RTL and simulation models; Verilator / Spike co-simulation; OpenRAM, Yosys and OpenROAD ASIC evaluation flow; Vivado FPGA reference system; software tests and benchmark tools.
+DDR5 performance simulation is provided with Ramulator 2 (not an RTL DDR5 controller).
+
+https://github.com/kuopinghsu/Tessara-RV64[github.com/kuopinghsu/Tessara-RV64]
+
+[.fine-print]
+License: Apache License, Version 2.0 (third-party components retain their own licenses). +
+Sources: repository README, architecture, interfaces, benchmarks, layout and FPGA documentation.

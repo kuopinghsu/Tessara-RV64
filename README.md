@@ -19,6 +19,8 @@ A RV64GC core in SystemVerilog, simulated with Verilator. It boots Linux 6.12 to
 |----------|---------|
 | [docs/architecture.md](docs/architecture.md) | pipeline, structures, mechanisms, limits |
 | [docs/interfaces.md](docs/interfaces.md) | use in a system on a chip, options, SRAM ports, floating-point interface, AXI, other ports |
+| [docs/datasheet.adoc](docs/datasheet.adoc) | ISA, microarchitecture, RTL parameters, interfaces, benchmarks, SoC integration, ASIC and FPGA reference flows |
+| [English product brief](docs/Tessara-RV64_Product_Brief_EN.adoc) | product overview and implementation results |
 | [docs/benchmarks.md](docs/benchmarks.md) | performance for 1, 2 and 4 issues, in order and out of order, for all sizes; clock and area |
 | [docs/performance-counters.md](docs/performance-counters.md) | the events, how to find out what limits a program, use in M mode and with Linux perf |
 | [docs/layout.md](docs/layout.md) | placement, routing and rule check in 45 nm |
@@ -223,14 +225,28 @@ the framework picks the tests that apply to it. Differences from the original te
 
 ## Running it
 
-Needed: Verilator 5, a `riscv64-unknown-elf` GCC, Spike with its libraries in `RV`
-(default `~/opt/riscv`), Python 3, `dtc`. For the Linux image and for synthesis also Docker. On Windows all of this needs WSL2, which has not
-been tried yet; synthesis and layout need less and also run from PowerShell with Docker Desktop, see [docs/layout.md](docs/layout.md#computers);
-the FPGA system needs only Vivado and also runs from PowerShell, see [docs/fpga.md](docs/fpga.md).
+Use GNU Make and Docker with Linux containers for ASIC synthesis, place and route, and PDF builds on Linux, Windows, and macOS.
+For ASIC setup, including the Nangate45 platform and tool images, see [docs/layout.md](docs/layout.md#computers).
+
+On Windows, run `make help` from PowerShell or cmd to list the simulation and software targets available through Docker Desktop.
+`make sim-run` runs the built-in fence/CSR smoke test against Spike and prints cycle, instruction and cache statistics.
+Use `make sim-run SIM_ARGS=--help` for the simulator options or `make sim-run "SIM_ARGS=--cosim --stats path/to/program.elf"` to run an ELF in the project directory.
+Set the same build options, such as `ISSUE=2` or `FAST=1`, across commands to use the same simulator variant in `build/docker-sim`.
+`make bench` builds and runs the bare-metal benchmarks and writes individual logs to `build/docker-sim/bench/`. The Windows Docker image supplies pinned `riscv-tests` sources. A project checkout at `build/dl/riscv-tests/src` takes precedence when it includes the `env` submodule.
+The DDR5 model tests and RTL tests use the same Docker wrapper. The Windows CoreMark image includes a pinned upstream source tree.
+A checkout in `build/dl/coremark` takes precedence, and `CM_SRC` selects a custom source tree. The default 10-iteration run reports CRC-checked simulator scores. Its logs retain the upstream 10-second validation message.
+Embench, FreeRTOS, Zephyr, and the architecture tests need the source inputs listed below. Set custom input paths relative to the project or under `/work` inside the container.
+On Windows, Linux image builds write to `build/linux`. Boot targets look for OpenSBI at `build/dl/opensbi/fw_dynamic.bin` or the path set by `OPENSBI`.
+Gate simulation requires a synthesized netlist and the Nangate Liberty file. FPGA targets run with native Vivado on Windows and Linux. Board programming and UART targets require the board and cable or serial adapter described in [docs/fpga.md](docs/fpga.md).
+The native Linux and macOS simulation workflows use Verilator 5, a `riscv64-unknown-elf` GCC, Spike with its libraries in `RV` (default `~/opt/riscv`), Python 3 and `dtc`. The Linux image build uses Docker on all three platforms.
+
+`make user-guide-pdf` renders `docs/datasheet.pdf` with `docs/tessara-datasheet-theme.yml` and `docs/Tessara-RV64_Product_Brief_EN.pdf` with `docs/tessara-theme.yml`.
+If a PDF viewer holds either output open, the target saves the affected PDF in a new `docs/updated-*` folder and prints its path.
 
 ```bash
-make help           # this list; on Windows outside WSL2 only synthesis, layout and the FPGA
+make help           # available targets and options
 make sim            # build the simulator
+make sim-run        # run the Windows smoke test or use SIM_ARGS to select a program
 make bench          # benchmarks
 make coremark       # CoreMark in lockstep, 10 iterations (CM_ITER=100 for more), built by GCC and, if there is one, by Clang
 make embench        # Embench-IoT 2.0 in lockstep, speed against a Cortex-M4; EMB_VER=1.0, EMB_SETS="o2 o3 clang"
@@ -249,6 +265,7 @@ make -C syn check   # does this computer have what synthesis and layout need? (m
 make synth          # synthesis and timing report (needs the Nangate library in PDK); ISSUE=1 or 2 for the smaller cores, here and everywhere
 make gate-sim       # simulator with the synthesized gates beside the RTL, stops at the first difference; same options
 make pnr            # placement, clock tree, routing, layout and design rule check (docs/layout.md)
+make user-guide-pdf # themed datasheet and English product brief in docs/
 make -C syn sram    # SRAM macros with OpenRAM (slow); then make -C syn lib puts them into syn/lib
 make fpga ISSUE=2   # bitstream for the XCKU5P board with Vivado, also on Windows; fpga-sim, fpga-prog, fpga-run: docs/fpga.md
 ```
@@ -281,16 +298,15 @@ Third-party sources are not part of this directory tree. They are expected in `b
 | `riscv-tests/src` | github.com/riscv-software-src/riscv-tests with its `env` submodule |
 | `coremark` | the five `.c` files and `coremark.h` of github.com/eembc/coremark |
 | `embench-iot` | a clone of github.com/embench/embench-iot; its history has both versions, 2.0 is commit 09c2ed8c |
-| `riscv-arch-test` | github.com/riscv/riscv-arch-test, branch `act4`, commit 2b1d76fb; then `uv sync --frozen --no-dev` in it |
+| `riscv-arch-test` | github.com/riscv/riscv-arch-test, branch `act4`, commit 2b1d76fb; run `uv sync --frozen --no-dev` in the checkout using the environment that will run the tests (Linux in Docker for Windows) |
 | `freertos` | github.com/FreeRTOS/FreeRTOS-Kernel, 11.2.0 |
 | `zephyr` | github.com/zephyrproject-rtos/zephyr, 4.5.1; its Python tools: see `sw/zephyr/build.sh` |
 | `linux/linux-6.12.123.tar.xz` | cdn.kernel.org |
 | `busybox/busybox-1.36.1.tar.bz2` | busybox.net |
-| `ramulator2` | github.com/CMU-SAFARI/ramulator2, commit 7bead6cb; in its folder `ext`: `yaml-cpp` (github.com/jbeder/yaml-cpp, 0.9.0) and `fmt` (github.com/fmtlib/fmt, 10.2.1). Only for `model=ramulator`; `RAM_SRC=` for another place |
+| `ramulator2` | github.com/CMU-SAFARI/ramulator2, commit 7bead6cb; in its folder `ext`: `yaml-cpp` (github.com/jbeder/yaml-cpp, 0.9.0) and `fmt` (github.com/fmtlib/fmt, 10.2.1). Required by `make ramulator-test` and `model=ramulator`. Set `RAM_SRC` for a different checkout path. |
 
 `make linux-image` then builds kernel and root file system in Docker. OpenSBI is taken from
-`OPENSBI` (default: the `fw_dynamic` image that comes with QEMU). `make clean` keeps
-`build/dl` and the Linux image.
+`OPENSBI` (default on Linux and macOS: the `fw_dynamic` image that comes with QEMU). `make clean` keeps `build/dl` and the Linux image.
 
 ## Directories
 
@@ -300,6 +316,7 @@ Third-party sources are not part of this directory tree. They are expected in `b
 | `sim/` | testbench, DDR5 (own and Ramulator) and SRAM models, Spike comparison, FPU test; `gate/`: simulation and comparison of netlists |
 | `sw/` | tests, benchmarks and the random program generator; `archtest/`, `freertos/`, `zephyr/`: what these need for Tessara-RV64 |
 | `linux/` | kernel configuration, root file system, device tree |
+| `docker/` | shared container build for ASIC orchestration, Windows simulation and PDFs |
 | `syn/` | synthesis script, gate sizing (`size.cpp`) and timing analysis (`sta.py`) |
 | `syn/pnr/` | layout with OpenROAD and KLayout, one script per step; see [docs/layout.md](docs/layout.md) |
 | `syn/openram/` | makes the SRAM macros with OpenRAM, simulates their circuits and exports them to `syn/lib` |

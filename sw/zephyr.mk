@@ -3,7 +3,8 @@
 # core cycles per tick of mtime (10 MHz): some tests keep the core busy for seconds, so few cycles make them bearable
 ZE_TDIV  ?= 1
 ZE_BUILD ?= 3
-ZE_OUT   := $(BUILD)/zephyr
+export ZE_OUT := $(BUILD)/zephyr
+export ZEPHYR_BASE ?= $(DL)/zephyr
 ZE_TESTS := $(addprefix arch/riscv/,pmp/clear-pmp-unlocked-entries pmp/isr-stack-guard pmp/mem-attr-entries pmp/null-pointer pmp/pmp-custom-regions \
               userspace/riscv_gp fpu_sharing) \
             $(addprefix kernel/,mem_protect/mem_protect mem_protect/userspace mem_protect/syscalls mem_protect/protection mem_protect/stackprot \
@@ -33,7 +34,8 @@ $(ZE_OUT)/$(call ze_name,$(1)).elf: sw/zephyr/build.sh $(wildcard sw/zephyr/boar
 endef
 $(foreach t,$(ZE_TESTS),$(eval $(call ze_rule,$(t))))
 zephyr-build:
-	@sw/zephyr/build.sh start; $(MAKE) --no-print-directory -k -j $(ZE_BUILD) $(ZE_ELF); r=$$?; sw/zephyr/build.sh stop; exit $$r
+	@test -d "$(ZEPHYR_BASE)/tests" || { echo "Zephyr source tree missing at $(ZEPHYR_BASE). Set ZEPHYR_BASE to its checkout directory." >&2; exit 1; }
+	@sw/zephyr/build.sh start && { $(MAKE) --no-print-directory -k -j $(ZE_BUILD) $(ZE_ELF); r=$$?; sw/zephyr/build.sh stop; exit $$r; }
 # timer_api allows 100 us for a few system calls, 1,000 cycles with ZE_TDIV=1, as if the core had only 10 MHz.  They need more than twice as many, so
 # test_timer_remaining passes or fails with the moment at which it starts, at every issue width.  This program gets twice the clock
 ZE_FAST  := $(ZE_OUT)/kernel_timer_timer_api.elf

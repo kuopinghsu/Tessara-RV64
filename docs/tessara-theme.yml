@@ -1,0 +1,109 @@
+# Tessara-RV64 Product Brief
+# Asciidoctor PDF 2.x; inherits the bundled sans-serif font catalog.
+extends: default-sans
+
+page:
+  size: A4
+  layout: portrait
+  margin: [54, 44, 52, 44]
+  background-color: 'FFFFFF'
+
+base:
+  font-color: '18242E'
+  font-size: 10
+  line-height: 1.27
+  align: left
+
+heading:
+  font-color: '19364D'
+  font-style: bold
+  h1-font-size: 34
+  h2-font-size: 23
+  h3-font-size: 13
+  h4-font-size: 11
+  line-height: 1.1
+  margin-top: 10
+  margin-bottom: 7
+
+prose:
+  margin-bottom: 8
+
+link:
+  font-color: '215F87'
+
+role:
+  product-subtitle:
+    font-color: '495861'
+    font-size: 15
+  section-subtitle:
+    font-color: '495861'
+    font-size: 10.5
+  fine-print:
+    font-color: '495861'
+    font-size: 8.5
+
+table:
+  font-size: 9
+  font-color: '18242E'
+  border-color: 'C5D0D8'
+  border-width: 0.5
+  grid-color: 'C5D0D8'
+  grid-width: 0.5
+  cell-padding: [4, 6]
+  head:
+    background-color: '19364D'
+    font-color: 'FFFFFF'
+    font-style: bold
+    font-size: 9
+    cell-padding: [5, 6]
+  body:
+    background-color: 'FFFFFF'
+    stripe-background-color: 'F4F6F8'
+
+image:
+  align: center
+
+caption:
+  font-size: 8.5
+  font-color: '495861'
+
+header:
+  height: 39
+  line-height: 1
+  font-size: 8
+  font-color: '19364D'
+  border-color: '19364D'
+  border-width: 0.7
+  border-style: solid
+  vertical-align: middle
+  columns: '<50% >50%'
+  recto:
+    left:
+      content: '*TESSARA-RV64*'
+    right:
+      content: 'PRODUCT BRIEF'
+  verso:
+    left:
+      content: '*TESSARA-RV64*'
+    right:
+      content: 'PRODUCT BRIEF'
+
+footer:
+  height: 39
+  font-size: 8
+  font-color: '495861'
+  border-color: '19364D'
+  border-width: 0.7
+  border-style: solid
+  vertical-align: middle
+  columns: '<52% >48%'
+  recto:
+    left:
+      content: 'Tessara-RV64 | Product Brief'
+    right:
+      content: '{product-date} | {page-number} / {page-count}'
+  verso:
+    left:
+      content: 'Tessara-RV64 | Product Brief'
+    right:
+      content: '{product-date} | {page-number} / {page-count}'

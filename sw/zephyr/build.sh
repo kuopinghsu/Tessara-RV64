@@ -7,10 +7,10 @@
 # ZCROSS: prefix of a RISC-V GCC with native thread-local storage, which user mode needs (riscv64-unknown-elf-gcc only emulates
 #   it).  Default: riscv64-linux-gnu- in the container tessara-rv64-tools (linux/Dockerfile).
 set -e
-ROOT=$(cd "$(dirname "$0")/../.." && pwd); Z=$ROOT/build/zephyr; C=tessara_rv64_zephyr
+ROOT=$(cd "$(dirname "$0")/../.." && pwd); Z=${ZE_OUT:-$ROOT/build/zephyr}; C=tessara_rv64_zephyr
 mkdir -p "$Z"
 case $1 in
-  start) docker inspect $C > /dev/null 2>&1 || docker run -d --rm --network none --memory 2g --name $C -v "$ROOT:$ROOT" --entrypoint sleep tessara-rv64-tools 86400 > /dev/null
+  start) docker inspect $C > /dev/null 2>&1 || docker run -d --rm --network none --memory 2g --name $C -v "${TESSARA_HOST_ROOT:-$ROOT}:$ROOT" --entrypoint sleep tessara-rv64-tools 86400 > /dev/null
          mkdir -p "$Z/cross"
          for t in gcc cpp ld ld.bfd ar as nm objcopy objdump ranlib readelf strip size gcov; do
            printf '#!/bin/sh\nexec docker exec -i -w "$PWD" %s riscv64-linux-gnu-%s "$@"\n' $C $t > "$Z/cross/riscv64-linux-gnu-$t"

@@ -1,5 +1,5 @@
 # Read by the scripts of synthesis and layout: places, core options, and how containers run on macOS, Linux and Windows (WSL2, or
-# the container of syn/windows.mk).
+# the container of syn/docker.mk).
 # PDK: Nangate45 platform of OpenROAD-flow-scripts; SRAM: models of the memories; IMAGE: Docker image with Yosys, OpenROAD and KLayout
 # DOCKER_USER: options that make the files of a container belong to the user; set by itself, DOCKER_USER= for none
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd); SYSTEM=$(uname -s)

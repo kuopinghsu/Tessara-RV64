@@ -239,7 +239,8 @@ int main(int argc, char** argv) {
   uint64_t ffn = 1, errline = 0, errn = ~0ull, wlat = 4, awhold = 0, aw_at = 0; bool mix = false, werr = false; int jport = -1; bool gate = false; int off = 0; uint64_t ngate = 0;
   bool cosim = false, randbp = false, ff = true, use_stdin = false, stats = false, quiet = false, events = false; Own own; int seed = 1;
   for (int i = 1; i < argc; i++) { std::string a = argv[i]; auto nx = [&] { if (++i >= argc) { usage(); exit(2); } return std::string(argv[i]); }; auto nn = [&] { return strtoull(nx().c_str(), 0, 0); };
-    if (a == "--bin") { auto s = nx(); auto k = s.rfind('@'); bins.push_back({s.substr(0, k), strtoull(s.c_str() + k + 1, 0, 0)}); }
+    if (a == "--help" || a == "-h") { usage(); return 0; }
+    else if (a == "--bin") { auto s = nx(); auto k = s.rfind('@'); bins.push_back({s.substr(0, k), strtoull(s.c_str() + k + 1, 0, 0)}); }
     else if (a == "--boot") boot = nn(); else if (a == "--mem") memsz = nn() << 20; else if (a == "--lat") lat = nn(); else if (a == "--ddr5") ddrs = nx(); else if (a == "--rand") randbp = true; else if (a == "--wlat") wlat = nn(); else if (a == "--mix") mix = true; else if (a == "--awhold") awhold = nn(); else if (a == "--max") maxc = nn();
     else if (a == "--cosim") cosim = true; else if (a == "--tdiv") tdiv = nn(); else if (a == "--no-ff") ff = false; else if (a == "--ff") ffn = nn(); else if (a == "--uart-log") uartlog = nx(); else if (a == "--stdin") use_stdin = true;
     else if (a == "--send") { auto s = nx(); for (size_t k = 0; k < s.size(); k++) if (s[k] == '\\' && k + 1 < s.size() && s[k+1] == 'n') { send += '\n'; k++; } else send += s[k]; }

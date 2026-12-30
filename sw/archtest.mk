@@ -2,7 +2,7 @@
 # extensions in sw/archtest/tessara_rv64.yaml, takes the expected results from the reference model (sw/archtest/ref.cpp, Spike set up
 # like Tessara-RV64) and makes self-checking programs.  These run here in lockstep with Spike as well.  Needs once, with the tool uv:
 #   cd build/dl/riscv-arch-test && uv sync --frozen --no-dev
-ACT       := $(BUILD)/dl/riscv-arch-test
+ACT       ?= $(DL)/riscv-arch-test
 ACT_OUT   := $(BUILD)/archtest
 ACT_PRIV  := Sm,S,U,SmF,UF,ZicsrF,ZicntrS,ZicntrU,InterruptsU,ExceptionsSm,ExceptionsZc,ExceptionsZaamo,ExceptionsZalrsc
 # ACT_EXT: only these test directories, for example ACT_EXT=PMPSm,Sv

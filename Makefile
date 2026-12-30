@@ -1,7 +1,8 @@
 # Tessara-RV64 core: simulation and test flow.  See README.md.
 define HELP
-make sim            build the simulator (Verilator, Spike in RV=~/opt/riscv)
-make bench          benchmarks
+make sim            build the simulator (Verilator and Spike, in Docker on Windows)
+make sim-run        run the simulator with SIM_ARGS="..." (Windows defaults to a smoke test in Docker)
+make bench          build and run the benchmarks (uses Docker on Windows)
 make coremark       CoreMark in lockstep, CM_ITER=100 for more iterations
 make embench        Embench-IoT in lockstep, speed against a Cortex-M4;  EMB_VER=1.0, EMB_SETS="o2 o3 clang"
 make isa            instruction set tests
@@ -18,6 +19,7 @@ make linux-image    kernel and root file system (Docker);  make linux-test: boot
 make gate-sim       simulator with the synthesized gates beside the RTL
 make synth          synthesis, ISSUE=1|2|4, 4 without it (Docker);  make pnr: layout;  make compare: layout against synthesis
 make syn-check      does this computer have what synthesis and layout need?   make -C syn: all of their targets
+make user-guide-pdf build the datasheet and English product brief in docs (Docker)
 make fpga           bitstream for the XCKU5P board, ISSUE=1|2|4 (Vivado, also on Windows);  make fpga-sim: test it in Vivado's simulator
 make fpga-prog      load the bitstream;  make fpga-run PROG=x.elf: load and start a program over the same JTAG cable;  see docs/fpga.md
 make clean          remove the simulators
@@ -25,30 +27,19 @@ Options of the core: ISSUE= BTB= SQ= SB= ROB= OOO= DC=;  FAST=1 TRACE=1 TOP=1 DD
 endef
 
 ifeq ($(OS),Windows_NT)
-# Windows outside WSL2 (PowerShell, cmd): synthesis and layout run in containers (syn/windows.mk); the simulation needs Verilator,
-# Spike and the RISC-V compiler of a Linux system, so in WSL2
+# Build and run the simulator in a Linux container from native Windows shells.
+ROOT := $(CURDIR)
 help:
 	$(info $(HELP))
-	$(info On Windows outside WSL2 only synth, pnr, compare, syn-check and the fpga targets work here; the rest in WSL2, see README.md)
+	$(info Windows Docker targets: $(WINDOWS_SIM_TARGETS))
+	$(info Synthesis, layout and PDFs also use Docker. FPGA targets use native Vivado. See README.md for workload prerequisites.)
 	@exit 0
-synth pnr compare:
-	@$(MAKE) --no-print-directory -C syn $@
-syn-check:
-	@$(MAKE) --no-print-directory -C syn check
-LINUX_ONLY := all sim lint fpu clean ddr5-test ramulator-test decode gate-sim stress archtest archtest-build bench bench-build ddr5-tile tile \
-              coremark embench embench-build freertos isa isa-build linux-image linux-test linux directed csr jtag zephyr zephyr-build
-.PHONY: help synth syn pnr compare syn-check $(LINUX_ONLY)
-# syn is also the name of a folder: without a rule make would call it up to date
-syn: synth
-WINDOWS_NO = $(error make $@ needs Linux or macOS: on Windows run it in WSL2.  Here: make help, synth, pnr, compare, syn-check, fpga, fpga-sim, fpga-prog, fpga-run)
-$(LINUX_ONLY):
-	$(WINDOWS_NO)
-%:
-	$(WINDOWS_NO)
+.PHONY: help
 else
 SHELL     := /bin/bash
 ROOT      := $(abspath .)
 BUILD     := $(ROOT)/build
+DL        ?= $(BUILD)/dl
 VERILATOR ?= verilator
 RV        ?= $(HOME)/opt/riscv
 THREADS   ?= 1
@@ -80,7 +71,7 @@ WDEF      := $(if $(ISSUE),+define+LV_ISSUE=$(ISSUE)) $(if $(BTB),+define+LV_BTB
 ifneq ($(findstring model=ramulator,$(DDR5)),)
   RAMULATOR := 1
 endif
-RAM_SRC   ?= $(BUILD)/dl/ramulator2
+RAM_SRC   ?= $(DL)/ramulator2
 RAM       := $(BUILD)/ramulator
 # DEFS="+define+X=1 ..." TAG=_name: build a variant in its own directory
 # TOP=1: simulate lv_top, the core with models of its OpenRAM macros
@@ -94,14 +85,21 @@ endif
 # FAST=1: no assertions, for long runs such as Linux (THREADS=n helps on an idle machine)
 SIM       := $(OBJ)/Vtb_top
 
-.PHONY: all sim lint fpu clean help
+.PHONY: all sim sim-run sim-smoke lint fpu clean help
 all: sim
 help:
 	$(info $(HELP))
 	@:
 sim: $(SIM)
+SIM_ARGS ?= --help
+sim-run: $(SIM)
+	@$(SIM) $(SIM_ARGS)
+sim-smoke: $(SIM) $(BUILD)/tests/fence_csr.elf
+	@echo "Running the fence/CSR smoke test in lockstep with Spike"
+	@$(SIM) --cosim --stats --max 1000000 $(BUILD)/tests/fence_csr.elf
 $(SIM): $(RTL) $(TB) $(SIMD)/tb.cpp sim/ddr5.h sim/cosim.cpp sim/cosim.h sim/spike_tessara_rv64.h sw/include/tessara_pmu.h $(if $(RAMULATOR),$(RAM)/ddr5.o)
 	@mkdir -p $(OBJ)
+	@echo "Building simulator $(SIM) (log in $(OBJ)/build.log)"
 	@$(VERILATOR) $(VFLAGS) $(WDEF) $(DEFS) $(if $(TRACE),--trace-fst -DLV_DEBUG) -Mdir $(OBJ) $(RTL) $(TB) $(ROOT)/$(SIMD)/tb.cpp $(ROOT)/sim/cosim.cpp $(if $(RAMULATOR),$(RAM)/ddr5.o $(RAM)/lib.o) > $(OBJ)/build.log 2>&1 \
 	  || { grep -E 'rror|%Warn' -A6 $(OBJ)/build.log | cut -c1-300 | head -60; exit 1; }
 
@@ -162,7 +160,7 @@ SYN   ?= $(ROOT)/syn/build/synth$(VARIANT)
 LIB45 ?= $(HOME)/opt/nangate/lib/NangateOpenCellLibrary_typical.lib
 GOBJ  := $(BUILD)/gate$(VARIANT)
 GRTL  ?= $(ROOT)/rtl
-gate-sim:
+gate-sim: $(LIB45) $(SYN)/netlist.json
 	@mkdir -p $(GOBJ)/obj_top $(GOBJ)/inc
 	python3 sim/gate/gates.py cells $(LIB45) $(GOBJ)/inc/gate_cells.h
 	python3 sim/gate/gates.py wrapper $(SYN)/netlist.json lv_top $(GOBJ)/lv_gates.sv
@@ -173,15 +171,6 @@ gate-sim:
 	  $(ROOT)/sim/tb.cpp $(ROOT)/sim/cosim.cpp $(ROOT)/sim/gate/dpi.cpp > $(GOBJ)/build.log 2>&1 || { grep -E 'rror' -A4 $(GOBJ)/build.log | head -40; exit 1; }
 	@echo "GATES=$(GOBJ)/top.txt $(GOBJ)/obj_top/Vtb_top"
 .PHONY: gate-sim
-
-# synthesis and layout of the core with ISSUE=1, 2 or 4, on macOS, Linux and Windows; more in syn/Makefile and docs/layout.md
-synth pnr compare:
-	@$(MAKE) --no-print-directory -C syn $@
-syn-check:
-	@$(MAKE) --no-print-directory -C syn check
-.PHONY: synth syn pnr compare syn-check
-# syn is also the name of a folder: without a rule make would call it up to date
-syn: synth
 
 clean:
 	rm -rf $(BUILD)/obj $(BUILD)/obj_fast $(BUILD)/obj_trace $(BUILD)/obj_fpu $(BUILD)/isa
@@ -197,6 +186,23 @@ stress: $(SIM)
 	@GEN=gen_fwd JOBS=$(JOBS) python3 sw/stress/stress.py $(SIM) $(CROSS)gcc $(STRESS_SEED) $(STRESS_N)
 .PHONY: stress
 endif
+
+include docker/common.mk
+
+ifeq ($(OS),Windows_NT)
+include docker/windows.mk
+endif
+
+.PHONY: synth syn pnr compare syn-check user-guide-pdf
+syn: synth
+synth pnr compare:
+	@$(MAKE) --no-print-directory -C syn $@
+syn-check:
+	@$(MAKE) --no-print-directory -C syn check
+user-guide-pdf:
+	$(call docker-build,pdf)
+	$(DOCKER) run --rm --network none $(docker-user) $(docker-label) $(docker-project) $(call docker-image,pdf) \
+	  ruby /work/docker/render-pdfs.rb /work/docs datasheet.adoc Tessara-RV64_Product_Brief_EN.adoc
 
 # The FPGA system in fpga/ has its own Makefile, for Linux and Windows
 FPGA := fpga-sim fpga-prog fpga-run fpga-run-uart fpga-gui fpga-clean
