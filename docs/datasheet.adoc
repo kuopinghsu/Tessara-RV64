@@ -603,7 +603,7 @@ Measure `cycle` and `instret` with dispatch slot, branch and cache-miss events t
 [[asic-flow]]
 == ASIC synthesis and place-and-route
 
-Use GNU Make and Docker with Linux containers on Linux, Windows or macOS. Set `PDK` to the Nangate45 platform directory from OpenROAD-flow-scripts. The repository includes the reference OpenRAM macro files under `syn/lib`.
+Use GNU Make and Docker with Linux containers on Linux, Windows or macOS. Set `PDK` to the Nangate45 platform directory from OpenROAD-flow-scripts. The repository includes the reference OpenRAM macro files under `syn/memory/openram/lib`.
 
 [source,shell]
 ----

@@ -1,5 +1,5 @@
 // The synthesised lv_top beside its RTL: called by the wrapper that gates.py generates.  GATES: netlist file.
-// GATES_ACTIVITY=file:first:cycles  how often each net changes and how long it is 1 in this window, for syn/pnr/power.tcl; names from GATES.names
+// GATES_ACTIVITY=file:first:cycles  how often each net changes and how long it is 1 in this window, for syn/platforms/nangate45/pnr/power.tcl; names from GATES.names
 // GATES_INIT: 0 starts the registers without reset at zero, any other number is the seed of random values (1).
 #include "engine.h"
 #include "svdpi.h"

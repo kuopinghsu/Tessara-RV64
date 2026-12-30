@@ -88,7 +88,7 @@ module lvram_1r1w_fpga #(
   end
 endmodule
 
-// ------------------------------------------------- the macros of syn/openram/macros.py
+// ------------------------------------------------- the macros of syn/memory/openram/macros.py
 module lvram_ic_tag (
     input  logic         clk0,
     input  logic         csb0,

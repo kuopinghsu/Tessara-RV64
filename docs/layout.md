@@ -1,6 +1,59 @@
-# Layout in 45 nm
+# ASIC synthesis and layout
 
-`syn/pnr/pnr.sh` takes the synthesized netlist to a GDS file and checks the design rules. All tools run
+Nangate45 with OpenRAM is the default for synthesis, placement and routing. Select ASAP7 to route with FakeRAM physical abstracts.
+
+## Post-route power, performance and area
+
+```bash
+make ppa PLATFORM=nangate45 ISSUE=4
+make ppa PLATFORM=asap7 ISSUE=4
+make ppa PLATFORM=asap7 ISSUE=4 CORNER=TC
+make ppa PLATFORM=asap7 ISSUE=4 CORNER=WC
+```
+
+`make ppa` defaults to Nangate45, four issues and `CORNER=TC`. `TC` selects the typical standard-cell library and `WC` selects the slow setup library. The command reads the routed OpenDB checkpoint, extracted SPEF and routed SDC, propagates the clocks, and reports setup and hold slack at the clock period in the SDC. Both corners use the same routed design. Reports go to `syn/build/ppa/<platform>/<route-directory>_<corner>/ppa.txt`.
+
+The report includes cell and interconnect power at the routed clock, with `PPA_ACTIVITY=0.1` transitions per cycle and a duty of 0.5 by default. It also includes design area, die area and LEF macro area. SRAM power requires a Liberty view with power tables.
+
+For Nangate45, the default `make ppa` runs the layout through detailed routing and extraction when the default checkpoint is missing. Its default clock period is 1,667 ps, nominally 600 MHz. `ROUTED=/absolute/path/to/checkpoint` selects an existing layout instead. For `CORNER=WC`, provide `NangateOpenCellLibrary_slow.lib` in `PDK/lib` or `WC_LIBDIR`. The slow cells are characterized at 0.95 V and 125 °C. A checkpoint can provide `lvram_WC.lib` for slow SRAM timing. Without that file the report uses nominal OpenRAM timing and identifies the SRAM corner as nominal. [Nangate45 slow-corner data](https://www.cs.upc.edu/~jpetit/CellRouting/nangate/Front_End/Doc/Databook/Cells/FA_X1_NangateOpenCellLibrary_slow_slow.html)
+
+For ASAP7, `make ppa` builds a routed checkpoint when needed, targeting 1,250 ps (800 MHz). The layout flow defaults to the slow RVT cells, characterized at 0.63 V and 100 °C, for setup repair. `CORNER=TC` and `CORNER=WC` read the respective standard-cell libraries and the same extracted SPEF. The supplied physical FakeRAM Liberty models are nominal in both analyses. A separately characterized `lvram_WC.lib` in the routed directory takes precedence for WC. [ASAP7 platform](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts/tree/master/flow/platforms/asap7)
+
+`ROUTED=/absolute/path/to/checkpoint` also accepts an existing ASAP7 layout. Include `route.odb`, `chip.spef`, `chip.sdc` and the matching SRAM Liberty (`lvram_TC.lib` or `lvram_WC.lib`). For a non-RVT layout, include the matching `stdcell_TC.lib` or `stdcell_WC.lib`. The report uses the clock period in the checkpoint's SDC.
+
+### Routed PPA across issue widths
+
+`python syn/common/scripts/ppa_matrix.py --wait` waits for Docker without restarting it, routes one configuration at a time, and replaces the table below with the completed TC and WC reports. The per-step logs and both corner reports go to `syn/build/routed-matrix/`.
+
+<!-- routed-ppa:start -->
+
+Routed PPA is pending for the current 1-, 2- and 4-issue variants.
+
+<!-- routed-ppa:end -->
+
+The four-issue ASAP7 RVT typical-corner baseline needs 1,262.095 ps, 12.095 ps beyond the 800 MHz target. Its worst path starts at the address-generation valid register `ag_v[0]` and ends in a memory issue-queue entry. It crosses the wakeup and enqueue load-valid logic. In that path a small OAI21 drives 33 loads and contributes 159 ps, and a small NOR2 drives 57 loads and contributes 277 ps. With one and two issues, the critical path instead ends in the floating-point conversion unit at 1,177.993 ps. The historical Nangate45 layout results below use an earlier core, a 16 KiB D-cache and placement-based timing after clock-tree and path repair. [ASAP7 baseline reports](../syn/common/reports/asap7-fmax.md)
+
+## ASAP7 synthesis and layout
+
+Set `PDK` to the absolute path of the ORFS `flow/platforms/asap7` directory. The host default is `~/opt/asap7` or `%USERPROFILE%\opt\asap7` on Windows. The flow reads the RVT typical-corner NLDM standard-cell libraries and the FakeRAM data from `lib/NLDM`. [OpenROAD-flow-scripts ASAP7 platform](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts/tree/master/flow/platforms/asap7)
+
+```bash
+make -C syn check PLATFORM=asap7 PDK=/absolute/path/to/asap7
+make -C syn synth PLATFORM=asap7 PDK=/absolute/path/to/asap7 ISSUE=4 PS=500
+make pnr PLATFORM=asap7 PDK=/absolute/path/to/asap7 ISSUE=4
+```
+
+Each issue width and synthesis reference period has its own directory, such as `syn/build/asap7/synth_i4_500ps`. That report uses the logical SRAM interfaces and their timing proxies, an ideal clock, zero wire parasitics and zero external I/O delay.
+
+ASAP7 P&R replaces those SRAM interface black boxes with mapped adapters before floorplanning. Tag masks use one 64-row FakeRAM per independently writable group. The wide arrays and the separate read/write tables use depth and width banks of the 128×64 FakeRegfile with bit write enables. The adapters register the selected read bank and preserve the core's synchronous read latency. The layout includes the area, pin access and routing blockages from the ORFS LEFs, including unused capacity introduced by banking.
+
+The ASAP7 layout steps are `netlist floorplan place cts groute route finish`. Use `FROM=` and `TO=` to resume or stop at a checkpoint. `finish` produces `route.odb` (from detailed routing), `chip.def`, `chip.v`, `chip.spef` and `chip.sdc` under `syn/build/asap7/pnr_i4` by default. The FakeRAM LEFs are physical abstractions for P&R. They do not supply transistor layouts for fabrication, SRAM circuit sign-off or a full-chip GDS.
+
+[ASAP7 synthesis timing results for 1, 2 and 4 issue widths](../syn/common/reports/asap7-fmax.md)
+
+## Nangate45 layout
+
+`syn/platforms/nangate45/pnr/pnr.sh` takes the synthesized netlist to a GDS file and checks the design rules. All tools run
 in Docker, without network access: OpenROAD and KLayout from the image
 `ghcr.io/librelane/librelane:3.0.4`. The process is the open Nangate45 library on FreePDK45.
 
@@ -21,8 +74,8 @@ netlist, and with 8 ways the die is higher and has more rows of memories (`h8` i
 With bash, Python 3, a C++17 compiler and Docker installed locally, the underlying scripts also run directly:
 
 ```bash
-ISSUE=2 syn/synth.sh 500 4             # clock period in ps, parallel jobs
-ISSUE=2 syn/pnr/pnr.sh cts route
+ISSUE=2 bash syn/common/scripts/synth.sh 500 4      # clock period in ps, parallel jobs
+ISSUE=2 bash syn/platforms/nangate45/pnr/pnr.sh cts route
 ```
 
 | Variable | Meaning |
@@ -31,7 +84,7 @@ ISSUE=2 syn/pnr/pnr.sh cts route
 | `PERIOD_PS` | clock period, 1667 (600 MHz) |
 | `HIGH_PS` | time the clock is high, 600 with 1 and 2 issues, 580 with 4: the memories work while it is low |
 | `SYN`, `OUT` | directories of the synthesis and of the layout |
-| `SRAM` | directory with the models of the memories, `syn/lib` |
+| `SRAM` | directory with the models of the memories, `syn/memory/openram/lib` |
 | `PDK` | the Nangate45 platform directory of OpenROAD-flow-scripts, `~/opt/nangate` |
 | `THREADS` | 8 |
 | `MEM` | memory limit of a container, 10g; what does not fit goes to the swap space of Docker |
@@ -60,7 +113,7 @@ On Windows, Ctrl-C can leave a tool container running until its step ends. `dock
 
 | Step | Result |
 |------|--------|
-| `netlist` | the sized netlist of `lv_top`, core and memories; needs the OpenRAM macros in `syn/lib` |
+| `netlist` | the sized netlist of `lv_top`, core and memories; needs the OpenRAM macros in `syn/memory/openram/lib` |
 | `floorplan` | die (`core.tcl`), memories (`macros.tcl`), power grid, pins |
 | `place` | placement; the flip-flops of the two register files as arrays (`array.tcl`); reset tree |
 | `opt` | clock tree, buffers for long wires; moves the late gates closer together, up to two rounds; setup repair with an ideal clock |
@@ -77,12 +130,12 @@ The placement looks for the shortest wires, 6 minutes with 1 issue and 11 with 4
 estimate finds too many wires, which takes longer and gives a worse timing. If the wires grow to several times their length during the placement,
 smaller steps help (`phi`, 1.03 by default). The options of a step are in the first lines of its file.
 
-`syn/pnr/power.py` gives the power of a layout while a program runs. The activity comes from a simulation of the gates
+`syn/platforms/nangate45/pnr/power.py` gives the power of a layout while a program runs. The activity comes from a simulation of the gates
 (`GATES_ACTIVITY=file:first:cycles`, see `sim/gate/dpi.cpp`): how often each flip-flop and each gate changed, and how often each memory was read
-and written. OpenROAD computes cells, wires and clock tree from it; the memories get an energy per access from `syn/lib/energy.txt`, which the
-circuit simulation of the macros writes (`syn/openram/char.py`). The result is in `power.txt` and `power.json` of the layout.
+and written. OpenROAD computes cells, wires and clock tree from it; the memories get an energy per access from `syn/memory/openram/lib/energy.txt`, which the
+circuit simulation of the macros writes (`syn/memory/openram/char.py`). The result is in `power.txt` and `power.json` of the layout.
 
-`syn/pnr/compare.sh` then compares the netlist of the layout with the one of the synthesis: both start from
+`syn/platforms/nangate45/pnr/compare.sh` then compares the netlist of the layout with the one of the synthesis: both start from
 the same random states, and all flip-flops, outputs and memory inputs must agree after one cycle. It takes about 7 GB with
 2 issues and 9 GB with 4. The step `limits` already writes a netlist for it, `finish` the final one.
 
@@ -91,11 +144,11 @@ the same random states, and all flip-flops, outputs and memory inputs must agree
 ```bash
 make -C syn sram               # layouts and circuit simulations, results in syn/build/openram
 make -C syn sram-status        # what is finished
-make -C syn lib                # all macros finished: LEF, timing, Verilog and layouts to syn/lib
+make -C syn lib                # all macros finished: LEF, timing, Verilog and layouts to syn/memory/openram/lib
 ```
 
-`syn/openram/macros.py` lists the macros of `rtl/lv_top.sv`. Finished macros are kept, so `sram` can be repeated after an
-interruption. `lib` writes nothing until all of them are complete. The result is in `syn/lib` and part of the repository, so
+`syn/memory/openram/macros.py` lists the macros of `rtl/lv_top.sv`. Finished macros are kept, so `sram` can be repeated after an
+interruption. `lib` writes nothing until all of them are complete. The result is in `syn/memory/openram/lib` and part of the repository, so
 OpenRAM has to run again only after a change of the macros.
 
 The scripts change a copy of OpenRAM before they use it (`hook.sh`); the installed tree stays as it is:
@@ -120,7 +173,7 @@ phase shorter, by up to 0.05 ns with 1 and 2 issues and up to 0.07 ns with 4 iss
 They were also simulated with 0.66 ns high. All of them work, and this margin is at least 0.08 ns. With 60 fF the outputs of the three slowest macros settle about 0.05 ns
 too late for this period, so the registers have to stand close to the memories.
 
-Synthesis starts from `rtl/lv_top.sv` and keeps the macros as black boxes with the timing of `syn/lib`. If `syn/lib` has no
+Synthesis starts from `rtl/lv_top.sv` and keeps the macros as black boxes with the timing of `syn/memory/openram/lib`. If `syn/memory/openram/lib` has no
 OpenRAM macros, for example after a change of their ports, it uses a provisional model: macros without a finished circuit simulation then
 get the times of `lvram_tage`, the smallest one. The first line of the report names them.
 
@@ -166,13 +219,12 @@ states each.
 Global routing of the first version of the 2-issue core did not find room for all wires, and then ran out of memory. It has not been tried again. The wires have
 become shorter since, 18.6 m after the placement instead of more than 21 m, but a layout that can be routed will probably need a larger die.
 
-`syn/pnr/macros.py` and `syn/pnr/lv_chip.sv` belong to older models of the memories, which no longer fit the ports of the core.
+`syn/platforms/nangate45/pnr/macros.py` and `syn/platforms/nangate45/pnr/lv_chip.sv` belong to older models of the memories, which no longer fit the ports of the core.
 
 ## Limits of the result
 
 * The memories come from OpenRAM, an open generator for research. Each macro passes the FreePDK45 rules and the comparison of layout
   and netlist by itself. The simulation covers a few cells at one corner, without variation between transistors.
-* The platform brings only the typical corner of the library (1.1 V, 25 °C). A product is signed off at slow and
-  fast corners as well, and with a margin for clock jitter and variation.
+* The Nangate45 layout flow uses the typical library (1.1 V, 25 °C). The separate pre-layout PPA command can read the slow standard-cell library. The OpenRAM timing views remain at nominal voltage and temperature.
 * The bus gets 40 % of the cycle outside the chip in each direction.
 * Nangate45 is an open library for research. It cannot be manufactured.

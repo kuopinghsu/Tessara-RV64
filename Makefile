@@ -18,6 +18,7 @@ make freertos       FreeRTOS programs;  make zephyr: Zephyr's own tests (compile
 make linux-image    kernel and root file system (Docker);  make linux-test: boot, self test, power off;  make linux: shell
 make gate-sim       simulator with the synthesized gates beside the RTL
 make synth          synthesis, ISSUE=1|2|4, 4 without it (Docker);  make pnr: layout;  make compare: layout against synthesis
+make ppa            routed power, performance and area, PLATFORM=nangate45|asap7 CORNER=TC|WC ISSUE=1|2|4
 make syn-check      does this computer have what synthesis and layout need?   make -C syn: all of their targets
 make user-guide-pdf build the datasheet and English product brief in docs (Docker)
 make fpga           bitstream for the XCKU5P board, ISSUE=1|2|4 (Vivado, also on Windows);  make fpga-sim: test it in Vivado's simulator
@@ -155,7 +156,7 @@ decode-run-%:
 
 # the synthesised lv_top (SYN: directory of the synthesis, GRTL: the RTL it was made from) beside its RTL, which can run in
 # lockstep with Spike; the simulation stops when the gates differ in an output or in an access to a memory
-include syn/variant.mk
+include syn/common/scripts/variant.mk
 SYN   ?= $(ROOT)/syn/build/synth$(VARIANT)
 LIB45 ?= $(HOME)/opt/nangate/lib/NangateOpenCellLibrary_typical.lib
 GOBJ  := $(BUILD)/gate$(VARIANT)
@@ -193,9 +194,9 @@ ifeq ($(OS),Windows_NT)
 include docker/windows.mk
 endif
 
-.PHONY: synth syn pnr compare syn-check user-guide-pdf
+.PHONY: synth syn ppa pnr compare syn-check user-guide-pdf
 syn: synth
-synth pnr compare:
+synth ppa pnr compare:
 	@$(MAKE) --no-print-directory -C syn $@
 syn-check:
 	@$(MAKE) --no-print-directory -C syn check

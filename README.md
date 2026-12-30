@@ -262,11 +262,13 @@ make linux-test     # boot Linux, run a self test, power off
 make linux          # boot Linux to a shell on this terminal, leave with Ctrl-]
 make -C syn         # list of the targets for memories, synthesis and layout, all in Docker
 make -C syn check   # does this computer have what synthesis and layout need? (macOS, Linux, Windows)
-make synth          # synthesis and timing report (needs the Nangate library in PDK); ISSUE=1 or 2 for the smaller cores, here and everywhere
+make synth          # Nangate45 synthesis and timing with OpenRAM
+make synth PLATFORM=asap7 PDK=/path/to/asap7  # ASAP7 synthesis timing with FakeRAM
+make ppa PLATFORM=asap7 CORNER=WC            # post-route PPA from an ASAP7 routed checkpoint
 make gate-sim       # simulator with the synthesized gates beside the RTL, stops at the first difference; same options
 make pnr            # placement, clock tree, routing, layout and design rule check (docs/layout.md)
 make user-guide-pdf # themed datasheet and English product brief in docs/
-make -C syn sram    # SRAM macros with OpenRAM (slow); then make -C syn lib puts them into syn/lib
+make -C syn sram    # SRAM macros with OpenRAM (slow); then make -C syn lib puts them into syn/memory/openram/lib
 make fpga ISSUE=2   # bitstream for the XCKU5P board with Vivado, also on Windows; fpga-sim, fpga-prog, fpga-run: docs/fpga.md
 ```
 
@@ -317,10 +319,11 @@ Third-party sources are not part of this directory tree. They are expected in `b
 | `sw/` | tests, benchmarks and the random program generator; `archtest/`, `freertos/`, `zephyr/`: what these need for Tessara-RV64 |
 | `linux/` | kernel configuration, root file system, device tree |
 | `docker/` | shared container build for ASIC orchestration, Windows simulation and PDFs |
-| `syn/` | synthesis script, gate sizing (`size.cpp`) and timing analysis (`sta.py`) |
-| `syn/pnr/` | layout with OpenROAD and KLayout, one script per step; see [docs/layout.md](docs/layout.md) |
-| `syn/openram/` | makes the SRAM macros with OpenRAM, simulates their circuits and exports them to `syn/lib` |
-| `syn/lib/` | the SRAM macros of `lv_top.sv`: layouts, outlines, timing |
+| `syn/common/` | shared synthesis scripts, timing constraints and report tools |
+| `syn/platforms/nangate45/pnr/` | layout with OpenROAD and KLayout, one script per step; see [docs/layout.md](docs/layout.md) |
+| `syn/platforms/asap7/` | ASAP7 standard-cell synthesis and pre-layout OpenSTA timing |
+| `syn/memory/openram/` | makes the SRAM macros with OpenRAM, simulates their circuits and exports them to `syn/memory/openram/lib` |
+| `syn/memory/fakeram/` | adapts ASAP7 FakeRAM timing models to the SRAM ports of `lv_top.sv` |
 | `syn/build/` | results of synthesis and layout, not in the repository |
 | `fpga/` | system for an XCKU5P board: RTL, DDR4 controller, boot program, test, its own Makefile; see [docs/fpga.md](docs/fpga.md) |
 

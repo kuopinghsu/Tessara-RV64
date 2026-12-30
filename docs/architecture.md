@@ -567,7 +567,7 @@ These are easy to break when changing the RTL:
 * A register file is made of tiles of 16 registers by 16 bits, each with its own drivers for the select
   and data lines, so that no wire serves cells that stand far apart. Reads and writes are one-hot
   AND-OR structures. At most one port may write a register in a cycle (assertions `a_w1`). The layout
-  places the flip-flops as an array (`syn/pnr/array.tcl`); without that, the wires do not fit.
+  places the flip-flops as an array (`syn/platforms/nangate45/pnr/array.tcl`); without that, the wires do not fit.
   Simulation uses a plain array instead, because the gates of the tiles make it several times slower.
   A build with `DEFS=+define+LV_RF_TILES` simulates the tiles and compares every read with that array.
 * The latency of a floating-point operation is decoded before it enters the queue, one-hot
@@ -582,11 +582,11 @@ These are easy to break when changing the RTL:
   the next fetch address, and the choice between the candidates selects the result.
 * Do not take bits directly from an element of an array of vectors if these do not start at bit 0
   (`mline[i][11:6]` with `logic [39:6] mline [4]`). Read the element into a wire first. Yosys 0.52 and
-  0.62 connect wrong bits here, mostly without a warning. `syn/flow.py` refuses such code.
+  0.62 connect wrong bits here, mostly without a warning. `syn/common/scripts/flow.py` refuses such code.
 * Do not use a signed value as an index. `WW'(1 << i)` keeps the sign, so with three bits it is negative from 4 on. Verilator
-  reads the bit that was meant, Yosys an undefined one. `syn/synth.sh` refuses such code.
+  reads the bit that was meant, Yosys an undefined one. `syn/common/scripts/synth.sh` refuses such code.
 * Do not write elements that a signal selects together on the left side of an assignment, as in `{a[i], b[i]} <= x`. Yosys stops with a message about
-  the reset. `syn/synth.sh` refuses this as well.
+  the reset. `syn/common/scripts/synth.sh` refuses this as well.
 
 **Longest paths** of `lv_top` with 2 issues in the synthesis without wires, 1.557 ns in all:
 

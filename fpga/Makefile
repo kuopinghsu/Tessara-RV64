@@ -48,7 +48,7 @@ else
   RMDIR  := rm -rf
 endif
 
-include ../syn/variant.mk
+include ../syn/common/scripts/variant.mk
 NAME  := $(BOARD)_i$(ISSUE)$(patsubst _i$(ISSUE)%,%,$(VARIANT))
 OUT   := build/$(NAME)
 PROG  ?= $(OUT)/selftest.elf

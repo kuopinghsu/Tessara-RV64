@@ -29,7 +29,7 @@
 //
 // Wires decide the size of this block.  It is an array of tiles of 16 registers by 16 bits; the
 // select and data lines come inverted and every tile drives its own loads, so that no buffer serves
-// cells that stand far apart.  Reads and writes are one-hot AND-OR structures.  syn/pnr/array.tcl
+// cells that stand far apart.  Reads and writes are one-hot AND-OR structures.  syn/platforms/nangate45/pnr/array.tcl
 // places the flip-flops as an array.
 //
 // Simulating these gates takes several times as long as the rest of the core.  Simulation therefore
@@ -220,7 +220,7 @@ module lv_rf
   end
 `ifdef LV_RF_TILES
   localparam int unsigned T = N / 16;
-  localparam int NC = RAM ? 0 : 4;  // columns of tiles; syn/pnr/array.tcl knows the names g_c and g_t
+  localparam int NC = RAM ? 0 : 4;  // columns of tiles; syn/platforms/nangate45/pnr/array.tcl knows the names g_c and g_t
   logic [ T-1:0][NR-1:0][  15:0]       rs_n;
   logic [ T-1:0][NW-1:0][  15:0]       we_n;
   logic [NW-1:0][   3:0][  15:0]       wd_n;

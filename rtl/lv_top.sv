@@ -21,7 +21,7 @@
 //             fpga/rtl/lvram_fpga.sv makes them of block RAM and LUT RAM
 //   lv_dbg    debug module with the JTAG port
 //
-// The memories are the OpenRAM macros of syn/openram/macros.py, one for each row of the table in
+// The memories are the OpenRAM macros of syn/memory/openram/macros.py, one for each row of the table in
 // lv_pkg.  Their shapes are fixed: after a change of a size in lv_pkg the widths below no longer
 // fit, and the macro has to be made again.  This file is not in files.f, which is the core alone.
 //

@@ -81,7 +81,7 @@ module lvram_1r1w_model #(parameter int unsigned D = 512, W = 16, G = W) (
   end
 endmodule
 
-// ------------------------------------------------- the macros of syn/openram/macros.py
+// ------------------------------------------------- the macros of syn/memory/openram/macros.py
 module lvram_ic_tag (input logic clk0, csb0, web0, input logic [7:0] wmask0, input logic [5:0] addr0, input logic [223:0] din0, output logic [223:0] dout0);
   lvram_1rw_model #(.D(64), .W(224), .G(28)) u (.clk(clk0), .csb(csb0), .web(web0), .wmask(wmask0), .addr(addr0), .din(din0), .dout(dout0));
 endmodule
