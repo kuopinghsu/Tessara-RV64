@@ -9,7 +9,7 @@
 // ACT, RD and WR take two cycles of the command bus, PRE and REF one.  Times are those of the first cycle; the standard measures
 // from the last one, hence the +1 and -1 between commands of different length.
 //
-// sim/ramulator.cpp puts the controller of Ramulator 2 in the place of this one (model=ramulator); sim/ramulator_test.cpp compares them.
+// sim/ramulator.cpp is the default controller (model=ramulator); model=own keeps the controller in this file. sim/ramulator_test.cpp compares them.
 // Not modelled: same-bank refresh, postponed refreshes, refresh management (RFM), power-down, CRC, ECC scrubbing, command bus parity.
 // ============================================================================
 #pragma once
@@ -32,12 +32,12 @@ struct Ddr5 {
     int ch = 2, ranks = 1, gb = 16, width = 8;                         // 32-bit channels, ranks, density of a device in Gbit, x8 or x16
     int rq = 32, wq = 32, whi = 24, wlo = 8;                           // queue entries for each channel; writes are drained from whi down to wlo
     double front = 10, back = 15, idle = 50, starve = 500;             // ns: request path, answer path, no reads before writes start, a read that waits longer is not overtaken any more in its bank
-    std::string page = "open", map = "bg", refresh = "on", model = "own"; bool hash = true, chhash = false;
+    std::string page = "open", map = "bg", refresh = "on", model = "ramulator"; bool hash = true, chhash = false;
   } c; std::string given;                                              // names of the parameters that were set
   static const char* help() {
     return "speed (4800B; 3200, 4800, 5600 or 6400 with A, B or C), clk (600, MHz of the core), ch (2), ranks (1), gb (16), width (8), cl, rcd, rp (from the speed, tCK),\n"
            "  page (open, closed), map (bg, row, bank), hash (1), chhash (0, channel from all address bits), refresh (on, off), rq (32), wq (32), whi (24), wlo (8), front (10 ns), back (15 ns), idle (50 ns), starve (500 ns),\n"
-           "  model (own, ramulator: the controller of Ramulator 2, in simulators built with RAMULATOR=1; without cl, rcd, rp, idle and starve)";
+           "  model (ramulator, own: Ramulator 2 by default, in simulators built with RAMULATOR=1; own is the controller of ddr5.h, with cl, rcd, rp, idle and starve)";
   }
   // spacing rules in tCK
   int CL, CWL, RCD, RP, RAS, RC, WR, RTP, RRDS, RRDL, FAW, CCDS, CCDL, CCDLW, WTRS, WTRL, RTW, RFC, REFI; static const int BL = 8, CS = 2, PPD = 2;

@@ -1,6 +1,6 @@
-# The most that can start in one cycle, with 4 issues: four integer instructions, two loads, a store and one of floating point.
-# Everything waits for one slow division.  The floating-point instructions start one after the other from then on, and the rest
-# becomes ready at once some cycles later, so all ports are busy in the same cycle.  The delay changes from round to round.
+# The most that can start in one cycle, with 4 issues: four integer instructions, two loads, a store and two of floating point, nine
+# (eight with one FP pipe).  Everything waits for one slow division.  The floating-point instructions start from then on, one per
+# pipe in each cycle, and the rest becomes ready at once some cycles later, so all ports are busy in the same cycle.  The delay changes from round to round.
 # `--stats` counts the cycles by the number of instructions started.
   .option norelax
   .option norvc

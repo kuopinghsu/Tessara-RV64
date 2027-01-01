@@ -75,6 +75,12 @@ package lv_pkg;
       1, 1, 2
   );  // branch units: queues 0 .. NBR-1.  Queue 0 also has the CSR and system operations
   localparam int unsigned QMD = by_w(0, 1, 2);  // queue with the multiplier and the divider
+  // FP pipes, 1 or 2, each with an issue queue, a result bus and multiply-adders of its own.  Pipe 0 executes everything.  Pipe 1
+  // has no conversions, no division and no integer registers, see fp_any.
+`ifndef LV_NFP
+  `define LV_NFP by_w(1, 1, 2)
+`endif
+  localparam int unsigned NFP = `LV_NFP;
   localparam int unsigned NSN = by_w(1, 1, 2);  // rename checkpoints per cycle
   localparam int unsigned FSB = by_w(
       1, 1, 2
@@ -109,7 +115,7 @@ package lv_pkg;
 `endif
   localparam int unsigned NPI = `LV_NPI;  // integer physical registers, multiple of 16, at most 128
 `ifndef LV_NPF
-  `define LV_NPF 64
+  `define LV_NPF by_w(64, 64, 96)
 `endif
   localparam int unsigned NPF = `LV_NPF;  // FP physical registers
   localparam int unsigned PRW = 7;        // physical register index
@@ -130,7 +136,7 @@ package lv_pkg;
 `ifndef LV_IQ_FP
   `define LV_IQ_FP by_w(8, 12, 12)
 `endif
-  localparam int unsigned IQ_FP_N = `LV_IQ_FP;
+  localparam int unsigned IQ_FP_N = `LV_IQ_FP;  // per FP issue queue
   // instructions per cycle that a queue can take
 `ifndef LV_IQ_INT_E
   `define LV_IQ_INT_E by_w(1, 2, 1)
@@ -361,7 +367,7 @@ package lv_pkg;
   localparam int unsigned EVT_N = 1 << EVT_S;
   localparam int unsigned EVT_M = 32;
   localparam int unsigned EVT_X = 6;
-  localparam int unsigned EVT_W = (BUS_RD_N > 15) ? 5 : 4;  // the largest ones: reads on the bus, instructions that start (8)
+  localparam int unsigned EVT_W = (BUS_RD_N > 15) ? 5 : 4;  // the largest ones: reads on the bus, instructions that start (9)
   typedef struct packed {
     logic [EVT_X-1:0][EVT_W-1:0] more;  // see evt_x
     logic [EVT_N-1:EVT_M]        one;
@@ -743,6 +749,12 @@ package lv_pkg;
       FP_RND, FP_RNDX, FP_F2MOD, FP_H2F, FP_F2H:                                  return FPC_CONV;
       default:                                                                    return FPC_MISC;
     endcase
+  endfunction
+  // operations that every FP pipe has: multiply-adds, and simple ones from FP registers to an FP register
+  function automatic logic fp_any(input logic [5:0] op, input logic rd_fp, input logic rs1_int);
+    fpcls_e c;
+    c = fp_class(op);
+    return (c == FPC_FMA) | ((c == FPC_MISC) & rd_fp & ~rs1_int);
   endfunction
 
   function automatic logic [3:0] fp_latency(input logic [1:0] cls, input logic fmt);
@@ -1211,9 +1223,9 @@ package lv_pkg;
   localparam int unsigned X_LD = NIQ;
   localparam int unsigned X_LG = NIQ + NLP;
   localparam int unsigned X_FP = NIQ + NLP + 1;
-  localparam int unsigned NWK  = NIQ + NLP + 2;
+  localparam int unsigned NWK  = NIQ + NLP + 1 + NFP;
   localparam int unsigned NWI  = NIQ + NLP + 1;
-  localparam int unsigned NWF  = 1 + NLP;        // FP register write ports: FPU, loads
+  localparam int unsigned NWF  = NFP + NLP;      // FP register write ports: FP pipes, loads
   localparam int unsigned NWR  = NWI + NWF;
 
   // --------------------------------------------------------------------------

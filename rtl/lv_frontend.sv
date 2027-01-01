@@ -409,14 +409,15 @@ module lv_frontend
   );
 
   // -------------------------------------------------------------- performance
-  logic ic_pf, ic_nobuf;
+  logic ic_pf, ic_nobuf, ic_wait;
+  assign ic_wait = f2_look & ~ic_hit & ~f2_pma_bad & ~f2_pma_q & ~rd.valid;
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) ev_fe <= '0;
     else
       ev_fe <= '{
           fetch: push_v & ~push_flt,
           pf: ic_pf,
-          ic_wait: f2_look & ~ic_hit & ~f2_pma_bad & ~f2_pma_q & ~rd.valid,
+          ic_wait: ic_wait,
           ic_nobuf: ic_nobuf,
           ib_full: f2_v & ~f2_miss_tlb & ~push_rdy & ~rd.valid,
           tlb: f2_replay & ~rd.valid,

@@ -18,6 +18,7 @@ A RV64GC core in SystemVerilog, simulated with Verilator. It boots Linux 6.12 to
 | Document | Content |
 |----------|---------|
 | [docs/architecture.md](docs/architecture.md) | pipeline, structures, mechanisms, limits |
+| [docs/debug-guide.md](docs/debug-guide.md) | RTL waveform capture, Surfer and Konata correlation, and the Surfer and GTKWave signal lists |
 | [docs/interfaces.md](docs/interfaces.md) | use in a system on a chip, options, SRAM ports, floating-point interface, AXI, other ports |
 | [docs/datasheet.adoc](docs/datasheet.adoc) | ISA, microarchitecture, RTL parameters, interfaces, benchmarks, SoC integration, ASIC and FPGA reference flows |
 | [English product brief](docs/Tessara-RV64_Product_Brief_EN.adoc) | product overview and implementation results |
@@ -275,6 +276,36 @@ make fpga ISSUE=2   # bitstream for the XCKU5P board with Vivado, also on Window
 * `CLANG=path` chooses the Clang for the third CoreMark build. It needs the RISC-V target, which the Clang of Xcode does not have; the one of Homebrew
   (`brew install llvm`) has it and is found by itself. Without such a Clang, or with `CLANG=`, `make coremark` runs the two builds of GCC only.
 * `FAST=1` leaves out assertions. `TRACE=1` adds waveforms (`--wave file.fst`).
+* `WAVE=1` enables waveform support and writes an FST automatically when the RTL simulator runs.
+  For example, `make sim-run WAVE=1 SIM_ARGS="--cosim program.elf"` writes `program.fst`.
+  `make coremark WAVE=1` writes one FST next to each CoreMark ELF.
+  An explicit `--wave` path takes precedence, and `--wave-from` and `--wave-to` limit the capture to a cycle range.
+  Binary-only runs append `.fst` to the first image path. Runs without an image use `wave.fst`.
+  See the [RTL waveform debug guide](docs/debug-guide.md) for signal groups, Surfer views, and the [Surfer command file](docs/debug-waveforms.sucl). An optional GTKWave save file is also available.
+* `make coremark KANATA=1` writes a `.kanata` pipeline trace next to each CoreMark ELF, for example
+  `build/coremark/coremark_o2_10.kanata` (`build/docker-sim/coremark/` on Windows). Open the file in
+  [Onikiri2 Kanata](https://github.com/onikiri/onikiri2/wiki/ログのフォーマット).
+  The trace follows the [architecture pipeline](docs/architecture.md#pipeline) from `F0`, `F1`, `F2`, and `IB` through
+  `D`, `RN`, `DS`, `IS`, and `RR`, then shows `EX` or the `M1`–`M4` memory stages as applicable.
+  `F2:ICMISS` marks cycles spent waiting for missing I-cache data after the initial `F2` lookup.
+  `DCMISS` marks cycles spent waiting for the required D-cache fill beat after `M4`.
+  `STADDR` and `STDATA` mark cycles when a load is blocked by an older store's address or forwarding data, respectively.
+  `ITLBMISS` marks the frontend's wait for instruction translation before it retries the fetch.
+  `DTLBMISS` marks data translation waits for loads, stores, and atomic memory operations.
+  Each `RR` entry names its issue port. The default four-wide core uses `RR:I0`–`RR:I3` for integer,
+  `RR:L0`–`RR:L1` for loads, `RR:SA` for store addresses, and `RR:FP` for FP.
+  On cores with a shared memory port, `RR:M0-LD` and `RR:M0-SA` show the two uses of port 0.
+  To add the synchronized Issue ports panel to a standalone Konata 1.2.0 viewer, run
+  `python3 sim/patch_konata_issue_ports.py path/to/index.html build/konata-ports.html`.
+  The panel includes configured ports that stay idle and uses one row for a shared memory port.
+  Zoom in for one cell per cycle. When several cycles fit in one pixel, the panel marks it active if any of those cycles were active.
+  `C` marks completion before retirement. Instructions inherit the fetch timing of their first halfword.
+  Each instruction label includes its PC, raw encoding, and Spike disassembly.
+  Dependency arrows connect dispatched instructions to the producers of their integer and floating-point register operands.
+  Loads also link to the stores that supplied bytes through the store queue or the coalescing write buffer.
+  The trace assigns register dependencies type `0` and forwarding dependencies type `1` so viewers can color them separately.
+  In-flight instructions at simulation exit are marked as flushed. Full benchmark traces can be large.
+  For another ELF, use `make sim-run KANATA=1 SIM_ARGS="--kanata build/run.kanata program.elf"`.
 * `TOP=1` simulates `rtl/lv_top.sv`, the core with models of its OpenRAM macros, for example `make isa TOP=1`.
 * `DEFS="+define+LV_FP_LAT_FMA_D=6" TAG=_fma6` builds a variant in its own directory.
 * `RTLD=folder` and `SIMD=folder` take the RTL and the testbench from other folders, for example to compare with an older state.
@@ -283,9 +314,10 @@ make fpga ISSUE=2   # bitstream for the XCKU5P board with Vivado, also on Window
   build uses a faster model of them.
 * `DDR5=4800B` puts a DDR5 memory behind the AXI port instead of the fixed delay of 60 cycles, for every target that runs programs:
   `make bench DDR5=4800B`, `make linux-test DDR5=5600B,clk=1000,ch=1`. `clk` is the clock of the core in MHz, 600 without it.
-  All parameters: [docs/benchmarks.md](docs/benchmarks.md#ddr5-memory). The simulator is the same; its own option is `--ddr5`.
-* `DDR5=4800B,model=ramulator` uses the memory controller of [Ramulator 2](https://github.com/CMU-SAFARI/ramulator2) instead. That is a simulator
-  of its own (`RAMULATOR=1`, set by itself with this value), which needs the sources in `build/dl/ramulator2`. No CMake is needed; the first build takes half a minute.
+  The default controller is [Ramulator 2](https://github.com/CMU-SAFARI/ramulator2). That is a simulator of its own (`RAMULATOR=1`, set by itself with `DDR5=`),
+  which needs the sources in `build/dl/ramulator2`. No CMake is needed; the first build takes half a minute.
+  `DDR5=4800B,model=own` selects the controller in `sim/ddr5.h` instead.
+  All parameters: [docs/benchmarks.md](docs/benchmarks.md#ddr5-memory). The simulator option is `--ddr5`.
 * `build/obj/Vtb_top --help` lists the simulator options.
 * `--jtag 9824` opens the JTAG port of the simulated core to a debugger on this machine (`remote_bitbang`, the protocol of
   OpenOCD). With `--jtag-wait` time only passes while the debugger sends something, so runs can be repeated exactly.
@@ -305,7 +337,7 @@ Third-party sources are not part of this directory tree. They are expected in `b
 | `zephyr` | github.com/zephyrproject-rtos/zephyr, 4.5.1; its Python tools: see `sw/zephyr/build.sh` |
 | `linux/linux-6.12.123.tar.xz` | cdn.kernel.org |
 | `busybox/busybox-1.36.1.tar.bz2` | busybox.net |
-| `ramulator2` | github.com/CMU-SAFARI/ramulator2, commit 7bead6cb; in its folder `ext`: `yaml-cpp` (github.com/jbeder/yaml-cpp, 0.9.0) and `fmt` (github.com/fmtlib/fmt, 10.2.1). Required by `make ramulator-test` and `model=ramulator`. Set `RAM_SRC` for a different checkout path. |
+| `ramulator2` | github.com/CMU-SAFARI/ramulator2, commit 7bead6cb; in its folder `ext`: `yaml-cpp` (github.com/jbeder/yaml-cpp, 0.9.0) and `fmt` (github.com/fmtlib/fmt, 10.2.1). Required by `make ramulator-test` and by `DDR5=` unless `model=own`. Set `RAM_SRC` for a different checkout path. |
 
 `make linux-image` then builds kernel and root file system in Docker. OpenSBI is taken from
 `OPENSBI` (default on Linux and macOS: the `fw_dynamic` image that comes with QEMU). `make clean` keeps `build/dl` and the Linux image.

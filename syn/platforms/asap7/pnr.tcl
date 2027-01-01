@@ -33,25 +33,46 @@ switch -- $step {
     set block [ord::get_db_block]
     set unit [$block getDbUnitsPerMicron]
     set area 0.0
-    set macros 0
+    set macros {}
     foreach inst [$block getInsts] {
       set master [$inst getMaster]
       set w [expr {double([$master getWidth]) / $unit}]
       set h [expr {double([$master getHeight]) / $unit}]
       if {[$master isBlock]} {
-        incr macros
+        dict set macros [$inst getName] [list $w $h]
         set w [expr {$w + 4.0}]
         set h [expr {$h + 4.0}]
       }
       set area [expr {$area + $w * $h}]
     }
-    if {$macros == 0} { error "The ASAP7 physical netlist contains no routable FakeRAM macros" }
+    if {[dict size $macros] == 0} { error "The ASAP7 physical netlist contains no routable FakeRAM macros" }
     set side [expr {ceil(sqrt($area / 0.35))}]
     initialize_floorplan -site asap7sc7p5t +        -die_area [list 0 0 [expr {$side + 20}] [expr {$side + 20}]] +        -core_area [list 10 10 [expr {$side + 10}] [expr {$side + 10}]]
     source /pdk/openRoad/make_tracks.tcl
     place_pins -hor_layers M4 -ver_layers M5
-    file mkdir /out/macro-placement
-    rtl_macro_placer -target_util 0.55 -report_directory /out/macro-placement
+    # A row layout keeps banks of the same logical memory adjacent and reserves
+    # channels for pin access. Hier-RTLMP can crash while partitioning this flat netlist.
+    set pitch 0.144
+    set left  [expr {ceil(12.0 / $pitch) * $pitch}]
+    set right [expr {$side + 8.0}]
+    set x $left
+    set y $left
+    set row_height 0.0
+    foreach name [lsort -dictionary [dict keys $macros]] {
+      lassign [dict get $macros $name] w h
+      if {$x + $w > $right} {
+        set x $left
+        set y [expr {ceil(($y + $row_height + 4.0) / $pitch) * $pitch}]
+        set row_height 0.0
+      }
+      if {$x + $w > $right || $y + $h > $right} {
+        error "FakeRAM macro $name does not fit the ASAP7 floorplan"
+      }
+      set pattern [string map {\[ \\\[ \] \\\]} [string map {\\ {}} $name]]
+      place_macro -macro_name $pattern -location [list $x $y] -orientation R0 -exact
+      set x [expr {ceil(($x + $w + 4.0) / $pitch) * $pitch}]
+      set row_height [expr {max($row_height, $h)}]
+    }
     foreach inst [$block getInsts] {
       if {[[$inst getMaster] isBlock] && ![$inst isPlaced]} {
         error "Macro [$inst getName] is unplaced"

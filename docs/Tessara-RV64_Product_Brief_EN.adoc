@@ -75,7 +75,7 @@ Default four-wide configuration
 image::microarchitecture.svg[Core organization,pdfwidth=100%,align=center]
 
 [.fine-print]
-Simplified functional diagram. Memory accesses use the D-cache, DTLB and shared L2 TLB.
+Default four-wide organization. Issue queues track operand readiness. Memory accesses use the D-cache, DTLB and shared L2 TLB.
 
 === Pipeline stages
 

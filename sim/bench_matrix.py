@@ -25,8 +25,8 @@ DEF = {1: (1024, 16, 8, 32, 1), 2: (1024, 16, 8, 64, 1), 4: (2048, 16, 8, 128, 1
 KERNELS = "dhrystone median multiply qsort rsort towers vvadd memcpy mm spmv".split()
 PROGS = {"coremark_o2": "coremark/coremark_o2_10", "coremark_o3": "coremark/coremark_o3_10"}
 PROGS.update({k: "bench/" + k for k in KERNELS + ["latency", "capacity"]})
-DDR = {"600 MHz": "4800B,clk=600", "1 GHz": "4800B,clk=1000", "2 GHz": "4800B,clk=2000", "3 GHz": "4800B,clk=3000"}    # clock of the core: parameters of sim/ddr5.h
-RAM = {m + ", Ramulator": DDR[m] + ",model=ramulator" for m in ("600 MHz", "2 GHz")}; MEM = {**DDR, **RAM}
+DDR = {"600 MHz": "4800B,clk=600,model=own", "1 GHz": "4800B,clk=1000,model=own", "2 GHz": "4800B,clk=2000,model=own", "3 GHz": "4800B,clk=3000,model=own"}    # clock of the core: parameters of sim/ddr5.h
+RAM = {m + ", Ramulator": DDR[m].replace("model=own", "model=ramulator") for m in ("600 MHz", "2 GHz")}; MEM = {**DDR, **RAM}
 os.environ.pop("LV_DDR5", None)                                    # the matrix itself uses the fixed latency
 CRC = {"seedcrc": "e9f5", "crclist": "e714", "crcmatrix": "1fd7", "crcstate": "8e3a"}
 

@@ -100,6 +100,14 @@ COPY --from=newlib-build /opt/newlib/riscv64-unknown-elf /opt/newlib
 COPY --from=newlib-build /usr/share/doc/newlib-source/copyright /usr/share/doc/newlib/copyright
 ENV NEWLIB_FLAGS="-isystem /opt/newlib/include -L/opt/newlib/lib" EMB_INC=/opt/newlib/include
 
+FROM sim-newlib AS sim-coremark-pro
+ARG COREMARK_PRO_REV=4832cc67b0926c7a80a4b7ce0ce00f4640ea6bec
+RUN git init /opt/coremark-pro \
+    && git -C /opt/coremark-pro fetch --depth=1 https://github.com/eembc/coremark-pro.git "$COREMARK_PRO_REV" \
+    && git -C /opt/coremark-pro checkout --detach FETCH_HEAD \
+    && rm -rf /opt/coremark-pro/.git
+ENV CMP_BUNDLED_SRC=/opt/coremark-pro
+
 FROM sim AS sim-zephyr
 RUN apt-get update && apt-get install -y --no-install-recommends cmake ninja-build python3-venv \
     && rm -rf /var/lib/apt/lists/* \

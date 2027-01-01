@@ -42,5 +42,5 @@ ifneq ($(filter coremark,$(MAKECMDGOALS)),)
 endif
 CM_ARGS ?= --cosim
 coremark: $(SIM) $(foreach s,$(CM_SETS),$(CM_OUT)/coremark_$(s)_$(CM_ITER).elf)
-	@python3 sim/run_coremark.py $(SIM) "$(CM_ARGS)" $(foreach s,$(CM_SETS),$(CM_OUT)/coremark_$(s)_$(CM_ITER).elf)
+	@KANATA="$(KANATA)" python3 sim/run_coremark.py $(SIM) "$(CM_ARGS)" $(foreach s,$(CM_SETS),$(CM_OUT)/coremark_$(s)_$(CM_ITER).elf)
 .PHONY: coremark

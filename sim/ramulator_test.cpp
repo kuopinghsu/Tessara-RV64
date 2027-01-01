@@ -50,10 +50,10 @@ int main(int argc, char** argv) {
   printf("models with one wrong value: the DRAM of Ramulator finds %d of %d\n", found, tried);
 
   // ------------------------------------------------------------------------------------------------------------ side by side
-  auto both = [&](const std::string& c, auto f) { P a(Ddr5::make(c)), b(Ddr5::make(c + ",model=ramulator")); double x = f(*a), y = f(*b); return std::pair<double, double>(x, y); };
+  auto both = [&](const std::string& c, auto f) { P a(Ddr5::make(c + ",model=own")), b(Ddr5::make(c + ",model=ramulator")); double x = f(*a), y = f(*b); return std::pair<double, double>(x, y); };
   printf("%-58s %9s %9s\n", "", "ddr5.h", "Ramulator");
   struct { const char* n; uint64_t pa; } lat[] = {{"latency, closed bank, tCK", 0}, {"latency, row hit", 512}, {"latency, row conflict", 1ull << 19}};
-  std::vector<double> la[2]; for (int k = 0; k < 2; k++) { P d(Ddr5::make(std::string("4800B,clk=2400,front=0,back=0,ch=1,hash=0,refresh=off") + (k ? ",model=ramulator" : ""))); uint64_t t = 100; for (auto& l : lat) la[k].push_back(one(*d, t, l.pa)); }
+  std::vector<double> la[2]; for (int k = 0; k < 2; k++) { P d(Ddr5::make(std::string("4800B,clk=2400,front=0,back=0,ch=1,hash=0,refresh=off") + (k ? ",model=ramulator" : ",model=own"))); uint64_t t = 100; for (auto& l : lat) la[k].push_back(one(*d, t, l.pa)); }
   for (int i = 0; i < 3; i++) { printf("%-58s %9.0f %9.0f\n", lat[i].n, la[0][i], la[1][i]); CHECK(la[0][i] == la[1][i], "%s differs", lat[i].n); }
   struct { const char* n; const char* c; int m; double tol; } st[] = {{"reads in a row, 1 channel, GB/s", "4800B,clk=2400,ch=1", 0, 0.03}, {"reads in a row, 2 channels", "4800B,clk=2400", 0, 0.03}, {"writes in a row, 1 channel", "4800B,clk=2400,ch=1", 1, 0.05}, {"reads of one row (tCCD_L)", "4800B,clk=2400,ch=1,map=row", 3, 0.03},
     {"a new row of one bank each time (tRC)", "4800B,clk=2400,ch=1,hash=0", 2, 0.03}, {"reads in a row, 6400B, 2 channels, 2 ranks", "6400B,clk=2400,ranks=2", 0, 0.05}, {"the same without refresh", "6400B,clk=2400,ranks=2,refresh=off", 0, 0.01}};

@@ -274,3 +274,9 @@ struct Ref : Cosim, simif_t {
 };
 }
 Cosim* make_cosim(uint64_t base, uint64_t size) { return new Ref(base, size); }
+
+std::string disassemble_rv64(uint32_t inst) {
+  static const isa_parser_t isa(TESSARA_RV64_ISA, "MSU");
+  static const disassembler_t disassembler(&isa);
+  return disassembler.disassemble(insn_t(inst));
+}

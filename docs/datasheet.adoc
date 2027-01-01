@@ -24,6 +24,8 @@
 
 Tessara-RV64 is a synthesizable, little-endian, single-hart SystemVerilog processor with register renaming, selectable issue order and in-order retirement. One RTL source tree supports one-, two- and four-wide configurations. The four-wide default can issue up to eight operations per cycle across its execution ports.
 
+The programming model is RV64. Each hart has 32 integer registers and 32 floating-point registers, and `x0` reads as zero. Instructions are 16 or 32 bits. The default core renames those registers, tracks operand readiness in the issue queues, issues out of order and retires in order. A committed store enters a coalescing store buffer before the data cache.
+
 [cols="2,5",options="header"]
 |===
 | System property | Specification
@@ -44,6 +46,8 @@ Configuration and interface tables describe the current source defaults. Benchma
 
 [[isa]]
 == ISA and privileged architecture
+
+The instruction-set architecture is RV64GC with the mandatory RVB23U64 and RVB23S64 extensions. Integer, floating-point, compressed and bit-manipulation instructions share one hart state. Compressed instructions expand before rename. Floating-point state is inaccessible while `mstatus.FS` is off. The implemented groups are listed below. Privilege, traps, reset state and CSRs are specified in the following sections.
 
 [cols="1,3",options="header"]
 |===
@@ -89,11 +93,97 @@ See the {repo}/docs/architecture.md#profile-rvb23[extension-by-extension referen
 | Physical memory protection | TOR and NAPOT regions in multiples of 4 KiB. The first matching entry governs access. Locked entries also apply to M-mode accesses and remain locked until reset. Updating PMP empties the TLBs.
 |===
 
+Pointer masking is described with the control registers in <<csr>>.
+
 === Exceptions and bus responses
 
 Instruction fetch, load, LR, uncached load and page-table read failures can produce access faults. An atomic operation that receives a bus error raises a store access fault without modifying memory. The core does not retain a cache line returned with a read error. See <<axi>> for the distinct reporting behavior of committed stores and writebacks.
 
 Misaligned ordinary memory accesses trap for software emulation. Use standard RISC-V ordering operations around DMA and device interactions. `fence.i` waits for previous stores and flushes the I-cache, including when software changes its own instructions.
+
+<<<
+
+[[traps]]
+== Exceptions and interrupts
+
+Synchronous exceptions are precise. The reorder buffer records the oldest pending cause, flushes younger instructions, updates `epc`, `cause` and `tval`, and redirects fetch two cycles later. With compressed instructions, a taken target is always 2-byte aligned, so the core reports the exception causes below. An unimplemented encoding or CSR address raises an illegal-instruction exception in every privilege mode.
+
+[cols="12,28,60",options="header"]
+|===
+| Cause | Exception | Trap value
+| 1 | Instruction access fault | Faulting fetch address. A fault on the second halfword of the instruction adds 2.
+| 2 | Illegal instruction | The 32-bit instruction word, or the 16-bit compressed encoding in the low half.
+| 3 | Breakpoint | The `ebreak` PC.
+| 4 / 6 | Load or store address misaligned | The effective address.
+| 5 / 7 | Load or store access fault | The effective address. Uncached atomics and cache-block operations outside cacheable memory use the store access fault.
+| 8 / 9 / 11 | Environment call from U, S or M mode | Zero.
+| 12 / 13 / 15 | Instruction, load or store page fault | The faulting virtual address, after applicable pointer masking for data accesses.
+|===
+
+`mtval` and `stval` for a load or store fault are written by the memory pipeline. Fetch faults and illegal instructions use the values in the table. Writable `medeleg` bits are causes 1–9, 12, 13 and 15. Causes 0, 10, 11 and 14 stay clear. A delegated trap from S or U mode uses `stvec`; every other trap uses `mtvec`. Direct mode jumps to the base. Vectored mode adds four times the interrupt cause. The trap target is aligned to 4 bytes.
+
+=== Interrupt sources and priority
+
+The core samples the four interrupt pins through two-flop synchronizers. Sstc sets supervisor timer pending while `time` has reached `stimecmp`. Machine and supervisor software can also set the writable pending bits. Counter overflow sets interrupt 13.
+
+[cols="12,18,70",options="header"]
+|===
+| Cause | Interrupt | Pending source
+| 1 | Supervisor software | Writable `sip.SSIP`.
+| 3 | Machine software | `irq_msip`.
+| 5 | Supervisor timer | `stimecmp` when Sstc is enabled in `menvcfg`, otherwise writable `mip.STIP`.
+| 7 | Machine timer | `irq_mtip`.
+| 9 | Supervisor external | Writable `mip.SEIP` or `irq_seip`.
+| 11 | Machine external | `irq_meip`.
+| 13 | Counter overflow | Set when a counter overflow flag changes from clear to set. Software can write the pending bit.
+|===
+
+An enabled, pending interrupt is taken at the next retirement boundary when the current privilege and global enable allow it. Machine interrupts have priority over delegated supervisor interrupts. Within one target, the priority order is machine external, machine software, machine timer, supervisor external, supervisor software, supervisor timer, then counter overflow. `mideleg` can delegate causes 1, 5, 9 and 13. `mie` implements the corresponding enable bits, including the machine causes.
+
+Interrupts stay masked in debug mode. A halt request uses the same retirement path as an interrupt and then enters debug mode. `WFI` waits until a bit of `mip & mie` is set, a halt is requested, single-step is active, or the hart is in debug mode. The `wfi_idle` output is high during that wait.
+
+<<<
+
+[[reset]]
+== Reset and boot state
+
+Core reset is the active-low `rst_n` input. Release it after the clock is stable. The debug reset `dbg_rst_n` is a separate power-on reset for the JTAG port and debug module, so a debugger can stay connected while the core resets. A debugger request for system reset asserts `ndmreset`; the SoC reset logic must include that request when it generates `rst_n`.
+
+After core reset the hart is in machine mode, interrupts are disabled, and translation is off. The first fetch uses the 40-bit `boot_pc` input. Keep that address in executable memory. `dram_end` is the first address above cacheable main memory.
+
+[cols="32,68",options="header"]
+|===
+| State | Value after core reset
+| Privilege and `mstatus` | Machine mode. Interrupt enables, `MPRV`, `SUM`, `MXR`, `TVM`, `TW`, `TSR` and the floating-point state are clear. `mstatus.FS` is off, so floating-point instructions and CSRs trap until firmware enables them.
+| Trap and delegation | `mtvec`, `stvec`, `mepc`, `sepc`, `mcause`, `scause`, `mtval`, `stval`, `medeleg` and `mideleg` are zero. `misa` reads as RV64IMAFDC plus B, S and U.
+| Translation and protection | `satp` is bare. All PMP entries are off, so S and U mode have no memory access until firmware opens the required regions.
+| Counters and timer | `mcycle`, `minstret`, `mcounteren` and `scounteren` are zero. `stimecmp` is all ones. Sstc, Svpbmt, cache-block enables and pointer masking are off.
+|===
+
+The branch-target buffer keeps its valid bits in SRAM. The core clears those bits during approximately the first 1,000 cycles after reset. Data arrays need no reset. Firmware then enables the lower-privilege features listed in <<integration>>.
+
+<<<
+
+[[csr]]
+== Control and status registers
+
+The implemented CSR set covers the unprivileged floating-point registers, the standard M- and S-mode trap, interrupt, counter and configuration registers, PMP, and the debug registers. An access to any other address, or an access that the current privilege does not allow, raises an illegal-instruction exception. `mvendorid`, `marchid`, `mimpid`, `mhartid` and `mconfigptr` read as zero.
+
+[cols="28,72",options="header"]
+|===
+| Register group | Addresses and behavior
+| Floating-point | `fflags`, `frm` and `fcsr` at `0x001`–`0x003`. Access is illegal while `mstatus.FS` is off.
+| Supervisor trap | `sstatus`, `sie`, `stvec`, `scounteren`, `senvcfg`, `sscratch`, `sepc`, `scause`, `stval`, `sip` and `satp`. `sstatus` exposes the S-mode view of `mstatus`. `stvec` and `sepc` clear bit 1 and bit 0 respectively.
+| Supervisor timer and translation | `stimecmp` at `0x14D`. Access below machine mode also needs `mcounteren.TM` and `menvcfg.STCE`. A `satp` write with a mode other than 0 or 8 leaves the register unchanged. S-mode access to `satp` is illegal when `mstatus.TVM` is set.
+| Machine trap and interrupts | `mstatus`, `misa`, `medeleg`, `mideleg`, `mie`, `mtvec`, `mcounteren`, `menvcfg`, `mscratch`, `mepc`, `mcause`, `mtval` and `mip`. `mtvec` supports direct and vectored modes.
+| Machine configuration | `mcountinhibit`, `mcyclecfg`, `minstretcfg` and `mseccfg`. `mseccfg` holds the machine pointer-masking field. There is no Smepmp state.
+| Counters | `mcycle`, `minstret`, `mhpmcounter3`–`31`, `cycle`, `time`, `instret`, `hpmcounter3`–`31` and `scountovf`. Event counters above `LV_HPM_N` read as zero. `time` returns the external `mtime` input.
+| Event selection | `mhpmevent3`–`31`. Bits 6:0 select the event. Bits 62, 61 and 60 suppress counting in M, S and U mode. Bit 63 is the overflow flag.
+| Physical memory protection | `pmpcfg0`, `pmpcfg2` and the even configuration registers, plus `pmpaddr0` and the following address registers, up to the implemented entry count. A write updates the TLBs.
+| Debug | `dcsr`, `dpc`, `dscratch0`, `dscratch1` and the private debug data registers, accessible in debug mode. Trigger registers `tselect`, `tdata1`, `tdata2` and `tinfo` are present and report that no hardware trigger is implemented.
+|===
+
+Lower-privilege counter reads also require the matching bits in `mcounteren` and, from U mode, `scounteren`. Reads of the user counters are illegal when those enables are clear.
 
 === Pointer masking
 
@@ -104,8 +194,8 @@ The applicable `PMM` field of `mseccfg`, `menvcfg` or `senvcfg` selects no maski
 [[microarchitecture]]
 == Microarchitecture
 
-.Default four-wide pipeline and execution organization
-image::images/microarchitecture.svg[Block diagram of the fetch and prediction logic, rename and dispatch, execution queues, and retirement,pdfwidth=100%]
+.Default four-wide microarchitecture
+image::images/microarchitecture.svg[Block diagram of the four-wide core, showing fetch and branch prediction, rename and dispatch, integer, load/store and floating-point execution, the shared L2 TLB, caches, the store buffer, the AXI4 master, and in-order retirement,pdfwidth=100%]
 
 [cols="1,4",options="header"]
 |===
@@ -147,6 +237,23 @@ The front end accesses the I-cache, branch target buffer (BTB) and direction pre
 * *Return-address stack.* Branch recovery restores the speculative stack position and top entry. A full restart restores the committed stack when `LV_RAS_COPY` is enabled.
 
 One- and two-wide builds use tagged histories of 8, 18, 36 and 64 bits. The four-wide default uses 8, 14, 26, 46, 80 and 128 bits. The row lookup begins with an older history so that SRAM access starts on time. Tag comparison in F2 includes the newer branch information.
+
+=== Branch penalties and the BTB
+
+A taken branch that the next-block table already knows can leave fetch with no bubble. When the full prediction in F2 disagrees with that early choice, the correction costs one bubble. A branch resolved as mispredicted restores its rename checkpoint, squashes younger work and restarts fetch at the resolved target. Recovery starts at resolution.
+
+With `BTB=0`, fetch predicts no taken branch. Decode redirects a direct jump, a return that uses the return-address stack, and a conditional branch that the direction tables call taken. That late redirect costs about half as much as a mispredicted branch. Other indirect jumps miss every time and pay a full misprediction.
+
+The capacity loop in `sw/bench/capacity.c` places one taken conditional branch every eight bytes and reports cycles per branch after the predictor has learned the chain. With the default BTB, a chain that fits costs about 2 cycles per branch: 1.7 cycles for 128 branches, and 2.0 cycles while the chain still fits. A chain with twice as many branches as BTB entries costs about 8.5 cycles per branch. With the BTB disabled, the same loop costs about 10 cycles per branch at every measured length. These figures include the instruction beside each branch. They are RTL simulation cycles with the fixed 60-cycle memory model.
+
+[cols="28,>12,>12,>12",options="header"]
+|===
+| CoreMark/MHz, GCC `-O2` | 1-wide | 2-wide | 4-wide
+| Default BTB and store buffer | 3.28 | 5.84 | 8.23
+| BTB disabled | 1.56 | 1.84 | 2.02
+|===
+
+Without the BTB, CoreMark `-O2` records 100 to 123 mispredictions per 1,000 instructions, against 2.4 with the default predictor. The four-wide CoreMark `-O2` score is then about 30 percent above the one-wide score. The <<benchmarks,benchmark matrix>> and the benchmark report give the matching `-O3` scores.
 
 [.fine-print]
 RTL references {repo}/rtl/lv_frontend.sv[lv_frontend], {repo}/rtl/lv_bpu.sv[lv_bpu], {repo}/rtl/lv_icache.sv[lv_icache] and {repo}/rtl/lv_ibuf.sv[lv_ibuf].
@@ -191,6 +298,16 @@ Integer queues select their oldest ready entries independently. Memory and FP qu
 
 ALU consumers wake when their producer is selected. Load consumers wake in M1, before the hit is known. They carry a load-dependency vector (`ldv`) with separate bits for each load port. A miss cancels only the dependent operations. Their issue-queue entries are retained while speculation is outstanding so that those operations can issue again.
 
+=== Scoreboard and out-of-order issue
+
+The issue queues are the scoreboard. Each entry records the physical tags of its sources and watches the wakeup buses. An entry becomes eligible when every source tag is ready. Each queue then selects its oldest eligible entry, except the second load port, which selects the youngest ready load. A selected entry stays allocated until its unconfirmed load dependencies clear, so a cancelled consumer can issue again.
+
+With the default `LV_OOO=1`, queues select independently. A younger ready operation can start while an older operation in another queue still waits for an operand. Operations issued in one cycle can therefore come from different dispatch groups. The four-wide default starts up to four integer operations, two loads, one store address and one floating-point operation in the same cycle.
+
+With `LV_OOO=0`, the core considers the oldest offers across queues and starts an operation only if older operations have already started or are issued with it. The mode caps issue at the configured rename width and disables the dedicated store-address port. If an unconfirmed load misses, younger operations that inherited its dependency return to their queues. This mode retains the existing rename and pipeline machinery.
+
+At equal clock frequency, out-of-order issue raises the 12-program geometric mean by 6, 30 and 48 percent for the one-, two- and four-wide cores. CoreMark `-O2` IPC rises from 0.80 to 0.98, from 1.05 to 1.74, and from 1.16 to 2.45 on those widths.
+
 [cols="21,37,42",options="header"]
 |===
 | Unit | Datapath | Issue or completion constraint
@@ -200,10 +317,6 @@ ALU consumers wake when their producer is selected. Load consumers wake in M1, b
 | Floating-point pipelines | Separate single- and double-precision FMA paths, plus conversion and simple-operation pipelines. | Issue reserves the return cycle for a fixed-latency operation. An operation waits if another result already owns that cycle.
 | FP divide and square root | Iterative unit behind `lv_fpu_if`. | Completion uses a done/take handshake. A flush can cancel an in-flight operation.
 |===
-
-=== In-order comparison mode
-
-With `LV_OOO=0`, the core considers the oldest offers across queues and starts an operation only if older operations have already started or are issued with it. The mode caps issue at the configured rename width and disables the dedicated store-address port. If an unconfirmed load misses, younger operations that inherited its dependency return to their queues. This mode retains the existing rename and pipeline machinery.
 
 [.fine-print]
 RTL references {repo}/rtl/lv_iq.sv[lv_iq], {repo}/rtl/lv_exu.sv[lv_exu], {repo}/rtl/lv_rf.sv[lv_rf] and {repo}/rtl/lv_fpu.sv[lv_fpu]. See <<timing>> for configurable FP latencies.
@@ -232,8 +345,25 @@ Loads may execute ahead of unresolved stores. If a younger load consumed stale d
 
 Atomics, cache maintenance and device loads observe oldest-instruction rules. Device stores become visible through the committed store path. A fence occupies a store-queue entry and holds younger loads until earlier stores satisfy its ordering point.
 
+=== Store buffer
+
+The store queue holds a store from dispatch until the store has committed and left for the store buffer. The RTL calls that buffer the write buffer. The default buffer has eight entries of 16 bytes. Stores to the same 16-byte block share an entry and merge their byte masks. Loads read committed store-buffer bytes as an overlay while the entry drains into the D-cache arrays.
+
+An entry can wait while a missing line is filled. With the four-wide store-address port, a later store can join an entry that is already being written. The entry keeps the new bytes and is written again. Without that port, the later store waits until the entry is free, at most two cycles. A fence, a cache-block operation and an access to device memory wait until the store buffer is empty.
+
+`SB=0` leaves one register between the store queue and the D-cache. The next committed store leaves the store queue only after that register has been written, and stores do not merge. The store queue then stays occupied longer, and dispatch stalls when the queue fills.
+
+[cols="28,>12,>12,>12",options="header"]
+|===
+| CoreMark/MHz, GCC `-O2` | 1-wide | 2-wide | 4-wide
+| Eight-entry store buffer | 3.28 | 5.84 | 8.23
+| Store buffer disabled | 3.23 | 4.75 | 5.54
+|===
+
+Four entries lose about 3 percent over the 12-program set at two and four issues. Two entries lose 12 and 16 percent. Sixteen entries help bursts of 32 or more stores that miss the cache, and they leave the 12-program mean unchanged. Without the BTB, disabling the store buffer changes that mean by about 1 percent, because fetch is already the limit.
+
 [.fine-print]
-RTL reference {repo}/rtl/lv_lsu.sv[lv_lsu]. The stage diagram shows the nominal load-hit path; stalls and retries extend it.
+RTL reference {repo}/rtl/lv_lsu.sv[lv_lsu] and {repo}/rtl/lv_dcache.sv[lv_dcache]. The stage diagram shows the nominal load-hit path; stalls and retries extend it.
 
 <<<
 
@@ -337,6 +467,7 @@ Design notes in the {repo}/docs/architecture.md#rules-that-keep-the-clock-fast[a
 | Memory / floating-point issue queue entries | 8 / 8 | 12 / 12 | 24 / 12
 | Load queue entries / load ports | 16 / 1 | 32 / 2 | 32 / 2
 | Dedicated store-address ports | 0 | 0 | 1
+| Store queue / store buffer entries | 16 / 8 | 16 / 8 | 16 / 8
 | BTB entries / tagged TAGE tables | 1,024 / 4 | 1,024 / 4 | 2,048 / 6
 | Instruction / data cache (KiB) | 32 / 16 | 32 / 16 | 32 / 32
 |===
@@ -461,8 +592,9 @@ The core provides one AXI4 master with a 128-bit data bus, a 40-bit address bus 
 [cols="24,33,63",options="header"]
 |===
 | AXI ID | Traffic | Transfer contract
-| 0–3, 12–15 | D-cache line reads | Four beats, WRAP burst, critical beat first. IDs identify miss registers. D-cache line writes use IDs 0–3 for evict buffers.
-| 4–7 | I-cache line reads | Four beats, WRAP burst. IDs identify fill buffers.
+| 0–3, 12–15, 16–19, 28–31 | D-cache line reads | Four beats, WRAP burst, critical beat first. Four miss registers use IDs 0–3. The default eight add IDs 12–15. Sixteen also use IDs 16–19 and 28–31.
+| 0–3 | D-cache line writes | The default four eviction buffers use IDs 0–3. Two eviction buffers use IDs 0–1.
+| 4–7 | I-cache line reads | Four beats, WRAP burst. The default two fill buffers use IDs 4–5. Four fill buffers also use IDs 6–7.
 | 8 | Uncached reads/writes | Naturally aligned single beats. Accept access sizes of 1, 2, 4 or 8 bytes, including Svpbmt accesses within the DRAM aperture.
 |===
 
@@ -494,7 +626,7 @@ A line read sets `arlen=3`, `arsize=4` and `arburst=WRAP`. For a request startin
 | Signal group | SoC connection
 | `clk`, `rst_n`, `dbg_rst_n` | Core clock, active-low core reset and separate active-low debug power-on reset. Honor `ndmreset` when generating system/core reset.
 | `boot_pc`, `dram_end` | 40-bit reset fetch address and first address above main memory. Keep the reset fetch address inside executable memory.
-| `mtime` | 64-bit time counter input for `time` and the Sstc timer comparison.
+| `mtime` | 64-bit time counter input for `time` and the Sstc timer comparison. The core samples the whole value on a rising edge of `clk`. If the timer runs in another clock domain, the SoC must transfer a coherent 64-bit value into the core clock domain.
 | `irq_msip`, `irq_mtip`, `irq_meip`, `irq_seip` | Level-sensitive software, timer and external interrupts. The core uses two-flop synchronizers.
 | `wfi_idle`, `dbg_clk_req` | WFI idle status and asynchronous debug clock request. Gate the clock only when no bus transfer is active and the debug clock request is low.
 | `jtag_tck`, `jtag_tms`, `jtag_tdi`, `jtag_trst_n`, `jtag_tdo`, `jtag_tdo_oe` | JTAG TAP signals. Connect output enable as required by the board or pad interface.
@@ -512,6 +644,43 @@ The JTAG/debug power-on reset is independent of core reset. Keep the debug reset
 
 <<<
 
+[[trace]]
+== Simulation trace and instrumentation
+
+`lv_core` exposes commit, trap, store and event ports for simulation. `lv_top` omits these ports. They do not affect architectural execution. The reference testbench forwards them for Spike lockstep, waveform capture and Kanata pipeline traces.
+
+[cols="28,72",options="header"]
+|===
+| Port | Meaning
+| `trace[DW-1:0]` | One record per dispatch-width slot for a retired instruction: valid, PC, instruction word, compressed flag, and destination register. The register is an integer or floating-point architectural number.
+| `trace_wd` | The value written by that retired instruction. The matching testbench signals are `c_v`, `c_pc`, `c_inst` and `c_wd`.
+| `trace_trap`, `trace_int`, `trace_cause`, `trace_epc` | A taken trap or interrupt, with the cause and the interrupted or faulting PC.
+| `trace_dbg` | Debug mode is entered at `trace_epc`.
+| `trace_st_v`, `trace_st_pa`, `trace_st_mask`, `trace_st_data` | Store trace event with physical address, byte mask and data. Events cover stores accepted into the D-cache write path, uncached store completions within the cacheable physical aperture, and cache-block zero events. Device MMIO stores below `0x8000_0000` do not produce these events.
+| `perf` | Twelve simulation event pulses, listed below from bit 0.
+|===
+
+[cols="12,18,70",options="header"]
+|===
+| `perf` bit | Pulse | Condition in the issuing cycle
+| 0 | I-cache miss | The instruction cache requests a line.
+| 1 | D-cache miss | The data cache requests a line.
+| 2 | Page walk | A translation walk starts.
+| 3 | Branch | At least one branch or jump executes.
+| 4 | Mispredict | At least one executed branch or jump was predicted incorrectly.
+| 5 | D-cache read | A data-cache read is valid.
+| 6 | Order replay | A load or store replays to restore memory order.
+| 7 | Load cancel | Consumers of a speculative load are cancelled.
+| 8 | Fetch empty | Decode has no instruction to deliver.
+| 9 | Rename stall | Rename holds instructions, and either a kill is active or no rename slot is accepted.
+| 10 | Dispatch stall | A decoded instruction waits for queue or buffer space.
+| 11 | Second load port | The second load-address port issues. This bit is zero in the one-wide configuration.
+|===
+
+Record waveforms with `WAVE=1` and pipeline traces with `KANATA=1`. The {repo}/docs/debug-guide.md[debug guide] describes the Surfer command file, the cycle-to-time mapping and the Konata views.
+
+<<<
+
 [[integration]]
 == SoC integration and firmware
 
@@ -520,7 +689,7 @@ image::images/soc-integration.svg[Diagram showing Tessara-RV64 connected to SRAM
 
 === Integration sequence
 
-. Compile `rtl/files.f` in order. Use `lv_core` for custom SRAMs or add `rtl/lv_top.sv` for the OpenRAM-compatible wrapper. Define `SYNTHESIS` for synthesis and set the `LV_*` options globally.
+. Compile the SystemVerilog sources listed in `rtl/files.f` in order. Use `lv_core` for custom SRAMs. For the OpenRAM-compatible wrapper, compile `rtl/lv_top.sv` and supply the matching `lvram_*` modules. The reference simulator uses `sim/lvram_model.sv`, and the Nangate45 synthesis flow uses the macro declarations in `syn/memory/openram/lib/lvram.v` with matching Liberty models. Define `SYNTHESIS` for synthesis and set the `LV_*` options globally.
 . Match SRAM banking, write masks, read timing and port types to <<memory>> and <<timing>>. Replace or adapt the reference macros when changing shapes.
 . Connect AXI to the interconnect and verify WRAP bursts, ID ordering, byte strobes, response errors and back pressure. Address space below `0x8000_0000` is strongly ordered uncached I/O. Memory from this base up to `dram_end` is cacheable by default. Addresses beyond the aperture fault.
 . Connect boot memory, reset control, interrupt controller, timer and debug. Keep the core clock running during bus activity. Interrupts, debug requests and timer ticks used by Sstc must restart a gated core clock.
@@ -534,6 +703,29 @@ After reset, all PMP entries are off, so machine-mode firmware must grant S/U-mo
 DMA is noncoherent. Use cache clean, flush or invalidate operations with suitable ordering and ownership transitions, or place shared buffers in noncacheable mappings. Exercise real DMA traffic during SoC verification.
 
 <<<
+
+[[performance]]
+== Performance characteristics
+
+The pipeline latency of an integer ALU result is one cycle. The other rates below come from `sw/bench/latency.c` and the structure sweeps in the benchmark report. Memory answers a read after 60 cycles and then supplies 16 bytes per cycle. CoreMark uses GCC 15.2 and the 2K dataset with ten iterations. Those published scores use four D-cache miss registers, and the four-wide scores use a 16 KiB D-cache and share the store-address port.
+
+[cols="36,>12,>12,>12",options="header"]
+|===
+| Measured rate | 1-wide | 2-wide | 4-wide
+| Load to use, D-cache hit (cycles) | 3.00 | 3.00 | 3.00
+| Load to use, memory (cycles) | 74.00 | 74.00 | 74.00
+| Integer multiply latency (cycles) | 3.00 | 2.98 | 2.97
+| `fmadd.d` latency (cycles) | 5.00 | 5.00 | 5.00
+| Store-to-load forwarding (cycles) | 10.99 | 10.97 | 10.97
+| Integer ALU instructions per cycle | 0.87 | 1.74 | 2.33
+| D-cache hit loads per cycle | 0.88 | 1.77 | 1.99
+| Memory read (bytes/cycle) | 1.78 | 3.16 | 3.16
+| Memory write (bytes/cycle) | 1.72 | 1.72 | 1.72
+|===
+
+Integer divide, floating-point divide and square root are iterative, and their latency depends on the operands. Default floating-point pipeline latencies are in <<timing>>. In the capacity loop, a taken branch that fits in the BTB takes about 2 cycles, and about 10 cycles when the BTB is disabled. See <<frontend-design>>.
+
+Doubling the default BTB, store queue or store buffer changes the 12-program mean by at most 0.6 percent. Doubling the reorder buffer changes CoreMark by at most that amount. Half the default reorder buffer costs less than 1 percent at one issue, 4 percent at two issues and 3 percent at four issues. With eight reorder-buffer entries, out-of-order issue gains only 9, 5 and 4 percent on those widths.
 
 [[benchmarks]]
 == Benchmark matrix
@@ -577,7 +769,7 @@ CoreMark scores are simulation results below the benchmark's required minimum el
 [[memory-performance]]
 == Memory performance and profiling
 
-The two-wide DDR5-4800B experiments compare the fixed-latency model with a DDR5 controller model as the core clock varies. Throughput below is in bytes per core cycle. The clock sweep explores memory sensitivity at hypothetical core clocks.
+The two-wide DDR5-4800B experiments compare the fixed-latency model with the `sim/ddr5.h` controller as the core clock varies. `DDR5=` now defaults to the Ramulator 2 controller. Throughput below is in bytes per core cycle. The clock sweep explores memory sensitivity at hypothetical core clocks.
 
 .Reported DDR5 load-to-use latency for the two-wide core
 image::images/ddr5-latency.svg[Bar chart showing 74 cycles for fixed latency and 50, 72, 126 and 180 cycles for DDR5 at 600 MHz, 1 GHz, 2 GHz and 3 GHz,pdfwidth=100%]
@@ -596,7 +788,30 @@ At equal clock frequency, the geometric mean speedup from out-of-order issue was
 
 The default PMU exposes eight 64-bit `mhpmcounter` registers and 105 selectable events. `mhpmevent` selects the event and filters by privilege mode. `mcountinhibit` controls counting, and `scountovf` exposes overflow status to permitted S-mode software. Configured overflows can raise interrupt 13.
 
-Measure `cycle` and `instret` with dispatch slot, branch and cache-miss events to distinguish execution throughput from front-end, branch and memory bottlenecks. For event numbers, SBI configuration and Linux `perf` usage, see the {repo}/docs/performance-counters.md[PMU reference].
+Measure `cycle` and `instret` with dispatch slot, branch and cache-miss events to distinguish execution throughput from front-end, branch and memory bottlenecks. Event groups are listed in <<events>>. For SBI configuration and Linux `perf` usage, see the {repo}/docs/performance-counters.md[PMU reference].
+
+<<<
+
+[[events]]
+== Performance counter events
+
+Each implemented `mhpmevent` register selects one of 105 events. Event number 0 counts nothing. Events 1 to 15 keep the numbering used by the earlier four-counter configuration. A sum event adds a quantity on every counted cycle. The other events count occurrences, or cycles when the description says so. Nothing counts in debug mode. An event is attributed to the privilege mode in which it happened and reaches the counter a few cycles later, so a short measurement should drain the pipeline with a fence before the counter is stopped.
+
+`SLOTS` equals `SLOTS_DISP` + `SLOTS_FE` + `SLOTS_REC` + `SLOTS_BE` in every cycle outside WFI. Several full-queue events can be true in the same cycle, so those events do not add up to `SLOTS_BE`.
+
+[cols="16,22,62",options="header"]
+|===
+| Events | Group | Representative counters
+| 1–15 | Basic execution | `CYCLES`, `INSTRET`, `BR_EXEC`, `BR_MISP`, `IC_MISS`, `DC_MISS`, `WALK`, `LOAD`, `STORE`, `FE_EMPTY`, `DS_STALL`, `TRAP`, `IRQ`, `LD_CANCEL` and `ORDER`.
+| 16–31 | Slots and retirement mix | `SLOTS`, `SLOTS_DISP`, `SLOTS_FE`, `SLOTS_BE`, `SLOTS_REC`, `SLOTS_MEM`, `STARTED`, miss-register and bus-read occupancy, retired branches, floating-point results, load misses, store forwarding, DTLB misses and returns.
+| 32–44 | Front end and prediction | Fetch blocks, I-cache prefetch and waits, instruction-buffer full, ITLB misses and waits, late predictions, decode redirects, BTB misses, and direction, return and indirect mispredicts.
+| 48–63 | Dispatch and queues | Start counts from zero through five or more, full reorder buffer, issue queues, load queue and store queue, missing physical registers or rename checkpoints, and integer or floating-point divider busy cycles.
+| 64–82 | Loads, stores and data cache | Load retries, waits for older stores, miss-register pressure, store DTLB misses, second-level TLB hits, walks, store misses, useful prefetches, writebacks, store-buffer full and joins, and miss-register or eviction-buffer occupancy.
+| 83–93 | Memory bus | Cached and uncached reads and writes, read and write beats, cycles with a read outstanding, and cycles spent waiting for the read or write channels.
+| 96–110 | Retirement and system operations | Cycles with no retirement, an empty reorder buffer, an unfinished oldest load, page faults, atomics, failed `sc`, fences, CSR instructions, WFI cycles, architectural restarts, TLB and instruction-cache invalidation, trap returns, interrupt wait cycles and cache-block operations.
+|===
+
+Use the slot counters first. Empty front-end slots point to instruction-cache, ITLB or prediction events. Recovery slots point to mispredict and replay events. Back-end slots point to queue occupancy, and the memory subset of those slots points to load misses, store-buffer pressure and miss-register occupancy. The {repo}/docs/performance-counters.md[PMU reference] lists every event number, the counting rules and the tests that check the counters.
 
 <<<
 
@@ -709,7 +924,7 @@ Use the board DEBUG USB-C port for FPGA programming and the J7 header for core d
 [cols="17,43",options="header"]
 |===
 | Target | Coverage
-| `make sim`, `make sim-run` | Build and run the Verilator simulator. Add `--cosim` to compare instruction retirement with Spike. Windows uses the shared Docker image.
+| `make sim`, `make sim-run`, `make sim-smoke` | Build the Verilator simulator with `make sim`. Run an ELF in lockstep with Spike using `make sim-run "SIM_ARGS=--cosim program.elf"`. Use `make sim-smoke` for the built-in fence and CSR lockstep test. Windows uses the shared Docker image.
 | `make isa`, `make archtest` | ISA and architecture suites. The architecture tests use the project's configured Spike reference and document their deviations from the official test flow.
 | `make directed`, `make stress` | Directed corner cases and randomized instruction, memory, trap and interrupt sequences.
 | `make fpu`, `make csr`, `make jtag` | SoftFloat comparisons, CSR checks and debug tests.
@@ -731,6 +946,7 @@ Use the board DEBUG USB-C port for FPGA programming and the J7 header for core d
 |===
 | {repo}/docs/architecture.md[Architecture] / {repo}/docs/interfaces.md[Interfaces] | ISA coverage, pipeline, RTL options, SRAM, FPU and external ports.
 | {repo}/docs/benchmarks.md[Benchmarks] / {repo}/docs/performance-counters.md[PMU] | Workload metrics, power, area, event IDs and profiling techniques.
+| {repo}/docs/debug-guide.md[Debug guide] | Waveform, commit-trace and Konata views for simulation bring-up.
 | {repo}/docs/layout.md[ASIC layout] / {repo}/docs/fpga.md[FPGA] | Tool flows, implementation results, board wiring and timing.
 | {repo}/README.md[Project README] / {repo}/LICENSE[License] | Build environment, reported verification and licensing.
 |===

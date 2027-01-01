@@ -35,3 +35,4 @@ struct Cosim {
   virtual void     report() = 0;
 };
 Cosim* make_cosim(uint64_t base, uint64_t size);
+std::string disassemble_rv64(uint32_t inst);

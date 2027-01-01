@@ -27,7 +27,23 @@ For ASAP7, `make ppa` builds a routed checkpoint when needed, targeting 1,250 ps
 
 <!-- routed-ppa:start -->
 
-Routed PPA is pending for the current 1-, 2- and 4-issue variants.
+| Platform | Issue width | Target (MHz) | Corner | Setup WNS (ps) | Hold WNS (ps) | Power (mW) | Die (mm²) | Timing |
+|---|---:|---:|---|---:|---:|---:|---:|---|
+| nangate45 | 1 | 600 | TC | — | — | — | — | Routing incomplete |
+| nangate45 | 1 | 600 | WC | — | — | — | — | Routing incomplete |
+| nangate45 | 2 | 600 | TC | — | — | — | — | Routing incomplete |
+| nangate45 | 2 | 600 | WC | — | — | — | — | Routing incomplete |
+| nangate45 | 4 | 600 | TC | — | — | — | — | Routing incomplete |
+| nangate45 | 4 | 600 | WC | — | — | — | — | Routing incomplete |
+| asap7 | 1 | 800 | TC | — | — | — | — | Routing incomplete |
+| asap7 | 1 | 800 | WC | — | — | — | — | Routing incomplete |
+| asap7 | 2 | 800 | TC | — | — | — | — | Routing incomplete |
+| asap7 | 2 | 800 | WC | — | — | — | — | Routing incomplete |
+| asap7 | 4 | 800 | TC | — | — | — | — | Routing incomplete |
+| asap7 | 4 | 800 | WC | — | — | — | — | Routing incomplete |
+
+The TC and WC reports use the same routed design and extracted RC. WC uses slow standard cells. The bundled OpenRAM and physical FakeRAM views supply nominal SRAM timing. Power uses the activity assumptions above.
+The PPA and step logs are under `syn/build/routed-matrix/`.
 
 <!-- routed-ppa:end -->
 

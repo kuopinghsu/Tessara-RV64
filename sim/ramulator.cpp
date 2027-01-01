@@ -1,5 +1,5 @@
 // ============================================================================
-// Ramulator 2 (https://github.com/CMU-SAFARI/ramulator2) behind the interface of ddr5.h: --ddr5 4800B,model=ramulator
+// Ramulator 2 (https://github.com/CMU-SAFARI/ramulator2) behind the interface of ddr5.h: --ddr5 4800B, the default controller
 //
 // Everything around the controller is that of ddr5.h: parameters, map from addresses to banks, room in the queues, time on the way in
 // and out, clocks.  Between them, one GenericDDR controller of Ramulator for each channel with its own timing rules.  It differs from

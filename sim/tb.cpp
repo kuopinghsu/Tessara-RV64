@@ -4,6 +4,9 @@
 // ============================================================================
 #include "Vtb_top.h"
 #include "verilated.h"
+#ifdef KANATA
+#include "Vtb_top__Dpi.h"
+#endif
 #ifdef TRACE
 #include "verilated_fst_c.h"
 #endif
@@ -33,6 +36,117 @@ static uint64_t cyc = 0, mt = 0;
 static volatile sig_atomic_t stop_req = 0;
 static struct termios tio0; static bool tio_on = false;
 static void tio_restore() { if (tio_on) tcsetattr(0, TCSANOW, &tio0); }
+
+#ifdef KANATA
+static constexpr const char* kanata_stages[] = {
+    "F0", "F1", "F2", "IB", "D", "RN", "DS", "IS", "EX", "M1", "M2", "M3", "M4", "C",
+    "RR:I0", "RR:I1", "RR:I2", "RR:I3", "RR:L0", "RR:L1", "RR:SA", "RR:FP", "RR:FP0", "RR:FP1", "RR:M0-LD", "RR:M0-SA",
+    "DCMISS", "STADDR", "STDATA", "F2:ICMISS", "ITLBMISS", "DTLBMISS"
+};
+static std::map<uint64_t, unsigned> kanata_ops;
+static std::map<uint64_t, std::string> kanata_records;
+static std::map<uint64_t, std::vector<std::pair<uint64_t, unsigned>>> kanata_fetch_stages;
+static FILE* kanata_file;
+static std::string kanata_port_layout;
+static uint64_t kanata_id, kanata_retired, kanata_cycle;
+
+extern "C" svBit kanata_enabled(unsigned integer_ports, unsigned load_ports, svBit dedicated_store, unsigned fp_ports) {
+  if (!kanata_file) return false;
+  for (unsigned i = 0; i < integer_ports; i++)
+    kanata_port_layout += "I" + std::to_string(i) + ",";
+  for (unsigned i = 0; i < load_ports; i++)
+    kanata_port_layout += !dedicated_store && i == 0 ? "M0," : "L" + std::to_string(i) + ",";
+  if (dedicated_store) kanata_port_layout += "SA,";
+  kanata_port_layout += fp_ports > 1 ? "FP0,FP1" : "FP";
+  return true;
+}
+extern "C" unsigned long long kanata_now() { return cyc; }
+
+extern "C" void kanata_fetch_stage(unsigned long long origin, unsigned long long at_cycle, unsigned stage) {
+  kanata_fetch_stages[origin].emplace_back(at_cycle, stage);
+}
+
+extern "C" void kanata_drain(unsigned long long before_cycle) {
+  // The frontend watermark covers fetches whose instructions have yet to leave the buffer.
+  kanata_fetch_stages.erase(kanata_fetch_stages.begin(), kanata_fetch_stages.lower_bound(before_cycle));
+  for (auto it = kanata_records.begin(); it != kanata_records.end() && it->first < before_cycle;) {
+    if (it->first != kanata_cycle) {
+      fprintf(kanata_file, "C\t%" PRIu64 "\n", it->first - kanata_cycle);
+      kanata_cycle = it->first;
+    }
+    const auto& records = it->second;
+    fwrite(records.data(), 1, records.size(), kanata_file);
+    it = kanata_records.erase(it);
+  }
+}
+
+extern "C" void kanata_stage(unsigned long long id, unsigned long long at_cycle, unsigned stage) {
+  auto it = kanata_ops.find(id);
+  if (it == kanata_ops.end() || it->second == stage) return;
+  char record[64];
+  auto& out = kanata_records[at_cycle];
+  if (it->second < std::size(kanata_stages)) {
+    snprintf(record, sizeof record, "E\t%llu\t0\t%s\n", id - 1, kanata_stages[it->second]);
+    out += record;
+  }
+  if (stage < std::size(kanata_stages)) {
+    snprintf(record, sizeof record, "S\t%llu\t0\t%s\n", id - 1, kanata_stages[stage]);
+    out += record;
+  }
+  it->second = stage;
+}
+
+extern "C" unsigned long long kanata_begin(unsigned long long origin, unsigned long long t0,
+                                           unsigned long long t1, unsigned long long t2,
+                                           unsigned long long tb, unsigned long long pc, unsigned inst,
+                                           svBit fault, svBit incomplete) {
+  unsigned long long id = ++kanata_id;  // zero denotes an empty RTL slot
+  char record[128];
+  snprintf(record, sizeof record, "I\t%llu\t%llu\t0\nL\t%llu\t0\t%016llx: %08x  ", id - 1, id - 1, id - 1, pc, inst);
+  auto& out = kanata_records[origin];
+  out += record;
+  out += fault ? "<fetch fault>" : incomplete ? "<incomplete instruction>" : disassemble_rv64(inst);
+  out += '\n';
+  if (id == 1) out += "L\t0\t1\tIssue ports: " + kanata_port_layout + "\n";
+  kanata_ops.emplace(id, std::size(kanata_stages));
+  const auto history = kanata_fetch_stages.find(origin);
+  const std::vector<std::pair<uint64_t, unsigned>> empty;
+  const auto& stages = history == kanata_fetch_stages.end() ? empty : history->second;
+  auto stage = stages.begin();
+  for (; stage != stages.end() && stage->first <= t0; ++stage)
+    kanata_stage(id, stage->first, stage->second);
+  kanata_stage(id, t0, 0);
+  kanata_stage(id, t1, 1);
+  kanata_stage(id, t2, 2);
+  for (; stage != stages.end(); ++stage)
+    kanata_stage(id, stage->first, stage->second);
+  kanata_stage(id, tb, 3);
+  return id;
+}
+
+extern "C" void kanata_end(unsigned long long id, unsigned long long at_cycle, svBit flush) {
+  if (!kanata_ops.count(id)) return;
+  kanata_stage(id, at_cycle, std::size(kanata_stages));
+  char record[64];
+  snprintf(record, sizeof record, "R\t%llu\t%" PRIu64 "\t%d\n", id - 1, kanata_retired, flush != 0);
+  kanata_records[at_cycle] += record;
+  if (!flush) kanata_retired++;
+  kanata_ops.erase(id);
+}
+
+extern "C" void kanata_dependency(unsigned long long consumer, unsigned long long producer,
+                                   unsigned long long at_cycle, unsigned dependency_type) {
+  if (!kanata_ops.count(consumer)) return;
+  char record[64];
+  snprintf(record, sizeof record, "W\t%llu\t%llu\t%u\n", consumer - 1, producer - 1, dependency_type);
+  kanata_records[at_cycle] += record;
+}
+
+extern "C" void kanata_discard() {
+  while (!kanata_ops.empty()) kanata_end(kanata_ops.begin()->first, cyc, 1);
+  kanata_drain(~0ull);
+}
+#endif
 
 // ------------------------------------------------------------------- loaders
 struct Elf { uint64_t entry = 0, tohost = 0, fromhost = 0, sig0 = 0, sig1 = 0; std::map<std::string,uint64_t> sym; };
@@ -159,6 +273,7 @@ static void usage() {
     "  --cosim              compare every instruction with Spike\n  --tdiv N             core cycles per mtime tick (100)\n  --no-ff              do not fast-forward time during WFI\n  --ff N               mtime ticks per cycle during WFI (1)\n"
     "  --uart-log file      copy of the console output\n  --stdin              connect the terminal to the UART\n  --send text          type text (\\n allowed) after --expect was printed\n  --expect text        see --send; without --send: stop there\n"
     "  --btrace file        committed branches and jumps, for sim/bpmodel.cpp (window: --log-from/--log-to)\n"
+    "  --kanata file        pipeline trace for Kanata (KANATA=1 build)\n"
     "  --log file [--log-from N --log-to N]  commit log\n  --wave file.fst [--wave-from N --wave-to N]   (TRACE build)\n  --seed N  --stats  --events (all performance events)  --quiet\n"
     "  --jtag port          JTAG for OpenOCD (remote_bitbang), 0: any free port\n  --jtag-wait          ... time passes only with the traffic of the debugger, for tests\n"
     "  --gate               stop the clock in WFI while no interrupt, bus transfer or debugger needs it (not with --stdin, --send)\n"
@@ -235,6 +350,7 @@ struct Own {
 };
 
 int main(int argc, char** argv) {
+  std::string kanata_path;
   std::string elf, uartlog, wave, clog, btr, send, ddrs = getenv("LV_DDR5") ? getenv("LV_DDR5") : ""; std::vector<std::pair<std::string,uint64_t>> bins; uint64_t boot = 0, maxc = ~0ull, tdiv = 100, lat = 60, lf = 0, lt = ~0ull, wf = 0, wt = ~0ull, statn = 0;
   uint64_t ffn = 1, errline = 0, errn = ~0ull, wlat = 4, awhold = 0, aw_at = 0; bool mix = false, werr = false; int jport = -1; bool gate = false; int off = 0; uint64_t ngate = 0;
   bool cosim = false, randbp = false, ff = true, use_stdin = false, stats = false, quiet = false, events = false; Own own; int seed = 1;
@@ -245,9 +361,15 @@ int main(int argc, char** argv) {
     else if (a == "--cosim") cosim = true; else if (a == "--tdiv") tdiv = nn(); else if (a == "--no-ff") ff = false; else if (a == "--ff") ffn = nn(); else if (a == "--uart-log") uartlog = nx(); else if (a == "--stdin") use_stdin = true;
     else if (a == "--send") { auto s = nx(); for (size_t k = 0; k < s.size(); k++) if (s[k] == '\\' && k + 1 < s.size() && s[k+1] == 'n') { send += '\n'; k++; } else send += s[k]; }
     else if (a == "--expect") uart.expect = nx(); else if (a == "--log") clog = nx(); else if (a == "--btrace") btr = nx(); else if (a == "--log-from") lf = nn(); else if (a == "--log-to") lt = nn();
+    else if (a == "--kanata") kanata_path = nx();
     else if (a == "--wave") wave = nx(); else if (a == "--wave-from") wf = nn(); else if (a == "--wave-to") wt = nn(); else if (a == "--seed") seed = nn(); else if (a == "--stats") stats = true; else if (a == "--events") events = true; else if (a == "--stat-every") statn = nn(); else if (a == "--quiet") quiet = true;
     else if (a == "--errline") errline = nn(); else if (a == "--errn") errn = nn(); else if (a == "--werr") werr = true; else if (a == "--jtag") jport = nn(); else if (a == "--jtag-wait") jtag.wait = true; else if (a == "--gate") gate = true;
     else if (a[0] == '+') continue; else if (a[0] == '-') { usage(); return 2; } else elf = a; }
+  const char* auto_wave = getenv("LV_WAVE");
+  if (wave.empty() && auto_wave && strcmp(auto_wave, "1") == 0) {
+    if (!elf.empty()) wave = (elf.ends_with(".elf") ? elf.substr(0, elf.size() - 4) : elf) + ".fst";
+    else wave = bins.empty() ? "wave.fst" : bins.front().first + ".fst";
+  }
   if (gate && (use_stdin || !send.empty())) { fprintf(stderr, "--gate does not work with --stdin and --send\n"); return 2; }
   rng += seed * 0x9E3779B97F4A7C15ull;
   mem = (uint8_t*)mmap(0, memsz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
@@ -269,6 +391,16 @@ int main(int argc, char** argv) {
 #else
   if (!wave.empty()) { fprintf(stderr, "waves need the TRACE=1 build\n"); return 2; }
 #endif
+  if (!kanata_path.empty()) {
+#ifdef KANATA
+    kanata_file = fopen(kanata_path.c_str(), "w");
+    if (!kanata_file) { perror(kanata_path.c_str()); return 2; }
+    fprintf(kanata_file, "Kanata\t0004\nC=\t0\n");
+#else
+    fprintf(stderr, "--kanata needs the KANATA=1 RTL build\n");
+    return 2;
+#endif
+  }
   t->clk = 0; t->rst_n = 0; t->boot_pc = boot; t->dram_end = BASE + memsz; t->mtime = 0; t->irq_msip = t->irq_mtip = t->irq_meip = t->irq_seip = 0;
   t->dbg_rst_n = 0; t->jtag_tck = 0; t->jtag_tms = 1; t->jtag_tdi = 0; t->jtag_trst_n = 1;
   t->arready = t->rvalid = t->awready = t->wready = t->bvalid = 0; t->eval();
@@ -437,6 +569,16 @@ int main(int argc, char** argv) {
   double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - T0).count();
   if (!own.check(t, events, !gate && jport < 0) && !fail) fail = true;
   t->final();
+#ifdef KANATA
+  if (kanata_file) {
+    kanata_discard();
+    bool write_error = ferror(kanata_file);
+    if (fclose(kanata_file) != 0 || write_error) {
+      fprintf(stderr, "error writing Kanata trace %s\n", kanata_path.c_str());
+      fail = true;
+    }
+  }
+#endif
 #ifdef TRACE
   if (fst) fst->close();
 #endif
@@ -453,7 +595,7 @@ int main(int argc, char** argv) {
     for (int k = 0; k < 12; k++) printf("  %-34s %12" PRIu64 "  %.2f/kinst\n", nm[k], npf[k], 1000.0 * npf[k] / (ninst ? ninst : 1));
     printf("  %-34s %12" PRIu64 "\n  %-34s %12" PRIu64 "\n  %-34s %12" PRIu64 "\n", "cycles with 2 or more commits", ncm[1], "cacheable stores", nst, "WFI cycles", wfi);
     printf("  cycles with 1/2/3/4 commits: %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 "\n", ncm[0] - ncm[1], ncm[1] - ncm[2], ncm[2] - ncm[3], ncm[3]);
-    printf("  cycles with 0 to 8 instructions started:"); for (int k = 0; k <= 8; k++) printf(" %" PRIu64, nsta[k]); printf("\n");
+    printf("  cycles with 0 to 9 instructions started:"); for (int k = 0; k <= 9; k++) printf(" %" PRIu64, nsta[k]); printf("\n");
     printf("  cycles in U/S/M: %" PRIu64 " %" PRIu64 " %" PRIu64 "\n  AXI line reads I/D: %" PRIu64 " %" PRIu64 "\n  %.1f s, %.0f kHz\n", cprv[0], cprv[1], cprv[3], narI, narD, s, cyc / s / 1000);
   }
   return rc;

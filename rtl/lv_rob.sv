@@ -35,7 +35,8 @@
 module lv_rob
   import lv_pkg::*;
 #(
-    parameter int unsigned NCP = 8
+    parameter int unsigned NCP = 8,
+    parameter int unsigned NFF = 1  // ports for FP flags
 ) (
     input logic clk,
     input logic rst_n,
@@ -50,9 +51,9 @@ module lv_rob
     // completion
     input logic [NCP-1:0] cp_v,
     input rob_t [NCP-1:0] cp_rob,
-    input logic ff_v,
-    input rob_t ff_rob,
-    input logic [4:0] ff_flags,
+    input logic [NFF-1:0] ff_v,
+    input rob_t [NFF-1:0] ff_rob,
+    input logic [NFF-1:0][4:0] ff_flags,
     input logic rp_v,  // memory order violation
     input rob_t rp_rob,
     input excrep_t ex_ls,  // load/store exception
@@ -370,7 +371,7 @@ module lv_rob
         tl <= kill.valid ? kill.rob + 1'b1 : tl + (ROB_W + 1)'(nd);
       end
       for (int k = 0; k < NCP; k++) if (cp_v[k]) done[cp_rob[k][ROB_W-1:0]] <= 1'b1;
-      if (ff_v) ffl[ff_rob[ROB_W-1:0]] <= ff_flags;
+      for (int k = 0; k < NFF; k++) if (ff_v[k]) ffl[ff_rob[k][ROB_W-1:0]] <= ff_flags[k];
       if (rp_v) rply[rp_rob[ROB_W-1:0]] <= 1'b1;
       if (ex_ls.v) begin
         exc[ex_ls.rob[ROB_W-1:0]]  <= 1'b1;

@@ -26,12 +26,17 @@
 // differ in their latency.  A delay line follows every request and selects the unit whose result
 // appears in a cycle.
 //
+// ALL = 0 leaves out the conversions and the divider, for a second pipe (lv_pkg::NFP); the core sends
+// only operations of lv_pkg::fp_any there.
+//
 // Replace this module (or a single sub-unit) to attach another implementation; only the latencies
 // in lv_pkg have to match.
 // ============================================================================
 module lv_fpu
   import lv_pkg::*;
-(
+#(
+    parameter bit ALL = 1'b1
+) (
     input logic clk,
     input logic rst_n,
     lv_fpu_if.unit fp
@@ -67,18 +72,23 @@ module lv_fpu
       .y    (y_fd),
       .flags(f_fd)
   );
-  lv_fp_conv #(
-      .LAT(FP_LAT_CONV_S)
-  ) u_conv (
-      .clk,
-      .op   (fp.op),
-      .fmt  (fp.fmt),
-      .rm   (fp.rm),
-      .a    (fp.a),
-      .ia   (fp.ia),
-      .y    (y_cv),
-      .flags(f_cv)
-  );
+  if (ALL) begin : g_cv
+    lv_fp_conv #(
+        .LAT(FP_LAT_CONV_S)
+    ) u_conv (
+        .clk,
+        .op   (fp.op),
+        .fmt  (fp.fmt),
+        .rm   (fp.rm),
+        .a    (fp.a),
+        .ia   (fp.ia),
+        .y    (y_cv),
+        .flags(f_cv)
+    );
+  end else begin : g_cv
+    assign y_cv = '0;
+    assign f_cv = '0;
+  end
   lv_fp_simple #(
       .LAT(FP_LAT_MISC_S)
   ) u_misc (
@@ -93,7 +103,7 @@ module lv_fpu
       .flags(f_ms)
   );
   // a separate double-precision instance is only needed for a different latency
-  if (FP_LAT_CONV_D != FP_LAT_CONV_S) begin : g_cv2
+  if (ALL && FP_LAT_CONV_D != FP_LAT_CONV_S) begin : g_cv2
     lv_fp_conv #(
         .LAT(FP_LAT_CONV_D)
     ) u_conv_d (
@@ -131,21 +141,27 @@ module lv_fpu
 
   fpcls_e cls;
   assign cls = fp_class(fp.op);
-  lv_fp_divsqrt u_div (
-      .clk,
-      .rst_n,
-      .start (fp.req & (cls == FPC_DIV)),
-      .kill  (fp.div_kill),
-      .issqrt(fp.op == FP_SQRT),
-      .fmt   (fp.fmt),
-      .rm    (fp.rm),
-      .a     (fp.a),
-      .b     (fp.b),
-      .done  (fp.div_done),
-      .take  (fp.div_take),
-      .y     (fp.div_data),
-      .flags (fp.div_flags)
-  );
+  if (ALL) begin : g_div
+    lv_fp_divsqrt u_div (
+        .clk,
+        .rst_n,
+        .start (fp.req & (cls == FPC_DIV)),
+        .kill  (fp.div_kill),
+        .issqrt(fp.op == FP_SQRT),
+        .fmt   (fp.fmt),
+        .rm    (fp.rm),
+        .a     (fp.a),
+        .b     (fp.b),
+        .done  (fp.div_done),
+        .take  (fp.div_take),
+        .y     (fp.div_data),
+        .flags (fp.div_flags)
+    );
+  end else begin : g_div
+    assign fp.div_done  = 1'b0;
+    assign fp.div_data  = '0;
+    assign fp.div_flags = '0;
+  end
 
   // output selection follows the request through a delay line
   typedef struct packed {

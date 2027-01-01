@@ -23,7 +23,7 @@ with ThreadPoolExecutor(int(os.environ.get("JOBS", "4"))) as ex:
         if rc or "BENCH ok" not in t:
             bad += 1
             print("%-11s FAILED (exit %d), see %s/%s.log" % (n, rc, out, n)); print("\n".join(t.splitlines()[:6])); continue
-        if n in ("latency", "membw", "capacity", "stlf"):
+        if n in ("latency", "membw", "capacity", "stlf", "fp"):
             measurements = t.split("\nBENCH ok", 1)[0].rstrip()
             print(f"\n{n}\n{measurements}")
             continue

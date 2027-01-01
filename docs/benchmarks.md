@@ -644,16 +644,17 @@ The same bursts of stores, 2 issues:
 `DDR5=` puts a DDR5 memory with its controller behind the AXI port instead of the fixed delay, for every target that runs programs:
 
 ```
-make bench DDR5=4800B                         # the defaults
+make bench DDR5=4800B                         # the defaults, with the controller of Ramulator 2
 make bench DDR5=5600B,clk=1000,ch=1           # more parameters after commas
-make bench DDR5=4800B,model=ramulator         # the memory controller of Ramulator 2, see below
+make bench DDR5=4800B,model=own               # the controller of sim/ddr5.h, see below
 make ddr5-test                                # the model against the rules of the standard
 make ramulator-test                           # both models against each other
 ```
 
 ![Performance matrix with DDR5 memory](performance_ddr5.png)
 
-The model (`sim/ddr5.h`) gives the commands ACT, RD, WR, PRE and REF with the spacing that the standard demands, and answers when the data
+`DDR5=` uses the controller of Ramulator 2. The tables in this section, unless marked Ramulator, were measured with `model=own`, the controller in `sim/ddr5.h`.
+That model gives the commands ACT, RD, WR, PRE and REF with the spacing that the standard demands, and answers when the data
 would be there. A faster core clock makes the same memory slower in cycles. The default core with 2 issues and DDR5-4800B:
 
 <!-- table ddr5_mem -->
@@ -716,7 +717,7 @@ Speed is the geometric mean over 12 programs, for each cycle, against the fixed 
 | `rq`, `wq`, `whi`, `wlo` | 32, 32, 24, 8 | queues of a channel; writes start at `whi` and stop at `wlo` when reads wait |
 | `front`, `back` | 10, 15 | ns for a request to the memory and for the data back: controller, PHY and bus |
 | `idle`, `starve` | 50, 500 | ns without reads until writes start; ns after which a read is not overtaken any more in its bank |
-| `model` | `own` | `ramulator`: the controller of Ramulator 2, without `cl`, `rcd`, `rp`, `idle` and `starve` |
+| `model` | `ramulator` | `own`: the controller of `sim/ddr5.h`. Ramulator has no `cl`, `rcd`, `rp`, `idle` or `starve` |
 
 `front`, `back`, `idle` and `starve` are assumptions, not published values. The timing values are those of
 [Ramulator 2.1](https://github.com/CMU-SAFARI/ramulator2/blob/main/python/ramulator/dram/ddr5.py), compared with
@@ -725,8 +726,8 @@ Not modelled: refresh of single banks, postponed refreshes, refresh management, 
 
 ### Ramulator 2 as the memory
 
-`model=ramulator` replaces the controller of `sim/ddr5.h` by the one of [Ramulator 2](https://github.com/CMU-SAFARI/ramulator2) (`sim/ramulator.cpp`), one for
-each channel. Devices, address map, queue sizes, `front` and `back` stay the same, so a difference comes from the controller.
+Ramulator 2 ([`sim/ramulator.cpp`](../sim/ramulator.cpp)) is the default DDR5 controller, one for each channel. `model=own` selects the controller of `sim/ddr5.h`.
+Devices, address map, queue sizes, `front` and `back` stay the same, so a difference comes from the controller.
 
 <!-- table ddr5_ram -->
 | 2 issues | 600 MHz, `ddr5.h` | 600 MHz, Ramulator | 2 GHz, `ddr5.h` | 2 GHz, Ramulator |

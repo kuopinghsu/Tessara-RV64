@@ -4,8 +4,8 @@
 usage: stress.py SIM GCC FIRST_SEED COUNT [simulator options...]
 GEN chooses the generator: gen (default, everything), gen_io (devices and memory mixed, timer interrupts, wrong paths),
 gen_pte (page table entries change while page walks are under way), gen_cbo (cache-block operations and a DMA device),
-gen_fwd (loads that need the data of stores shortly before them, of all sizes and in few places).
-The program, ELF and log of every seed are kept in build/stress, build/stress_io, build/stress_pte, build/stress_cbo or build/stress_fwd;
+gen_fwd (loads that need the data of stores shortly before them, of all sizes and in few places), gen_fp (mostly floating point).
+The program, ELF and log of every seed are kept in build/stress, build/stress_io, build/stress_pte, build/stress_cbo, build/stress_fwd or build/stress_fp;
 other cores than the default add the name of their build directory, so that several can run at the same time.
 """
 import concurrent.futures

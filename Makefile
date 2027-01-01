@@ -4,6 +4,8 @@ make sim            build the simulator (Verilator and Spike, in Docker on Windo
 make sim-run        run the simulator with SIM_ARGS="..." (Windows defaults to a smoke test in Docker)
 make bench          build and run the benchmarks (uses Docker on Windows)
 make coremark       CoreMark in lockstep, CM_ITER=100 for more iterations
+                    KANATA=1 writes a Kanata pipeline trace per CoreMark build
+make coremark-pro   CoreMark-PRO in lockstep, nine workloads, also with FP;  CMP_W="sha-test zip-test" for some of them
 make embench        Embench-IoT in lockstep, speed against a Cortex-M4;  EMB_VER=1.0, EMB_SETS="o2 o3 clang"
 make isa            instruction set tests
 make archtest       RISC-V architecture tests, ACT_EXT=PMPSm,Sv for some of them
@@ -24,7 +26,7 @@ make user-guide-pdf build the datasheet and English product brief in docs (Docke
 make fpga           bitstream for the XCKU5P board, ISSUE=1|2|4 (Vivado, also on Windows);  make fpga-sim: test it in Vivado's simulator
 make fpga-prog      load the bitstream;  make fpga-run PROG=x.elf: load and start a program over the same JTAG cable;  see docs/fpga.md
 make clean          remove the simulators
-Options of the core: ISSUE= BTB= SQ= SB= ROB= OOO= DC=;  FAST=1 TRACE=1 TOP=1 DDR5=4800B ...: see README.md
+Options of the core: ISSUE= BTB= SQ= SB= ROB= OOO= DC=;  FAST=1 TRACE=1 WAVE=1 TOP=1 DDR5=4800B ...: see README.md
 endef
 
 ifeq ($(OS),Windows_NT)
@@ -59,8 +61,13 @@ RTL       := $(addprefix $(ROOT)/$(RTLD)/,$(shell cat $(RTLD)/files.f))
 LINT_OFF  := -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY -Wno-UNDRIVEN
 SPIKE_CF  := -std=c++2a -O2 -I$(RV)/include -I$(ROOT)/sim
 SPIKE_LF  := -L$(RV)/lib -lriscv -lsoftfloat -Wl,-rpath,$(RV)/lib
+ifeq ($(WAVE),1)
+override TRACE := 1
+export LV_WAVE := 1
+endif
+KANATA_TB := $(if $(filter 1,$(KANATA)),$(ROOT)/sim/kanata.sv)
 VFLAGS    := --cc --exe --build -j $(JOBS) -O3 $(if $(FAST),--no-assert --x-assign fast --x-initial fast --threads $(THREADS),--assert --x-assign unique --x-initial unique) -Wall $(LINT_OFF) --top-module tb_top \
-             -CFLAGS "$(SPIKE_CF) $(if $(TRACE),-DTRACE)" -LDFLAGS "$(SPIKE_LF)" -MAKEFLAGS "OPT_FAST='-O3 $(if $(FAST),$(NATIVE))' OPT_SLOW=-O1"
+             -CFLAGS "$(SPIKE_CF) $(if $(TRACE),-DTRACE) $(if $(KANATA_TB),-DKANATA)" -LDFLAGS "$(SPIKE_LF)" -MAKEFLAGS "OPT_FAST='-O3 $(if $(FAST),$(NATIVE))' OPT_SLOW=-O1"
 # DC= KiB of data cache, for the programs that have to know it: without DC= the default of lv_pkg.sv, 16 with ISSUE=1 and 2, 32 with 4; a way has 4 KiB
 DC_KIB    := $(or $(strip $(DC)),$(if $(filter 1 2,$(ISSUE)),16,32))
 DC_W_16   := 4
@@ -68,7 +75,12 @@ DC_W_32   := 8
 DC_W_64   := 16
 DC_W       = $(or $(DC_W_$(strip $(DC))),$(error DC= is the size of the data cache in KiB: 16, 32 or 64))
 WDEF      := $(if $(ISSUE),+define+LV_ISSUE=$(ISSUE)) $(if $(BTB),+define+LV_BTB_N=$(BTB)) $(if $(SQ),+define+LV_SQ_N=$(SQ)) $(if $(SB),+define+LV_SB_N=$(SB)) $(if $(ROB),+define+LV_ROB_N=$(ROB)) $(if $(OOO),+define+LV_OOO=$(OOO)) $(if $(DC),+define+LV_DC_WAYS=$(DC_W))
-# RAMULATOR=1: the simulator also contains the DDR5 controller of Ramulator 2, for DDR5=4800B,model=ramulator, which sets it by itself
+# RAMULATOR=1: the simulator also contains the DDR5 controller of Ramulator 2. DDR5= uses that controller unless model=own is set.
+ifneq ($(strip $(DDR5)),)
+  ifeq ($(findstring model=own,$(DDR5)),)
+    RAMULATOR := 1
+  endif
+endif
 ifneq ($(findstring model=ramulator,$(DDR5)),)
   RAMULATOR := 1
 endif
@@ -77,9 +89,9 @@ RAM       := $(BUILD)/ramulator
 # DEFS="+define+X=1 ..." TAG=_name: build a variant in its own directory
 # TOP=1: simulate lv_top, the core with models of its OpenRAM macros
 TB        := $(addprefix $(ROOT)/,$(if $(TOP),$(RTLD)/lv_top.sv $(SIMD)/lvram_model.sv $(SIMD)/tb_lv_top.sv,$(SIMD)/sram_model.sv $(SIMD)/tb_top.sv))
-OBJ       := $(BUILD)/$(if $(TRACE),obj_trace,$(if $(FAST),obj_fast,obj))$(if $(TOP),_top)$(if $(ISSUE),_i$(ISSUE))$(if $(BTB),_b$(BTB))$(if $(SQ),_q$(SQ))$(if $(SB),_s$(SB))$(if $(ROB),_r$(ROB))$(if $(OOO),_o$(OOO))$(if $(DC),_d$(DC))$(if $(RAMULATOR),_ram)$(if $(filter-out rtl,$(RTLD)),_$(subst /,-,$(RTLD)))$(if $(filter-out sim,$(SIMD)),_$(subst /,-,$(SIMD)))$(TAG)
+OBJ       := $(BUILD)/$(if $(TRACE),obj_trace,$(if $(FAST),obj_fast,obj))$(if $(KANATA_TB),_kanata)$(if $(TOP),_top)$(if $(ISSUE),_i$(ISSUE))$(if $(BTB),_b$(BTB))$(if $(SQ),_q$(SQ))$(if $(SB),_s$(SB))$(if $(ROB),_r$(ROB))$(if $(OOO),_o$(OOO))$(if $(DC),_d$(DC))$(if $(RAMULATOR),_ram)$(if $(filter-out rtl,$(RTLD)),_$(subst /,-,$(RTLD)))$(if $(filter-out sim,$(SIMD)),_$(subst /,-,$(SIMD)))$(TAG)
 # DDR5=4800B: every program runs with a DDR5 memory behind the AXI port instead of a fixed latency; more parameters after commas,
-# such as DDR5=5600B,clk=1000,ch=1 (see sim/ddr5.h). The same simulator serves both.
+# such as DDR5=5600B,clk=1000,ch=1 (see sim/ddr5.h). The default controller is Ramulator 2. model=own selects the controller of ddr5.h.
 ifdef DDR5
   export LV_DDR5 := $(DDR5)
 endif
@@ -98,10 +110,10 @@ sim-run: $(SIM)
 sim-smoke: $(SIM) $(BUILD)/tests/fence_csr.elf
 	@echo "Running the fence/CSR smoke test in lockstep with Spike"
 	@$(SIM) --cosim --stats --max 1000000 $(BUILD)/tests/fence_csr.elf
-$(SIM): $(RTL) $(TB) $(SIMD)/tb.cpp sim/ddr5.h sim/cosim.cpp sim/cosim.h sim/spike_tessara_rv64.h sw/include/tessara_pmu.h $(if $(RAMULATOR),$(RAM)/ddr5.o)
+$(SIM): $(RTL) $(TB) $(KANATA_TB) $(SIMD)/tb.cpp sim/ddr5.h sim/cosim.cpp sim/cosim.h sim/spike_tessara_rv64.h sw/include/tessara_pmu.h $(if $(RAMULATOR),$(RAM)/ddr5.o)
 	@mkdir -p $(OBJ)
 	@echo "Building simulator $(SIM) (log in $(OBJ)/build.log)"
-	@$(VERILATOR) $(VFLAGS) $(WDEF) $(DEFS) $(if $(TRACE),--trace-fst -DLV_DEBUG) -Mdir $(OBJ) $(RTL) $(TB) $(ROOT)/$(SIMD)/tb.cpp $(ROOT)/sim/cosim.cpp $(if $(RAMULATOR),$(RAM)/ddr5.o $(RAM)/lib.o) > $(OBJ)/build.log 2>&1 \
+	@$(VERILATOR) $(VFLAGS) $(WDEF) $(DEFS) $(if $(TRACE),--trace-fst -DLV_DEBUG) -Mdir $(OBJ) $(RTL) $(TB) $(KANATA_TB) $(ROOT)/$(SIMD)/tb.cpp $(ROOT)/sim/cosim.cpp $(if $(RAMULATOR),$(RAM)/ddr5.o $(RAM)/lib.o) > $(OBJ)/build.log 2>&1 \
 	  || { grep -E 'rror|%Warn' -A6 $(OBJ)/build.log | cut -c1-300 | head -60; exit 1; }
 
 include sw/isa.mk
@@ -110,6 +122,7 @@ include sw/linux.mk
 include sw/bench.mk
 include sw/coremark.mk
 include sw/embench.mk
+include sw/coremark-pro.mk
 include sw/freertos.mk
 include sw/zephyr.mk
 include sw/archtest.mk
@@ -174,7 +187,7 @@ gate-sim: $(LIB45) $(SYN)/netlist.json
 .PHONY: gate-sim
 
 clean:
-	rm -rf $(BUILD)/obj $(BUILD)/obj_fast $(BUILD)/obj_trace $(BUILD)/obj_fpu $(BUILD)/isa
+	rm -rf $(BUILD)/obj $(BUILD)/obj_fast $(BUILD)/obj_trace $(BUILD)/obj{,_fast,_trace}_kanata $(BUILD)/obj_fpu $(BUILD)/isa
 
 # random programs in lockstep with the reference model
 STRESS_N    ?= 60
@@ -185,6 +198,7 @@ stress: $(SIM)
 	@GEN=gen_pte JOBS=$(JOBS) python3 sw/stress/stress.py $(SIM) $(CROSS)gcc $(STRESS_SEED) $(STRESS_N)
 	@GEN=gen_cbo JOBS=$(JOBS) python3 sw/stress/stress.py $(SIM) $(CROSS)gcc $(STRESS_SEED) $(STRESS_N)
 	@GEN=gen_fwd JOBS=$(JOBS) python3 sw/stress/stress.py $(SIM) $(CROSS)gcc $(STRESS_SEED) $(STRESS_N)
+	@GEN=gen_fp JOBS=$(JOBS) python3 sw/stress/stress.py $(SIM) $(CROSS)gcc $(STRESS_SEED) $(STRESS_N)
 .PHONY: stress
 endif
 

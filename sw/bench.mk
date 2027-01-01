@@ -1,7 +1,7 @@
 # Bare-metal benchmarks: kernels from riscv-tests plus a memory micro-benchmark
 BENCHES := dhrystone median multiply qsort rsort towers vvadd memcpy mm spmv
 BSRC    := $(TESTS)/benchmarks
-OWN     := latency membw capacity stlf
+OWN     := latency membw capacity stlf fp
 BOUT    := $(BUILD)/bench
 BENCH_CF := -march=rv64gc_zba_zbb_zbs_zicond_zicsr_zifencei -mabi=lp64d -mcmodel=medany -O2 -fno-common -std=gnu99 \
             -fno-builtin-printf -fno-tree-loop-distribute-patterns -ffast-math -static -nostdlib -nostartfiles -DPREALLOCATE=1 -fpermissive -w \

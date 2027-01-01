@@ -1,67 +1,166 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="370" viewBox="0 0 720 370">
-<rect x="1" y="1" width="718" height="55" fill="#EAF0F4" stroke="#19364D" stroke-width="1.2"/>
-<text x="360.0" y="25.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">Instruction fetch and branch prediction</text>
-<text x="360.0" y="41.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="10" font-weight="normal" fill="#495861">32-byte fetch | TAGE / BTB / RAS | I-cache / ITLB</text>
-<line x1="360" y1="56" x2="360" y2="70" stroke="#215F87" stroke-width="1.2"/>
-<line x1="360" y1="70" x2="356.86" y2="64.88" stroke="#215F87" stroke-width="1.2"/>
-<line x1="360" y1="70" x2="363.14" y2="64.88" stroke="#215F87" stroke-width="1.2"/>
-<rect x="1" y="71" width="718" height="55" fill="#EAF0F4" stroke="#19364D" stroke-width="1.2"/>
-<text x="360.0" y="95.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">Decode, rename and dispatch</text>
-<text x="360.0" y="111.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="10" font-weight="normal" fill="#495861">4 instructions / cycle | rename checkpoints | ROB allocation</text>
-<line x1="360" y1="126" x2="360" y2="140" stroke="#215F87" stroke-width="1.2"/>
-<line x1="360" y1="140" x2="356.86" y2="134.88" stroke="#215F87" stroke-width="1.2"/>
-<line x1="360" y1="140" x2="363.14" y2="134.88" stroke="#215F87" stroke-width="1.2"/>
-<line x1="118" y1="140" x2="602" y2="140" stroke="#215F87" stroke-width="1.2"/>
-<line x1="118" y1="140" x2="118" y2="153" stroke="#215F87" stroke-width="1.2"/>
-<line x1="118" y1="153" x2="114.86" y2="147.88" stroke="#215F87" stroke-width="1.2"/>
-<line x1="118" y1="153" x2="121.14" y2="147.88" stroke="#215F87" stroke-width="1.2"/>
-<line x1="360" y1="140" x2="360" y2="153" stroke="#215F87" stroke-width="1.2"/>
-<line x1="360" y1="153" x2="356.86" y2="147.88" stroke="#215F87" stroke-width="1.2"/>
-<line x1="360" y1="153" x2="363.14" y2="147.88" stroke="#215F87" stroke-width="1.2"/>
-<line x1="602" y1="140" x2="602" y2="153" stroke="#215F87" stroke-width="1.2"/>
-<line x1="602" y1="153" x2="598.86" y2="147.88" stroke="#215F87" stroke-width="1.2"/>
-<line x1="602" y1="153" x2="605.14" y2="147.88" stroke="#215F87" stroke-width="1.2"/>
-<rect x="1" y="154" width="234" height="48" fill="#EAF0F4" stroke="#19364D" stroke-width="1.2"/>
-<text x="118.0" y="175.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">Integer issue</text>
-<text x="118.0" y="191.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="10" font-weight="normal" fill="#495861">4 queues</text>
-<line x1="118" y1="202" x2="118" y2="220" stroke="#215F87" stroke-width="1.2"/>
-<line x1="118" y1="220" x2="114.86" y2="214.88" stroke="#215F87" stroke-width="1.2"/>
-<line x1="118" y1="220" x2="121.14" y2="214.88" stroke="#215F87" stroke-width="1.2"/>
-<rect x="1" y="221" width="234" height="49" fill="#FFFFFF" stroke="#19364D" stroke-width="1.2"/>
-<text x="118.0" y="242.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">Integer execution</text>
-<text x="118.0" y="258.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="10" font-weight="normal" fill="#495861">4 ALUs / MUL / DIV</text>
-<line x1="118" y1="270" x2="118" y2="286" stroke="#215F87" stroke-width="1.2"/>
-<line x1="118" y1="286" x2="114.86" y2="280.88" stroke="#215F87" stroke-width="1.2"/>
-<line x1="118" y1="286" x2="121.14" y2="280.88" stroke="#215F87" stroke-width="1.2"/>
-<rect x="243" y="154" width="234" height="48" fill="#EAF0F4" stroke="#19364D" stroke-width="1.2"/>
-<text x="360.0" y="175.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">Memory issue</text>
-<text x="360.0" y="191.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="10" font-weight="normal" fill="#495861">24 entries</text>
-<line x1="360" y1="202" x2="360" y2="220" stroke="#215F87" stroke-width="1.2"/>
-<line x1="360" y1="220" x2="356.86" y2="214.88" stroke="#215F87" stroke-width="1.2"/>
-<line x1="360" y1="220" x2="363.14" y2="214.88" stroke="#215F87" stroke-width="1.2"/>
-<rect x="243" y="221" width="234" height="49" fill="#FFFFFF" stroke="#19364D" stroke-width="1.2"/>
-<text x="360.0" y="242.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">Load / store execution</text>
-<text x="360.0" y="258.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="10" font-weight="normal" fill="#495861">2 loads + store address</text>
-<line x1="360" y1="270" x2="360" y2="286" stroke="#215F87" stroke-width="1.2"/>
-<line x1="360" y1="286" x2="356.86" y2="280.88" stroke="#215F87" stroke-width="1.2"/>
-<line x1="360" y1="286" x2="363.14" y2="280.88" stroke="#215F87" stroke-width="1.2"/>
-<rect x="485" y="154" width="234" height="48" fill="#EAF0F4" stroke="#19364D" stroke-width="1.2"/>
-<text x="602.0" y="175.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">FP issue</text>
-<text x="602.0" y="191.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="10" font-weight="normal" fill="#495861">12 entries</text>
-<line x1="602" y1="202" x2="602" y2="220" stroke="#215F87" stroke-width="1.2"/>
-<line x1="602" y1="220" x2="598.86" y2="214.88" stroke="#215F87" stroke-width="1.2"/>
-<line x1="602" y1="220" x2="605.14" y2="214.88" stroke="#215F87" stroke-width="1.2"/>
-<rect x="485" y="221" width="234" height="49" fill="#FFFFFF" stroke="#19364D" stroke-width="1.2"/>
-<text x="602.0" y="242.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">Integrated FPU</text>
-<text x="602.0" y="258.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="10" font-weight="normal" fill="#495861">Single / double precision</text>
-<line x1="602" y1="270" x2="602" y2="286" stroke="#215F87" stroke-width="1.2"/>
-<line x1="602" y1="286" x2="598.86" y2="280.88" stroke="#215F87" stroke-width="1.2"/>
-<line x1="602" y1="286" x2="605.14" y2="280.88" stroke="#215F87" stroke-width="1.2"/>
-<line x1="118" y1="286" x2="602" y2="286" stroke="#215F87" stroke-width="1.2"/>
-<line x1="360" y1="286" x2="360" y2="311" stroke="#215F87" stroke-width="1.2"/>
-<line x1="360" y1="311" x2="356.86" y2="305.88" stroke="#215F87" stroke-width="1.2"/>
-<line x1="360" y1="311" x2="363.14" y2="305.88" stroke="#215F87" stroke-width="1.2"/>
-<rect x="1" y="312" width="718" height="56" fill="#EAF0F4" stroke="#19364D" stroke-width="1.2"/>
-<text x="360.0" y="337.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">Writeback and in-order retirement</text>
-<text x="360.0" y="353.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="10" font-weight="normal" fill="#495861">Physical register files | 128-entry ROB | 4 instructions / cycle</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="772" viewBox="0 0 1000 772" role="img" aria-label="Tessara-RV64 four-wide microarchitecture">
+  <rect width="1000" height="772" fill="#FFFFFF"/>
+  <text x="36" y="30" font-family="Helvetica, Arial, sans-serif" font-size="20" font-weight="bold" fill="#19364D">Tessara-RV64 microarchitecture</text>
+  <text x="36" y="52" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#495861">Default four-wide core. Out-of-order issue, in-order retirement. RV64GC, Sv39.</text>
+  <line x1="36" y1="64" x2="964" y2="64" stroke="#D5DEE4" stroke-width="1"/>
+
+  <text x="36" y="86" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1F6F8B" letter-spacing="0.8">FRONT END</text>
+  <text x="964" y="86" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">F0 / F1 / F2</text>
+
+  <rect x="36" y="100" width="124" height="78" rx="3" fill="#F4F7F9" stroke="#19364D" stroke-width="1.2"/>
+  <text x="98" y="132" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">Next PC</text>
+  <text x="98" y="150" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">F0 select</text>
+  <text x="98" y="166" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">Next-block 64</text>
+
+  <rect x="188" y="92" width="532" height="94" rx="3" fill="#F7FBFC" stroke="#8AA0AE" stroke-width="1"/>
+  <text x="454" y="108" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="10" fill="#1F6F8B">Looked up together</text>
+
+  <rect x="200" y="116" width="164" height="60" rx="3" fill="#F4F7F9" stroke="#19364D" stroke-width="1.2"/>
+  <text x="282" y="142" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">I-cache</text>
+  <text x="282" y="160" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">32 KiB, 8-way, 32 B</text>
+
+  <rect x="380" y="116" width="128" height="60" rx="3" fill="#F4F7F9" stroke="#19364D" stroke-width="1.2"/>
+  <text x="444" y="142" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">ITLB</text>
+  <text x="444" y="160" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">16 entries, Sv39</text>
+
+  <rect x="524" y="116" width="184" height="60" rx="3" fill="#F4F7F9" stroke="#19364D" stroke-width="1.2"/>
+  <text x="616" y="142" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">Branch prediction</text>
+  <text x="616" y="160" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">BTB 2,048, TAGE, RAS 16</text>
+
+  <rect x="748" y="100" width="172" height="78" rx="3" fill="#F4F7F9" stroke="#19364D" stroke-width="1.2"/>
+  <text x="834" y="132" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">Instruction buffer</text>
+  <text x="834" y="150" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">64 halfwords</text>
+  <text x="834" y="166" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">RVC boundaries</text>
+
+  <line x1="160" y1="139" x2="182" y2="139" stroke="#215F87" stroke-width="1.4"/>
+  <polygon points="188,139 180,135 180,143" fill="#215F87"/>
+  <line x1="720" y1="139" x2="742" y2="139" stroke="#215F87" stroke-width="1.4"/>
+  <polygon points="748,139 740,135 740,143" fill="#215F87"/>
+
+  <text x="156" y="216" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1F6F8B" letter-spacing="0.8">DECODE, RENAME AND DISPATCH</text>
+  <text x="964" y="214" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">D / RN / DS</text>
+
+  <rect x="36" y="226" width="188" height="70" rx="3" fill="#EAF0F4" stroke="#19364D" stroke-width="1.2"/>
+  <text x="130" y="254" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">Decode</text>
+  <text x="130" y="272" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">4 instructions / cycle</text>
+  <text x="130" y="288" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">RVC expansion</text>
+
+  <rect x="248" y="226" width="206" height="70" rx="3" fill="#EAF0F4" stroke="#19364D" stroke-width="1.2"/>
+  <text x="351" y="254" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">Rename</text>
+  <text x="351" y="272" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">128 integer / 64 FP registers</text>
+  <text x="351" y="288" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">32 branch checkpoints</text>
+
+  <rect x="478" y="226" width="206" height="70" rx="3" fill="#EAF0F4" stroke="#19364D" stroke-width="1.2"/>
+  <text x="581" y="254" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">Dispatch</text>
+  <text x="581" y="272" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">In program order</text>
+  <text x="581" y="288" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">ROB, queues, LQ / SQ</text>
+
+  <rect x="708" y="226" width="212" height="70" rx="3" fill="#EAF0F4" stroke="#19364D" stroke-width="1.2"/>
+  <text x="814" y="254" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">Reorder buffer</text>
+  <text x="814" y="272" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">128 entries</text>
+  <text x="814" y="288" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">Precise exceptions</text>
+
+  <path d="M 834 178 L 834 196 L 130 196 L 130 220" fill="none" stroke="#215F87" stroke-width="1.4"/>
+  <polygon points="130,226 126,218 134,218" fill="#215F87"/>
+  <line x1="224" y1="261" x2="242" y2="261" stroke="#215F87" stroke-width="1.4"/>
+  <polygon points="248,261 240,257 240,265" fill="#215F87"/>
+  <line x1="454" y1="261" x2="472" y2="261" stroke="#215F87" stroke-width="1.4"/>
+  <polygon points="478,261 470,257 470,265" fill="#215F87"/>
+  <line x1="684" y1="261" x2="702" y2="261" stroke="#215F87" stroke-width="1.4"/>
+  <polygon points="708,261 700,257 700,265" fill="#215F87"/>
+
+  <text x="36" y="324" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1F6F8B" letter-spacing="0.8">ISSUE AND EXECUTE</text>
+  <text x="196" y="324" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">IS / RR / EX / M1–M4</text>
+  <text x="560" y="324" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">Up to 8 operations / cycle</text>
+
+  <rect x="36" y="336" width="280" height="150" rx="3" fill="#FFFFFF" stroke="#19364D" stroke-width="1.2"/>
+  <rect x="37" y="337" width="278" height="28" fill="#EAF0F4"/>
+  <text x="176" y="356" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">Integer</text>
+  <text x="176" y="384" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#19364D">4 issue queues, 12 entries each</text>
+  <text x="176" y="402" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#495861">Scoreboard wakeup by physical tag</text>
+  <text x="176" y="424" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#19364D">4 ALUs, branches on queues 0 and 1</text>
+  <text x="176" y="442" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#495861">Multiply and divide on queue 2</text>
+  <text x="176" y="468" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#495861">Integer register file, 128 entries</text>
+
+  <rect x="336" y="336" width="292" height="150" rx="3" fill="#FFFFFF" stroke="#19364D" stroke-width="1.2"/>
+  <rect x="337" y="337" width="290" height="28" fill="#EAF0F4"/>
+  <text x="482" y="356" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">Load / store</text>
+  <text x="482" y="384" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#19364D">Memory issue queue, 24 entries</text>
+  <text x="482" y="402" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#495861">2 load ports, 1 store-address port</text>
+  <text x="482" y="424" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#19364D">Load queue 32, store queue 16</text>
+  <text x="482" y="442" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#495861">Store-to-load forwarding</text>
+  <text x="482" y="468" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#495861">DTLB, 32 entries</text>
+
+  <rect x="648" y="336" width="272" height="150" rx="3" fill="#FFFFFF" stroke="#19364D" stroke-width="1.2"/>
+  <rect x="649" y="337" width="270" height="28" fill="#EAF0F4"/>
+  <text x="784" y="356" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">Floating point</text>
+  <text x="784" y="384" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#19364D">FP issue queue, 12 entries</text>
+  <text x="784" y="402" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#495861">Single and double precision</text>
+  <text x="784" y="424" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#19364D">FMA, convert, compare, divide</text>
+  <text x="784" y="442" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#495861">Iterative divide and square root</text>
+  <text x="784" y="468" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#495861">FP register file, 64 entries</text>
+
+  <path d="M 581 296 L 581 312 L 176 312" fill="none" stroke="#215F87" stroke-width="1.4"/>
+  <line x1="176" y1="312" x2="784" y2="312" stroke="#215F87" stroke-width="1.4"/>
+  <line x1="176" y1="312" x2="176" y2="330" stroke="#215F87" stroke-width="1.4"/>
+  <polygon points="176,336 172,328 180,328" fill="#215F87"/>
+  <line x1="482" y1="312" x2="482" y2="330" stroke="#215F87" stroke-width="1.4"/>
+  <polygon points="482,336 478,328 486,328" fill="#215F87"/>
+  <line x1="784" y1="312" x2="784" y2="330" stroke="#215F87" stroke-width="1.4"/>
+  <polygon points="784,336 780,328 788,328" fill="#215F87"/>
+
+  <text x="36" y="522" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1F6F8B" letter-spacing="0.8">MEMORY SYSTEM AND RETIREMENT</text>
+
+  <rect x="36" y="536" width="156" height="76" rx="3" fill="#F4F7F9" stroke="#19364D" stroke-width="1.2"/>
+  <text x="114" y="566" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">Shared L2 TLB</text>
+  <text x="114" y="584" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">512 entries, 4-way</text>
+  <text x="114" y="600" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">ITLB and DTLB refill</text>
+
+  <rect x="216" y="536" width="164" height="76" rx="3" fill="#F4F7F9" stroke="#19364D" stroke-width="1.2"/>
+  <text x="298" y="566" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">D-cache</text>
+  <text x="298" y="584" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">32 KiB, 8-way</text>
+  <text x="298" y="600" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">8 miss registers</text>
+
+  <rect x="404" y="536" width="156" height="76" rx="3" fill="#F4F7F9" stroke="#19364D" stroke-width="1.2"/>
+  <text x="482" y="566" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">Store buffer</text>
+  <text x="482" y="584" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">8 × 16 bytes</text>
+  <text x="482" y="600" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">Coalescing writes</text>
+
+  <rect x="584" y="536" width="164" height="76" rx="3" fill="#EAF0F4" stroke="#19364D" stroke-width="1.2"/>
+  <text x="666" y="566" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">Retirement</text>
+  <text x="666" y="584" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">4 instructions / cycle</text>
+  <text x="666" y="600" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">CSR, traps, PMP</text>
+
+  <rect x="772" y="536" width="148" height="76" rx="3" fill="#EAF0F4" stroke="#19364D" stroke-width="1.2"/>
+  <text x="846" y="562" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#19364D">AXI4 master</text>
+  <text x="846" y="580" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">128-bit data</text>
+  <text x="846" y="596" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">40-bit address</text>
+
+  <path d="M 482 486 L 482 504 L 298 504 L 298 530" fill="none" stroke="#215F87" stroke-width="1.4"/>
+  <polygon points="298,536 294,528 302,528" fill="#215F87"/>
+  <text x="390" y="500" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="10" fill="#215F87">Loads and stores</text>
+
+  <path d="M 814 296 L 814 304 L 948 304 L 948 520 L 666 520 L 666 530" fill="none" stroke="#215F87" stroke-width="1.4"/>
+  <polygon points="666,536 662,528 670,528" fill="#215F87"/>
+  <text x="956" y="430" font-family="Helvetica, Arial, sans-serif" font-size="10" fill="#215F87" transform="rotate(90 956 430)">In-order commit</text>
+
+  <path d="M 482 612 L 482 636 L 298 636 L 298 618" fill="none" stroke="#215F87" stroke-width="1.4"/>
+  <polygon points="298,612 294,620 302,620" fill="#215F87"/>
+  <text x="390" y="630" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="10" fill="#215F87">Drain</text>
+
+  <path d="M 666 612 L 666 636 L 482 636" fill="none" stroke="#215F87" stroke-width="1.4"/>
+  <polygon points="482,636 490,632 490,640" fill="#215F87"/>
+  <text x="574" y="630" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="10" fill="#215F87">Committed stores</text>
+
+  <path d="M 298 612 L 298 656 L 846 656 L 846 618" fill="none" stroke="#215F87" stroke-width="1.4"/>
+  <polygon points="846,612 842,620 850,620" fill="#215F87"/>
+  <text x="700" y="650" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="10" fill="#215F87">Cache misses and writebacks</text>
+
+  <path d="M 666 612 L 666 676 L 16 676 L 16 139 L 30 139" fill="none" stroke="#8A5A2B" stroke-width="1.4"/>
+  <polygon points="36,139 28,135 28,143" fill="#8A5A2B"/>
+  <text x="220" y="670" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#8A5A2B">Branch redirect and architectural restart</text>
+
+  <text x="36" y="708" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">Issue queues hold each operation until its source operands are ready. A mispredicted branch restores its checkpoint and restarts fetch.</text>
+  <text x="36" y="726" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">Committed stores enter the store buffer, then the D-cache. Loads read the store buffer while those writes drain.</text>
+  <text x="36" y="744" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#495861">I-cache and D-cache fills use the AXI4 master. Width-dependent sizes are listed in the configuration tables.</text>
 </svg>

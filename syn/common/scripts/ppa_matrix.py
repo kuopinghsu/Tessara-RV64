@@ -96,6 +96,8 @@ def publish(results):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wait", action="store_true", help="wait for Docker without restarting it")
+    parser.add_argument("--retry-global-route", action="store_true",
+                        help="retry Nangate45 global routing from existing pin-access checkpoints")
     args = parser.parse_args()
     if args.wait:
         wait_for_docker()
@@ -115,8 +117,12 @@ def main():
             routed = all((route / name).is_file() and (route / name).stat().st_size
                          for name in ("route.odb", "chip.spef", "chip.sdc"))
             if not routed:
+                start = ["FROM=netlist"]
+                if (args.retry_global_route and platform == "nangate45"
+                        and (route / "pins.odb").is_file()):
+                    start = ["FROM=groute", "REUSE_PINS=1", "OPTS=ci 10 a2 0.5 a3 0.3 a4 0.15"]
                 routed = run_make(["pnr", *common, *synth, f"OUT={route.as_posix()}",
-                                   "FROM=netlist", "TO=finish", "JOBS=4", "THREADS=4"],
+                                   *start, "TO=finish", "JOBS=4", "THREADS=4"],
                                   work / "pnr.log", skip_runner)
             for corner in ("TC", "WC"):
                 output = work / corner

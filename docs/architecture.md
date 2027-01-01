@@ -24,6 +24,11 @@ F0 | F1 | F2 | (IB) | D | RN | DS | IS | RR | EX / M1 | M2 | M3 | M4
 | EX | ALU, branch resolution; first stage of multiply and FP | `lv_exu`, `lv_fpu` |
 | M1-M4 | address; DTLB, SRAM and way prediction from the lowest tag bits; full tag comparison, forwarding, alignment; write-back and queue update | `lv_lsu`, `lv_dcache` |
 
+With `ISSUE=4`, dispatch and retirement each handle up to four instructions per cycle. In the default out-of-order core, the
+issue queues can send up to eight operations to register read in one cycle: four integer operations, two loads, one store address,
+and one floating-point operation. These operations can come from different dispatch cycles. In Kanata, count starts of `RR:*` to
+measure issue throughput. `IS` includes time spent waiting in the issue queue and can resume after a speculative issue is cancelled.
+
 ## Structures
 
 Three numbers with slashes are those of the cores with 1, 2 and 4 issues.

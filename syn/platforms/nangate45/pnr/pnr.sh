@@ -50,7 +50,10 @@ for s in netlist floorplan place opt cts pull limits groute route finish gds drc
                rm -f "$OUT/pull.odb"; cp "$OUT/pull_best.odb" "$OUT/pull.odb"; echo "round $k: $ws ns, best so far $best ns"
                [ $more = 1 ] || break                                         # the next round would start from the same layout
              done > "$OUT/$s.log" 2>&1; rm -f "$OUT/pull_best.odb" ;;
-    groute)  OPTS="$OPTS only pins" bash "$PNR/or.sh" groute.tcl "$OUT" > "$OUT/$s.log" 2>&1
+    groute)  : > "$OUT/$s.log"
+             if [ "${REUSE_PINS:-0}" != 1 ]; then
+               OPTS="$OPTS only pins" bash "$PNR/or.sh" groute.tcl "$OUT" >> "$OUT/$s.log" 2>&1
+             fi
              OPTS="$OPTS from pins" bash "$PNR/or.sh" groute.tcl "$OUT" >> "$OUT/$s.log" 2>&1
              bash "$PNR/or.sh" gtime.tcl "$OUT" >> "$OUT/$s.log" 2>&1 ;;
     limits)  n=0; o=${OPTS:-}; : > "$OUT/$s.log"         # exit status 3: again from limits.odb, in a new process

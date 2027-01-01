@@ -133,11 +133,12 @@ module lv_core
   bptrn_t [NBR-1:0] bp_trn;
   logic [NLP-1:0] cancel;  // the load that entered M1 three cycles ago on this port has no result
   // Its readers are all over the core.  With 4 issues they are too far apart for one register, so each group has a copy:
-  // integer queues, memory queue, FP queue, register state, dispatch, execution, FP execution.
-  localparam int unsigned CN_M = NIQ, CN_F = NIQ + 1, CN_T = NIQ + 2, CN_D = NIQ + 3, CN_X = NIQ + 4, CN_FX = NIQ + 5;
+  // integer queues, memory queue, register state, dispatch, execution, then for each FP pipe its queue and its execution.
+  localparam int unsigned CN_M = NIQ, CN_T = NIQ + 1, CN_D = NIQ + 2, CN_X = NIQ + 3, CN_F = NIQ + 4, CN_FX = NIQ + 4 + NFP;
+  localparam int unsigned NCN = NIQ + 4 + 2 * NFP;
   logic [NLP-1:0] cancel_n;
-  logic [NIQ+5:0][NLP-1:0] cnq;
-  for (genvar c = 0; c < NIQ + 6; c++) begin : g_cn
+  logic [NCN-1:0][NLP-1:0] cnq;
+  for (genvar c = 0; c < NCN; c++) begin : g_cn
     if (DW > 2) begin : g_c
       lv_dup #(
           .W(NLP)
@@ -173,7 +174,7 @@ module lv_core
   logic fencei, tlb_flush, pmp_upd;
   pmpe_t [PMP_N-1:0] pmp;
 
-  wake_t [  NWK-1:0] wk;  // ALUs, loads (X_LD), long latency (X_LG), FPU (X_FP)
+  wake_t [  NWK-1:0] wk;  // ALUs, loads (X_LD), long latency (X_LG), FP pipes (X_FP)
   wbus_t [  NWI-1:0] wbi;  // integer write-back registers
   wbus_t [  NWF-1:0] wbf;  // FP write-back registers
 
@@ -465,9 +466,13 @@ module lv_core
   );
   always_ff @(posedge clk) if (ds_rdy) ds <= rn_o;
   // steering classes, decoded ahead
-  // sys, br, md: only queues with this unit; any: every integer queue
-  typedef struct packed {logic ld, st, none, sys, br, md, any, m, f;} dcl_t;
+  // sys, br, md: only queues with this unit; any: every integer queue; f: FP queues, one-hot
+  typedef struct packed {
+    logic ld, st, none, sys, br, md, any, m;
+    logic [NFP-1:0] f;
+  } dcl_t;
   dcl_t [DW-1:0] dc;
+  logic [DW-1:0] stf_n;  // FP queue 1
   always_ff @(posedge clk)
     if (ds_rdy)
       for (int s = 0; s < DW; s++) begin
@@ -481,7 +486,7 @@ module lv_core
         dc[s].md   <= (fu == FU_MUL) | (fu == FU_DIV);
         dc[s].any  <= (fu == FU_ALU) & ~rn_o[s].d.use_pc;
         dc[s].m    <= (fu == FU_LD) | (fu == FU_ST) | (fu == FU_AMO);
-        dc[s].f    <= (fu == FU_FP);
+        for (int n = 0; n < NFP; n++) dc[s].f[n] <= (fu == FU_FP) & (stf_n[s] == (n != 0));
       end
 
   // physical register state
@@ -628,7 +633,7 @@ module lv_core
   endfunction
 
   // steering and resource checks
-  localparam logic [2:0] Q_NONE = 3'd7, Q_M = 3'd4, Q_F = 3'd5;  // 0 .. NIQ-1: integer queues
+  localparam logic [2:0] Q_NONE = 3'd7, Q_M = 3'd4, Q_F = 3'd5;  // 0 .. NIQ-1: integer queues; Q_F + 1: the second FP queue
   typedef logic [DW-1:0] dcnt_t;  // [k]: exactly k
   function automatic logic fits(
       input logic [DW-1:0] v, input logic [DW-1:0] room
@@ -651,7 +656,9 @@ module lv_core
   logic [DW-1:0][2:0] q, stq;
   logic [DW-1:0][NIQ-1:0] sto;  // stq, one-hot
   logic [DW-1:0] isld, isst, can, done0;
-  logic [DW-1:0] rrdy, lrdy, srdy, mfree, ffree;  // room for one, two ...
+  logic [DW-1:0] rrdy, lrdy, srdy, mfree;  // room for one, two ...
+  logic [NFP-1:0][DW-1:0] ffree;
+  logic [NFP-1:0][$clog2(IQ_FP_N+1)-1:0] occf;
   logic [NIQ-1:0][DW-1:0] ifree;
   logic [NIQ-1:0][$clog2(IQ_INT_N+1)-1:0] occ;
   rob_t [DW-1:0] dp_rob;
@@ -741,9 +748,39 @@ module lv_core
     always_comb
       for (int s = 0; s < DW; s++) stq[s] = {1'b0, sto[s][3] | sto[s][2], sto[s][3] | sto[s][1]};
   end
+  // Which FP queue, also one stage ahead: operations of fp_any take turns, beginning with the queue that is clearly emptier, or
+  // else with the one after the last; all others go to queue 0.
+  if (NFP == 1) begin : g_sf1
+    assign stf_n = '0;
+  end else begin : g_sf2
+    logic e0, e1, nx, p, fx;  // queue 0, 1 is emptier by two or more; the next one; the first one of this group; some need queue 0
+    logic [DW-1:0] an;
+    localparam int unsigned OW = $clog2(IQ_FP_N + 1) + 1;
+    always_ff @(posedge clk or negedge rst_n)
+      if (!rst_n) begin
+        e0 <= 1'b0;
+        e1 <= 1'b0;
+        nx <= 1'b0;
+      end else begin
+        e0 <= OW'(occf[1]) > OW'(occf[0]) + 1'b1;
+        e1 <= OW'(occf[0]) > OW'(occf[1]) + 1'b1;
+        if (ds_rdy) nx <= p ^ (^an);
+      end
+    always_comb begin
+      fx = 1'b0;
+      for (int s = 0; s < DW; s++) begin
+        logic f;
+        f = rn_vr[s] & (rn_d[s].fu == FU_FP);
+        an[s] = f & fp_any(rn_d[s].op, rn_d[s].rd_fp, rn_d[s].rs1_v & ~rn_d[s].rs1_fp);
+        fx |= f & ~an[s];
+      end
+      p = e1 | (~e0 & (nx | fx));
+      for (int s = 0; s < DW; s++) stf_n[s] = an[s] & (p ^ (^(an & DW'((1 << s) - 1))));
+    end
+  end
   // Slot s needs room behind the older ones of its group; they all go before it or with it.  Everything except killing comes
   // from registers, and the slots do not wait for each other.
-  localparam int unsigned NQ = NIQ + 2;  // integer queues, memory, FP
+  localparam int unsigned NQ = NIQ + 1 + NFP;  // integer queues, memory, FP
   logic [NQ-1:0][DW-1:0] qs;  // slots for this queue
   always_comb begin
     for (int s = 0; s < DW; s++) begin
@@ -752,10 +789,10 @@ module lv_core
       isst[s] = dc[s].st;
       done0[s] = dc[s].none;
       iq = dc[s].sys | dc[s].br | dc[s].md | dc[s].any;
-      q[s] = iq ? stq[s] : dc[s].m ? Q_M : dc[s].f ? Q_F : Q_NONE;
+      q[s] = iq ? stq[s] : dc[s].m ? Q_M : dc[s].f[0] ? Q_F : (|dc[s].f) ? Q_F + 3'd1 : Q_NONE;
       for (int k = 0; k < NIQ; k++) qs[k][s] = ds_v[s] & iq & sto[s][k];
       qs[NIQ][s]   = ds_v[s] & dc[s].m;
-      qs[NIQ+1][s] = ds_v[s] & dc[s].f;
+      for (int n = 0; n < NFP; n++) qs[NIQ+1+n][s] = ds_v[s] & dc[s].f[n];
     end
     for (int unsigned s = 0; s < DW; s++) begin
       can[s] = |(n_older(ds_v, s) & rrdy);
@@ -763,7 +800,7 @@ module lv_core
       can[s] &= ~isst[s] | (|(n_older(ds_v & isst, s) & srdy));
       for (int k = 0; k < NIQ; k++) can[s] &= ~qs[k][s] | (|(n_older(qs[k], s) & ifree[k]));
       can[s] &= ~qs[NIQ][s] | (|(n_older(qs[NIQ], s) & mfree));
-      can[s] &= ~qs[NIQ+1][s] | (|(n_older(qs[NIQ+1], s) & ffree));
+      for (int n = 0; n < NFP; n++) can[s] &= ~qs[NIQ+1+n][s] | (|(n_older(qs[NIQ+1+n], s) & ffree[n]));
     end
     ds_rdy = fits(ds_vr, rrdy) & fits(ds_vr & isld, lrdy) & fits(ds_vr & isst, srdy);
     for (int k = 0; k < NIQ; k++) begin
@@ -774,11 +811,12 @@ module lv_core
     end
     begin
       logic [DW-1:0] m, f;
-      for (int s = 0; s < DW; s++) begin
-        m[s] = ds_vr[s] & dc[s].m;
-        f[s] = ds_vr[s] & dc[s].f;
+      for (int s = 0; s < DW; s++) m[s] = ds_vr[s] & dc[s].m;
+      ds_rdy &= fits(m, mfree);
+      for (int n = 0; n < NFP; n++) begin
+        for (int s = 0; s < DW; s++) f[s] = ds_vr[s] & dc[s].f[n];
+        ds_rdy &= fits(f, ffree[n]);
       end
-      ds_rdy &= fits(m, mfree) & fits(f, ffree);
     end
     for (int s = 0; s < DW; s++) begin
       cgo[s] = ds_v[s];
@@ -873,42 +911,43 @@ module lv_core
     end
 
   // ============================================================= issue queues
-  logic sf_v, sf_w_u, sm_ld;
+  logic sm_ld;
+  logic [NFP-1:0] sf_v;
   logic [NIQ-1:0] s_v, s_w, cls1_u;
   logic [NMP-1:0] sm_v, sm_w_u;
-  logic                       clsf_u;
   intp_t [ NIQ-1:0]           s_p;
   memp_t [ NMP-1:0]           sm_p;
-  fpp_t                       sf_p;
-  rob_t                       sf_r;
+  fpp_t  [ NFP-1:0]           sf_p;
+  rob_t  [ NFP-1:0]           sf_r;
   rob_t  [ NIQ-1:0]           s_r;
   rob_t  [ NMP-1:0]           sm_r;
   ptag_t [ NIQ-1:0][     1:0] s_t;
   ptag_t [ NMP-1:0][     0:0] sm_t;
-  ptag_t [     2:0]           sf_t;
-  logic  [LDVW-1:0]           sf_l;
+  ptag_t [ NFP-1:0][     2:0] sf_t;
+  logic  [ NFP-1:0][LDVW-1:0] sf_l;
   logic  [ NIQ-1:0][LDVW-1:0] s_l;
   logic  [ NMP-1:0][LDVW-1:0] sm_l;
   logic div_block, iq_ldblock;
   logic [NMP-1:0] iq_stall;
   logic        fen_wait;     // a fence also orders CSR reads after stores to devices, so these wait in the queue
-  logic [7:0] fp_block;
+  logic [NFP-1:0][7:0] fp_block;
   logic [NIQ-1:0][DW-1:0] en_i;
-  logic [DW-1:0] en_m, en_f;
+  logic [DW-1:0] en_m;
+  logic [NFP-1:0][DW-1:0] en_f;
   always_comb
     for (int s = 0; s < DW; s++) begin
       for (int k = 0; k < NIQ; k++) en_i[k][s] = dp_go[s] & qs[k][s];
       en_m[s] = dp_go[s] & qs[NIQ][s];
-      en_f[s] = dp_go[s] & qs[NIQ+1][s];
+      for (int n = 0; n < NFP; n++) en_f[n][s] = dp_go[s] & qs[NIQ+1+n][s];
     end
   // In-order issue (OOO = 0).  Each queue offers what it could issue and names the oldest entry that has to wait.  An offer
   // is taken if nothing older waits and if it is among the DW oldest ones.
-  localparam int unsigned NOF = NIQ + NMP + 1;  // offers: integer queues, memory queue, FP queue
+  localparam int unsigned NOF = NIQ + NMP + NFP;  // offers: integer queues, memory queue, FP queues
   logic [NOF-1:0] of_c, of_go;
   rob_t [NOF-1:0] of_d;
   logic [NOF-1:0][LDVW-1:0] of_l, of_lx;
-  logic [NIQ+1:0] wt_v;
-  rob_t [NIQ+1:0] wt_d;
+  logic [NQ-1:0] wt_v;
+  rob_t [NQ-1:0] wt_d;
   if (!OOO) begin : g_io
     logic [LDVW-1:0] gl, gl_n;  // unconfirmed loads that an issued instruction depends on
     always_comb begin
@@ -918,7 +957,7 @@ module lv_core
         n        = 0;
         of_go[c] = of_c[c] & ~ldv_hit(gl, cancel);  // something older has to start again
         of_lx[c] = gl;
-        for (int k = 0; k < NIQ + 2; k++) if (wt_v[k] && wt_d[k] < of_d[c]) of_go[c] = 1'b0;
+        for (int k = 0; k < NQ; k++) if (wt_v[k] && wt_d[k] < of_d[c]) of_go[c] = 1'b0;
         for (int k = 0; k < NOF; k++)
         if (of_c[k] && of_d[k] < of_d[c]) begin
           n = n + 1;
@@ -988,11 +1027,7 @@ module lv_core
   logic [IQ_MEM_N-1:0] gm_u;
   memp_t [IQ_MEM_N-1:0] epm_u;
   logic [IQ_MEM_N-1:0][LDVW-1:0] elm_u;
-  logic [IQ_FP_N-1:0] gf_u;
-  fpp_t [IQ_FP_N-1:0] epf_u;
-  logic [IQ_FP_N-1:0][LDVW-1:0] elf_u;
   logic [$clog2(IQ_MEM_N+1)-1:0] occm_u;
-  logic [$clog2(IQ_FP_N+1)-1:0] occf_u;
   lv_iq #(
       .N(IQ_MEM_N),
       .NSRC(1),
@@ -1041,8 +1076,8 @@ module lv_core
       .io_go    (of_go[NIQ+:NMP]),
       .io_lx    (of_lx[NIQ+:NMP])
   );
-  // Integer operands of FP operations are rare: the FP queue hears of results of the
-  // integer queues one cycle later and stays out of their select-to-wakeup path.
+  // Integer operands of FP operations are rare: the FP queues hear of results of the
+  // integer queues one cycle later and stay out of their select-to-wakeup path.
   wake_t [NWK-1:0] wkf;
   always_comb begin
     wkf = wk;
@@ -1052,51 +1087,57 @@ module lv_core
       wkf[k].v               = wkf[k].v & wkq[k].v;
     end
   end
-  lv_iq #(
-      .N(IQ_FP_N),
-      .NSRC(3),
-      .PW($bits(fpp_t)),
-      .NE(IQ_FP_E)
-  ) u_iqf (
-      .clk,
-      .rst_n,
-      .kill,
-      .free     (ffree),
-      .occ      (occf_u),
-      .enq_c    (qs[NIQ+1]),
-      .enq_v    (en_f),
-      .enq_pl   (pf),
-      .enq_rob  (dp_rob),
-      .enq_cls  (cl_f),
-      .enq_head ('0),
-      .enq_tag  (tf),
-      .enq_rdy  (ff),
-      .enq_ldv  (lff),
-      .wk       (wkf),
-      .cancel   (cnq[CN_F]),
-      .rob_head,
-      .head_wait(1'b0),
-      .stall    (1'b0),
-      .stall_x  (1'b0),
-      .cls_block(fp_block),
-      .iss_v    (sf_v),
-      .iss_w    (sf_w_u),
-      .cls1_e   (clsf_u),
-      .iss_pl   (sf_p),
-      .iss_rob  (sf_r),
-      .iss_tag  (sf_t),
-      .iss_ldv  (sf_l),
-      .ent_g    (gf_u),
-      .ent_pl   (epf_u),
-      .ent_ldv  (elf_u),
-      .io_c     (of_c[NOF-1]),
-      .io_d     (of_d[NOF-1]),
-      .io_l     (of_l[NOF-1]),
-      .io_bv    (wt_v[NIQ+1]),
-      .io_bd    (wt_d[NIQ+1]),
-      .io_go    (of_go[NOF-1]),
-      .io_lx    (of_lx[NOF-1])
-  );
+  for (genvar n = 0; n < NFP; n++) begin : g_iqf
+    logic w_u, c1_u;
+    logic [IQ_FP_N-1:0] g_u;
+    fpp_t [IQ_FP_N-1:0] p_u;
+    logic [IQ_FP_N-1:0][LDVW-1:0] l_u;
+    lv_iq #(
+        .N(IQ_FP_N),
+        .NSRC(3),
+        .PW($bits(fpp_t)),
+        .NE(IQ_FP_E)
+    ) u_q (
+        .clk,
+        .rst_n,
+        .kill,
+        .free     (ffree[n]),
+        .occ      (occf[n]),
+        .enq_c    (qs[NIQ+1+n]),
+        .enq_v    (en_f[n]),
+        .enq_pl   (pf),
+        .enq_rob  (dp_rob),
+        .enq_cls  (cl_f),
+        .enq_head ('0),
+        .enq_tag  (tf),
+        .enq_rdy  (ff),
+        .enq_ldv  (lff),
+        .wk       (wkf),
+        .cancel   (cnq[CN_F+n]),
+        .rob_head,
+        .head_wait(1'b0),
+        .stall    (1'b0),
+        .stall_x  (1'b0),
+        .cls_block(fp_block[n]),
+        .iss_v    (sf_v[n]),
+        .iss_w    (w_u),
+        .cls1_e   (c1_u),
+        .iss_pl   (sf_p[n]),
+        .iss_rob  (sf_r[n]),
+        .iss_tag  (sf_t[n]),
+        .iss_ldv  (sf_l[n]),
+        .ent_g    (g_u),
+        .ent_pl   (p_u),
+        .ent_ldv  (l_u),
+        .io_c     (of_c[NIQ+NMP+n]),
+        .io_d     (of_d[NIQ+NMP+n]),
+        .io_l     (of_l[NIQ+NMP+n]),
+        .io_bv    (wt_v[NIQ+1+n]),
+        .io_bd    (wt_d[NIQ+1+n]),
+        .io_go    (of_go[NIQ+NMP+n]),
+        .io_lx    (of_lx[NIQ+NMP+n])
+    );
+  end
 
   // single-cycle results are announced at selection
   for (genvar k = 0; k < NIQ; k++) begin : g_wka
@@ -1108,26 +1149,26 @@ module lv_core
   end
 
   // ================================================================ RR stage
-  logic                       rf_v;
+  logic  [ NFP-1:0]           rf_v;
   logic  [ NIQ-1:0]           r_v;
   logic  [ NMP-1:0]           rm_v;
   intp_t [ NIQ-1:0]           r_p;
   memp_t [ NMP-1:0]           rm_p;
-  fpp_t                       rf_p;
-  rob_t                       rf_r;
+  fpp_t  [ NFP-1:0]           rf_p;
+  rob_t  [ NFP-1:0]           rf_r;
   rob_t  [ NIQ-1:0]           r_r;
   rob_t  [ NMP-1:0]           rm_r;
   ptag_t [ NIQ-1:0][     1:0] r_t;
   ptag_t [ NMP-1:0]           rm_t;
-  ptag_t [     2:0]           rf_t;
-  logic  [LDVW-1:0]           rf_l;
+  ptag_t [ NFP-1:0][     2:0] rf_t;
+  logic  [ NFP-1:0][LDVW-1:0] rf_l;
   logic  [ NIQ-1:0][LDVW-1:0] r_l;
   logic  [ NMP-1:0][LDVW-1:0] rm_l;
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
       r_v  <= '0;
       rm_v <= '0;
-      rf_v <= 0;
+      rf_v <= '0;
       r_l  <= '0;
       rm_l <= '0;
       rf_l <= '0;
@@ -1135,7 +1176,7 @@ module lv_core
       r_v  <= s_v;
       rm_v <= sm_v;
       rf_v <= sf_v;
-      rf_l <= ldv_age(sf_l);
+      for (int n = 0; n < NFP; n++) rf_l[n] <= ldv_age(sf_l[n]);
       for (int k = 0; k < NIQ; k++) r_l[k] <= ldv_age(s_l[k]);
       for (int p = 0; p < NMP; p++) rm_l[p] <= ldv_age(sm_l[p]);
     end
@@ -1156,13 +1197,15 @@ module lv_core
   endfunction
 
   ptag_t std_tag;
-  // integer read ports: two for each ALU, one for each address, store data, integer operand of the FPU
+  // integer read ports: two for each ALU, one for each address, store data, integer operand of FP pipe 0
   localparam int unsigned NRI  = 2 * NIQ + NMP + 2;
   localparam int unsigned RI_M = 2 * NIQ, RI_S = 2 * NIQ + NMP, RI_F = 2 * NIQ + NMP + 1;
   logic [NRI-1:0][PRW-1:0] ira;
   logic [NRI-1:0][63:0] ird;
-  logic [3:0][PRW-1:0] fra;
-  logic [3:0][63:0] frd;
+  // FP read ports: three for each pipe, store data
+  localparam int unsigned NRF = 3 * NFP + 1;
+  logic [NRF-1:0][PRW-1:0] fra;
+  logic [NRF-1:0][63:0] frd;
   always_comb begin
     for (int k = 0; k < NIQ; k++) begin
       ira[2*k]   = r_t[k][0][PRW-1:0];
@@ -1170,9 +1213,10 @@ module lv_core
     end
     for (int p = 0; p < NMP; p++) ira[RI_M+p] = rm_t[p][PRW-1:0];
     ira[RI_S] = std_tag[PRW-1:0];
-    ira[RI_F] = rf_t[0][PRW-1:0];
+    ira[RI_F] = rf_t[0][0][PRW-1:0];
+    for (int n = 0; n < NFP; n++) for (int k = 0; k < 3; k++) fra[3*n+k] = rf_t[n][k][PRW-1:0];
+    fra[NRF-1] = std_tag[PRW-1:0];
   end
-  assign fra = {std_tag[PRW-1:0], rf_t[2][PRW-1:0], rf_t[1][PRW-1:0], rf_t[0][PRW-1:0]};
   lv_rf #(
       .N (NPI),
       .NR(NRI),
@@ -1186,7 +1230,7 @@ module lv_core
   );
   lv_rf #(
       .N (NPF),
-      .NR(4),
+      .NR(NRF),
       .NW(NWF),
       .Z (1'b0)
   ) u_frf (
@@ -1198,7 +1242,7 @@ module lv_core
 
   // bypass sources: results computed in this cycle and write-back registers
   wbus_t   [NWI-1:0] xi;  // ALUs, loads (X_LD), long (X_LG)
-  wbus_t   [NWF-1:0] xf;  // FPU, loads
+  wbus_t   [NWF-1:0] xf;  // FP pipes, loads
 
   // branch records, indexed by checkpoint
   brinfo_t           bitab                                  [0:NSNAP-1];
@@ -1616,7 +1660,9 @@ module lv_core
       dv_rdv <= e1_p.rd_v;
     end
 
-  // ================================================================= FP pipe
+  // ================================================================ FP pipes
+  // Pipe 0 has the operations with integer registers and the divider, so the integer operand, the divider state and the FIFO of
+  // integer results exist once.  Everything else is there for each pipe.
   typedef struct packed {
     logic            v;
     rob_t            rob;
@@ -1624,54 +1670,27 @@ module lv_core
     logic            isint, isdiv;
     logic [LDVW-1:0] ldv;
   } fsr_t;
-  fsr_t [FP_LAT_MAX+2:0] fsr, fsr_n;
-  logic            fx_v;
-  fpp_t            fx_p;
-  rob_t            fx_r;
-  logic [LDVW-1:0] fx_l;
-  logic [63:0] fx_a, fx_b, fx_c, fx_i;
-  logic [63:0] bf_a, bf_b, bf_c, bf_i;
-  lv_byp #(
-      .NX(NWF),
-      .NW(NWF)
-  ) u_bfa (
-      .p  (rf_t[0][PRW-1:0]),
-      .rfd(frd[0]),
-      .ov (1'b0),
-      .od ('0),
-      .x  (xf),
-      .w  (wbf),
-      .y  (bf_a)
-  );
-  lv_byp #(
-      .NX(NWF),
-      .NW(NWF)
-  ) u_bfb (
-      .p  (rf_t[1][PRW-1:0]),
-      .rfd(frd[1]),
-      .ov (1'b0),
-      .od ('0),
-      .x  (xf),
-      .w  (wbf),
-      .y  (bf_b)
-  );
-  lv_byp #(
-      .NX(NWF),
-      .NW(NWF)
-  ) u_bfc (
-      .p  (rf_t[2][PRW-1:0]),
-      .rfd(frd[2]),
-      .ov (1'b0),
-      .od ('0),
-      .x  (xf),
-      .w  (wbf),
-      .y  (bf_c)
-  );
+  fsr_t [NFP-1:0][FP_LAT_MAX+2:0] fsr, fsr_n;
+  logic [NFP-1:0]           fx_v;
+  fpp_t [NFP-1:0]           fx_p;
+  rob_t [NFP-1:0]           fx_r;
+  logic [NFP-1:0][LDVW-1:0] fx_l;
+  logic [63:0] fx_i, bf_i;
+  logic [NFP-1:0][63:0] fres;
+  logic [NFP-1:0][ 4:0] ffl;
+  logic [63:0] f0_int;  // integer result of pipe 0
+  logic [ 4:0] fd_fl;
+  logic        fd_dn;
+  logic fx0_ok, fx_isdiv, rf_isdiv;
+  logic fd_act, fd_sch, fd_ins, fd_take, fd_kill;
+  rob_t           fd_r;
+  logic [PRW-1:0] fd_p;
+  logic           fcred;
   lv_byp #(
       .NX(NWI),
       .NW(NWI)
   ) u_bfi (
-      .p  (rf_t[0][PRW-1:0]),
+      .p  (rf_t[0][0][PRW-1:0]),
       .rfd(ird[RI_F]),
       .ov (1'b0),
       .od ('0),
@@ -1679,89 +1698,122 @@ module lv_core
       .w  (wbi),
       .y  (bf_i)
   );
-  logic fd_act, fd_sch, fd_ins, fd_int_u;
-  rob_t           fd_r;
-  logic [PRW-1:0] fd_p;
-  logic           fcred;
-  lv_fpu_if fpif ();
-  lv_fpu u_fpu (
-      .clk,
-      .rst_n,
-      .fp(fpif)
-  );
+  for (genvar n = 0; n < NFP; n++) begin : g_fp
+    logic [2:0][63:0] bf, fx;  // operands
+    for (genvar k = 0; k < 3; k++) begin : g_opr
+      lv_byp #(
+          .NX(NWF),
+          .NW(NWF)
+      ) u_b (
+          .p  (rf_t[n][k][PRW-1:0]),
+          .rfd(frd[3*n+k]),
+          .ov (1'b0),
+          .od ('0),
+          .x  (xf),
+          .w  (wbf),
+          .y  (bf[k])
+      );
+    end
+    always_ff @(posedge clk) fx <= bf;
+    lv_fpu_if fpif ();
+    lv_fpu #(
+        .ALL(n == 0)
+    ) u_fpu (
+        .clk,
+        .rst_n,
+        .fp(fpif)
+    );
+    assign fpif.op  = fx_p[n].op;
+    assign fpif.fmt = fx_p[n].fmt;
+    assign fpif.rm  = fx_p[n].rm;
+    assign fpif.a   = fx[0];
+    assign fpif.b   = fx[1];
+    assign fpif.c   = fx[2];
+    assign fres[n]  = fpif.rsp_data;
+    if (n == 0) begin : g_all
+      assign fpif.req      = fx_isdiv ? fx0_ok : fx_v[0];
+      assign fpif.ia       = fx_i;
+      assign fpif.div_kill = fd_kill;
+      assign fpif.div_take = fd_take;
+      assign fpif.div_sel  = fsr[0][0].isdiv;
+      assign ffl[0]        = fsr[0][0].isdiv ? fd_fl : fpif.rsp_flags;
+      assign f0_int        = fpif.rsp_int;
+      assign fd_dn         = fpif.div_done;
+      assign fd_fl         = fpif.div_flags;
+    end else begin : g_any
+      assign fpif.req      = fx_v[n];
+      assign fpif.ia       = '0;
+      assign fpif.div_kill = 1'b0;
+      assign fpif.div_take = 1'b0;
+      assign fpif.div_sel  = 1'b0;
+      assign ffl[n]        = fpif.rsp_flags;
+    end
+  end
 
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
-      fx_v <= 1'b0;
+      fx_v <= '0;
       fx_l <= '0;
-    end else begin
-      fx_v <= live(rf_v, kill, rf_r, cnq[CN_FX], rf_l);
-      fx_l <= ldv_age(rf_l);
-    end
+    end else
+      for (int n = 0; n < NFP; n++) begin
+        fx_v[n] <= live(rf_v[n], kill, rf_r[n], cnq[CN_FX+n], rf_l[n]);
+        fx_l[n] <= ldv_age(rf_l[n]);
+      end
   always_ff @(posedge clk) begin
     fx_p <= rf_p;
     fx_r <= rf_r;
-    fx_a <= bf_a;
-    fx_b <= bf_b;
-    fx_c <= bf_c;
     fx_i <= bf_i;
   end
-  logic fx_ok, fx_isdiv, rf_isdiv;
   always_ff @(posedge clk) begin
-    rf_isdiv <= (fp_class(sf_p.op) == FPC_DIV);
+    rf_isdiv <= (fp_class(sf_p[0].op) == FPC_DIV);
     fx_isdiv <= rf_isdiv;
   end
-  assign fx_ok         = live(fx_v, kill, fx_r, cnq[CN_FX], fx_l);
-  assign fpif.req      = fx_isdiv ? fx_ok : fx_v;
-  assign fpif.op       = fx_p.op;
-  assign fpif.fmt      = fx_p.fmt;
-  assign fpif.rm       = fx_p.rm;
-  assign fpif.a        = fx_a;
-  assign fpif.b        = fx_b;
-  assign fpif.c        = fx_c;
-  assign fpif.ia       = fx_i;
-  assign fpif.div_kill = fd_act & is_killed(kill, fd_r);
-  assign fpif.div_take = fsr[0].v & fsr[0].isdiv;
+  assign fx0_ok  = live(fx_v[0], kill, fx_r[0], cnq[CN_FX], fx_l[0]);
+  assign fd_kill = fd_act & is_killed(kill, fd_r);
+  assign fd_take = fsr[0][0].v & fsr[0][0].isdiv;
 
   // result bus reservation: slot k holds the operation whose result appears
   // k cycles from now
   logic fd_done;  // the divider holds its result until it is taken
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) fd_done <= 1'b0;
-    else fd_done <= fd_act & fpif.div_done;
-  assign fd_ins = fd_act & fd_done & ~fd_sch & ~fsr[3].v & ~is_killed(kill, fd_r);
+    else fd_done <= fd_act & fd_dn;
+  assign fd_ins = fd_act & fd_done & ~fd_sch & ~fsr[0][3].v & ~is_killed(kill, fd_r);
   logic ncred;  // credit for the next cycle; pops count one cycle later
   logic [2:0] f2i_cnt;
   always_comb begin
     logic [2:0] nint;
     fsr_n = '0;
-    for (int k = 0; k < FP_LAT_MAX + 2; k++) begin
-      fsr_n[k]     = fsr[k+1];
-      fsr_n[k].v   = live(fsr[k+1].v, kill, fsr[k+1].rob, cnq[CN_FX], fsr[k+1].ldv);
-      fsr_n[k].ldv = ldv_age(fsr[k+1].ldv);
+    for (int n = 0; n < NFP; n++) begin
+      for (int k = 0; k < FP_LAT_MAX + 2; k++) begin
+        fsr_n[n][k]     = fsr[n][k+1];
+        fsr_n[n][k].v   = live(fsr[n][k+1].v, kill, fsr[n][k+1].rob, cnq[CN_FX+n], fsr[n][k+1].ldv);
+        fsr_n[n][k].ldv = ldv_age(fsr[n][k+1].ldv);
+      end
+      for (int k = 2; k <= FP_LAT_MAX; k++)
+      if (sf_p[n].lat[k])  // fp_block keeps this slot free
+        fsr_n[n][k] = '{
+            v: sf_v[n],
+            rob: sf_r[n],
+            p: sf_p[n].pd,
+            isint: (n == 0) & ~sf_p[n].rd_fp,
+            isdiv: 1'b0,
+            ldv: ldv_age(sf_l[n])
+        };
     end
-    for (int k = 2; k <= FP_LAT_MAX; k++)
-    if (sf_p.lat[k])  // fp_block keeps this slot free
-      fsr_n[k] = '{
-          v: sf_v,
-          rob: sf_r,
-          p: sf_p.pd,
-          isint: ~sf_p.rd_fp,
-          isdiv: 1'b0,
-          ldv: ldv_age(sf_l)
-      };
-    if (fd_ins) fsr_n[2] = '{v: 1'b1, rob: fd_r, p: fd_p, isint: 1'b0, isdiv: 1'b1, ldv: '0};
+    if (fd_ins) fsr_n[0][2] = '{v: 1'b1, rob: fd_r, p: fd_p, isint: 1'b0, isdiv: 1'b1, ldv: '0};
     // integer results go through a small FIFO: limit the number in flight
     nint = f2i_cnt;
-    for (int k = 0; k <= FP_LAT_MAX + 2; k++) nint = nint + 3'(fsr[k].v & fsr[k].isint);
-    ncred = (sf_v & ~sf_p.rd_fp) ? (nint < 3'd3) : (nint < 3'd4);
+    for (int k = 0; k <= FP_LAT_MAX + 2; k++) nint = nint + 3'(fsr[0][k].v & fsr[0][k].isint);
+    ncred = (sf_v[0] & ~sf_p[0].rd_fp) ? (nint < 3'd3) : (nint < 3'd4);
     for (int c = 0; c < 8; c++) begin
       logic [3:0] l;
       l = fp_latency(2'(c >> 1), 1'(c));
       if (fpcls_e'(2'(c >> 1)) == FPC_DIV)
-        fp_block[c] = fd_act | (rf_v & rf_isdiv) | (fx_v & fx_isdiv);
+        fp_block[0][c] = fd_act | (rf_v[0] & rf_isdiv) | (fx_v[0] & fx_isdiv);
       else
-        fp_block[c] = fsr[l + 4'd1].v | (fd_act & fd_done & ~fd_sch & (l == 4'd2)) | (~fcred & (fpcls_e'(2'(c >> 1)) != FPC_FMA));
+        fp_block[0][c] = fsr[0][l + 4'd1].v | (fd_act & fd_done & ~fd_sch & (l == 4'd2)) | (~fcred & (fpcls_e'(2'(c >> 1)) != FPC_FMA));
+      for (int n = 1; n < NFP; n++) fp_block[n][c] = fsr[n][l + 4'd1].v;
     end
   end
   always_ff @(posedge clk or negedge rst_n)
@@ -1773,45 +1825,42 @@ module lv_core
     end else begin
       fsr   <= fsr_n;
       fcred <= ncred;
-      if (fx_ok & fx_isdiv) begin
+      if (fx0_ok & fx_isdiv) begin
         fd_act <= 1'b1;
         fd_sch <= 1'b0;
-      end else if (fpif.div_take | fpif.div_kill) fd_act <= 1'b0;
+      end else if (fd_take | fd_kill) fd_act <= 1'b0;
       else if (fd_ins) fd_sch <= 1'b1;
     end
   always_ff @(posedge clk)
-    if (fx_ok & fx_isdiv) begin
-      fd_r <= fx_r;
-      fd_p <= fx_p.pd;
+    if (fx0_ok & fx_isdiv) begin
+      fd_r <= fx_r[0];
+      fd_p <= fx_p[0].pd;
     end
+  logic [NFP-1:0] f0_ok;
   // wakeups ignore kills everywhere: all consumers are younger and die as well
-  assign wk[X_FP] = '{
-          v: fsr[2].v & ~ldv_hit(fsr[2].ldv, cnq[CN_FX]) & ~fsr[2].isint,
-          tag: {1'b1, fsr[2].p},
-          ldv: ldv_age(fsr[2].ldv)
-      };
-
-  logic [63:0] fres;
-  logic [ 4:0] ffl;
-  logic        f0_ok;
-  assign fpif.div_sel = fsr[0].isdiv;
-  assign fres = fpif.rsp_data;
-  assign ffl = fsr[0].isdiv ? fpif.div_flags : fpif.rsp_flags;
-  assign f0_ok = fsr[0].v & ~is_killed(kill, fsr[0].rob);
-  assign xf[0] = '{v: fsr[0].v & ~fsr[0].isint, p: fsr[0].p, data: fres};
-  logic wbf_cp, wbf_ff;
-  rob_t       wbf_r;
-  logic [4:0] wbf_fl;
+  for (genvar n = 0; n < NFP; n++) begin : g_wkf
+    assign wk[X_FP+n] = '{
+            v: fsr[n][2].v & ~ldv_hit(fsr[n][2].ldv, cnq[CN_FX+n]) & ~fsr[n][2].isint,
+            tag: {1'b1, fsr[n][2].p},
+            ldv: ldv_age(fsr[n][2].ldv)
+        };
+    assign f0_ok[n] = fsr[n][0].v & ~is_killed(kill, fsr[n][0].rob);
+    assign xf[n] = '{v: fsr[n][0].v & ~fsr[n][0].isint, p: fsr[n][0].p, data: fres[n]};
+  end
+  logic [NFP-1:0] wbf_cp, wbf_ff;
+  rob_t [NFP-1:0] wbf_r;
+  logic [NFP-1:0][4:0] wbf_fl;
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
-      wbf_cp <= 1'b0;
-      wbf_ff <= 1'b0;
-    end else begin
-      wbf_cp <= f0_ok & ~fsr[0].isint;
-      wbf_ff <= f0_ok;
-    end
+      wbf_cp <= '0;
+      wbf_ff <= '0;
+    end else
+      for (int n = 0; n < NFP; n++) begin
+        wbf_cp[n] <= f0_ok[n] & ~fsr[n][0].isint;
+        wbf_ff[n] <= f0_ok[n];
+      end
   always_ff @(posedge clk) begin
-    wbf_r  <= fsr[0].rob;
+    for (int n = 0; n < NFP; n++) wbf_r[n] <= fsr[n][0].rob;
     wbf_fl <= ffl;
   end
 
@@ -1826,7 +1875,7 @@ module lv_core
   f2i_t [3:0] f2i;
   logic f2i_pop, f2i_take, f2i_push;
   // The oldest result is always in f2i[0], so that the bypass network does not wait for a selection.
-  assign f2i_push = fsr[0].v & fsr[0].isint;
+  assign f2i_push = fsr[0][0].v & fsr[0][0].isint;
   assign f2i_pop  = (f2i_cnt != 0) & (~f2i[0].v | f2i_take);
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
@@ -1841,11 +1890,11 @@ module lv_core
         else f2i[i] <= y[i];
         if (f2i_push && f2i_cnt == 3'(i) + 3'(f2i_pop))
           f2i[i] <= '{
-              v: f0_ok,
-              rdv: (fsr[0].p != '0),
-              rob: fsr[0].rob,
-              p: fsr[0].p,
-              d: fpif.rsp_int
+              v: f0_ok[0],
+              rdv: (fsr[0][0].p != '0),
+              rob: fsr[0][0].rob,
+              p: fsr[0][0].p,
+              d: f0_int
           };
       end
       f2i_cnt <= f2i_cnt + 3'(f2i_push) - 3'(f2i_pop);
@@ -1908,7 +1957,7 @@ module lv_core
   logic [NLP-1:0][63:0] r3_data;
   for (genvar p = 0; p < NLP; p++) begin : g_xl
     assign xi[X_LD+p] = '{v: r3_v[p] & ~r3_fp[p], p: r3_p[p], data: r3_data[p]};
-    assign xf[1+p]    = '{v: r3_v[p] &  r3_fp[p], p: r3_p[p], data: r3_data[p]};
+    assign xf[NFP+p]  = '{v: r3_v[p] &  r3_fp[p], p: r3_p[p], data: r3_data[p]};
   end
   always_ff @(posedge clk or negedge rst_n)
     if (!rst_n) begin
@@ -1923,10 +1972,10 @@ module lv_core
       end
       for (int p = 0; p < NLP; p++) begin
         wbi_v[X_LD+p] <= xi[X_LD+p].v & r3_ok[p];
-        wbf_v[1+p] <= xf[1+p].v & r3_ok[p];
+        wbf_v[NFP+p] <= xf[NFP+p].v & r3_ok[p];
       end
       wbi_v[X_LG] <= xi[X_LG].v & lg_v;
-      wbf_v[0]    <= f0_ok & ~fsr[0].isint;
+      for (int n = 0; n < NFP; n++) wbf_v[n] <= f0_ok[n] & ~fsr[n][0].isint;
       wbl_cp      <= lg_v;
     end
   always_ff @(posedge clk) begin
@@ -2044,7 +2093,7 @@ module lv_core
       .rr_sta    (rm_v[SP] & (rm_p[SP].fu != FU_LD)),
       .rr_sq     (rm_p[SP].sq[SQ_W-1:0]),
       .std_tag,
-      .std_data  (std_tag[PRW] ? frd[3] : ird[RI_S]),
+      .std_data  (std_tag[PRW] ? frd[NRF-1] : ird[RI_S]),
       .wr_tag    (wrt),
       .wr_v      (wrv),
       .wkq,
@@ -2253,7 +2302,8 @@ module lv_core
   logic [63:0] ev_tval;
   vpc_t ev_pc, ev_tgt;
   lv_rob #(
-      .NCP(NIQ + NLP + 4)
+      .NCP(NIQ + NLP + 3 + NFP),
+      .NFF(NFP)
   ) u_rob (
       .clk,
       .rst_n,
@@ -2424,7 +2474,8 @@ module lv_core
       x_iqi <= 1'b0;
       for (int k = 0; k < NIQ; k++) if (!fits(qs[k], ifree[k])) x_iqi <= 1'b1;
       x_iqm <= ~fits(qs[NIQ], mfree);
-      x_iqf <= ~fits(qs[NIQ+1], ffree);
+      x_iqf <= 1'b0;
+      for (int n = 0; n < NFP; n++) if (!fits(qs[NIQ+1+n], ffree[n])) x_iqf <= 1'b1;
     end
   logic [EVT_W-1:0] n_go, n_lost, n_st;
   logic l_rec, l_be;
@@ -2590,6 +2641,9 @@ module lv_core
   if (NLP != 1 && NLP != 2) begin : g_e9
     $error("LV_NLP has to be 1 or 2");
   end
+  if (NFP != 1 && NFP != 2) begin : g_e20
+    $error("LV_NFP has to be 1 or 2");
+  end
   if (NSP > 1) begin : g_e12
     $error("LV_NSP has to be 0 or 1");
   end
@@ -2625,13 +2679,13 @@ module lv_core
 `ifndef SYNTHESIS
   a_fits :
   assert property (@(posedge clk) disable iff (!rst_n) (ds_vr == ds_v) && (ds_rdy == &(~ds_v | cgo)));
-  for (genvar c = 0; c < NIQ + 6; c++) begin : g_cnq
+  for (genvar c = 0; c < NCN; c++) begin : g_cnq
     a_copy :
     assert property (@(posedge clk) disable iff (!rst_n) cnq[c] == cancel);
   end
   // OOO = 0: as long as an instruction waits in a queue, or has gone back to it, no younger one may have been issued
   if (!OOO) begin : g_aio
-    logic [NIQ+1:0][ROB_N-1:0] uq;  // waits in this queue, for each ROB entry
+    logic [NQ-1:0][ROB_N-1:0] uq;  // waits in this queue, for each ROB entry
     logic [ROB_N-1:0] inq, un;  // uses a queue; waits
     for (genvar k = 0; k < NIQ; k++) begin : g_u
       always_comb begin
@@ -2642,13 +2696,17 @@ module lv_core
     end
     always_comb begin
       uq[NIQ] = '0;
-      uq[NIQ+1] = '0;
       un = '0;
       for (int i = 0; i < IQ_MEM_N; i++)
       if (u_iqm.val[i] & ~u_iqm.isd[i]) uq[NIQ][u_iqm.rob[i][ROB_W-1:0]] = 1'b1;
-      for (int i = 0; i < IQ_FP_N; i++)
-      if (u_iqf.val[i] & ~u_iqf.isd[i]) uq[NIQ+1][u_iqf.rob[i][ROB_W-1:0]] = 1'b1;
-      for (int k = 0; k < NIQ + 2; k++) un |= uq[k];
+      for (int k = 0; k < NQ; k++) un |= uq[k];
+    end
+    for (genvar n = 0; n < NFP; n++) begin : g_uf
+      always_comb begin
+        uq[NIQ+1+n] = '0;
+        for (int i = 0; i < IQ_FP_N; i++)
+        if (g_iqf[n].u_q.val[i] & ~g_iqf[n].u_q.isd[i]) uq[NIQ+1+n][g_iqf[n].u_q.rob[i][ROB_W-1:0]] = 1'b1;
+      end
     end
     always_ff @(posedge clk)
       for (int s = 0; s < DW; s++)
@@ -2689,6 +2747,11 @@ module lv_core
       assert property (@(posedge clk) disable iff (!rst_n) !(wbf[k].v && wbf[j].v && wbf[k].p == wbf[j].p))
       else $error("two results for one FP register");
     end
+  end
+  for (genvar n = 1; n < NFP; n++) begin : g_fany
+    a_fany :
+    assert property (@(posedge clk) disable iff (!rst_n) sf_v[n] |-> fp_any(sf_p[n].op, sf_p[n].rd_fp, 1'b0) && !(sf_t[n][0] != '0 && !sf_t[n][0][PRW]))
+    else $error("an operation that only FP pipe 0 has");
   end
   // branch unit against the direct comparisons; a predicted target that is not canonical always counts as wrong
   for (genvar n = 0; n < NBR; n++) begin : g_ckb
@@ -2749,6 +2812,5 @@ module lv_core
     ev_dc,
     ev_ic
   };
-  wire unused = &{1'b0, c_ffv, ev_v, occm_u, occf_u, fd_int_u, e0_p.pc};
-  assign fd_int_u = 1'b0;
+  wire unused = &{1'b0, c_ffv, ev_v, occm_u, e0_p.pc};
 endmodule
